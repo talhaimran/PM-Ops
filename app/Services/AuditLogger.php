@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Events\AuditRecorded;
 use App\Models\Agent;
+use App\Models\AgentRole;
 use App\Models\AuditLog;
 use App\Models\Issue;
 use App\Models\Project;
@@ -100,7 +101,7 @@ class AuditLogger
             $target instanceof User, $target instanceof WorkspaceInvitation => $target->email,
             $target instanceof PersonalAccessToken => $target->name,
             $target instanceof Agent => $target->label(),
-            $target instanceof Status => $target->name,
+            $target instanceof Status, $target instanceof AgentRole => $target->name,
             default => null,
         };
     }

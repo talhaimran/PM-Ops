@@ -22,7 +22,39 @@ interface Connection {
     used: number;
 }
 
-export default function Ai({ connection, providers, env_warning, mode_c }: { connection: Connection | null; providers: { value: string; label: string }[]; env_warning: string | null; mode_c: boolean }) {
+interface RunRow {
+    id: number;
+    who: string;
+    agent: string;
+    issue_key: string;
+    role: string;
+    status: string;
+    tokens: number;
+    created_at: string;
+}
+interface Limits {
+    max_steps: number;
+    token_budget: number;
+    timeout_seconds: number;
+}
+
+export default function Ai({
+    connection,
+    providers,
+    env_warning,
+    mode_c,
+    limits,
+    by_agent,
+    recent,
+}: {
+    connection: Connection | null;
+    providers: { value: string; label: string }[];
+    env_warning: string | null;
+    mode_c: boolean;
+    limits: Limits;
+    by_agent: { agent: string; tokens: number }[];
+    recent: RunRow[];
+}) {
     const fromServer = connection?.source === 'env';
     const form = useForm({
         provider: connection?.provider ?? providers[0].value,
@@ -32,6 +64,7 @@ export default function Ai({ connection, providers, env_warning, mode_c }: { con
     });
     const cap = useForm({ monthly_token_cap: connection?.cap?.toString() ?? '' });
     const modeC = useForm({ mode_c_enabled: mode_c });
+    const runLimits = useForm({ max_steps: String(limits.max_steps), token_budget: String(limits.token_budget), timeout_seconds: String(limits.timeout_seconds) });
     const remove = useForm({});
     const [removing, setRemoving] = useState(false);
     const compatible = form.data.provider === 'openai_compatible';
@@ -143,7 +176,9 @@ export default function Ai({ connection, providers, env_warning, mode_c }: { con
                 {connection && (
                     <section className="rounded-card bg-card p-5 shadow sm:p-6">
                         <h2 className="text-lg text-text">Monthly token cap</h2>
-                        <p className="mt-1 text-sm text-muted">{connection.used.toLocaleString()} tokens used this month. Leave it empty for no cap.</p>
+                        <p className="mt-1 text-sm text-muted">
+                            {connection.used.toLocaleString()} {connection.cap ? `of ${connection.cap.toLocaleString()} ` : ''}tokens used this month. Leave it empty for no cap.
+                        </p>
                         <form
                             onSubmit={(e) => {
                                 e.preventDefault();
@@ -169,6 +204,107 @@ export default function Ai({ connection, providers, env_warning, mode_c }: { con
                         </form>
                     </section>
                 )}
+
+                {connection && (
+                    <section className="rounded-card bg-card p-5 shadow sm:p-6">
+                        <h2 className="text-lg text-text">Usage this month</h2>
+                        <p className="mt-1 text-sm text-muted">Tokens used by in-app agent runs, counted from the 1st (UTC).</p>
+                        {recent.length === 0 ? (
+                            <p className="mt-3 text-sm text-muted">No runs yet.</p>
+                        ) : (
+                            <div className="mt-3 space-y-5">
+                                <div className="overflow-x-auto">
+                                    <table className="min-w-full text-left text-md">
+                                        <caption className="sr-only">Tokens by agent this month</caption>
+                                        <thead className="border-b border-line text-xs text-muted">
+                                            <tr>
+                                                <th scope="col" className="px-3 py-2 font-normal">
+                                                    Agent
+                                                </th>
+                                                <th scope="col" className="px-3 py-2 text-right font-normal">
+                                                    Tokens
+                                                </th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-line">
+                                            {by_agent.map((a) => (
+                                                <tr key={a.agent}>
+                                                    <td className="px-3 py-2 text-text">{a.agent}</td>
+                                                    <td className="px-3 py-2 text-right tabular-nums text-text">{a.tokens.toLocaleString()}</td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                                <div className="overflow-x-auto">
+                                    <h3 className="text-md text-text">Recent runs</h3>
+                                    <table className="mt-1 min-w-full text-left text-md">
+                                        <thead className="border-b border-line text-xs text-muted">
+                                            <tr>
+                                                {['When', 'Who', 'Agent', 'Issue', 'Role', 'Status', 'Tokens'].map((h) => (
+                                                    <th key={h} scope="col" className={`px-3 py-2 font-normal ${h === 'Tokens' ? 'text-right' : ''}`}>
+                                                        {h}
+                                                    </th>
+                                                ))}
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-line">
+                                            {recent.map((r) => (
+                                                <tr key={r.id}>
+                                                    <td className="whitespace-nowrap px-3 py-2 text-muted">{new Date(r.created_at).toLocaleString()}</td>
+                                                    <td className="px-3 py-2 text-text">{r.who}</td>
+                                                    <td className="px-3 py-2 text-text">{r.agent}</td>
+                                                    <td className="px-3 py-2 font-mono text-text">{r.issue_key}</td>
+                                                    <td className="px-3 py-2 text-text">{r.role}</td>
+                                                    <td className="px-3 py-2 capitalize text-muted">{r.status}</td>
+                                                    <td className="px-3 py-2 text-right tabular-nums text-text">{r.tokens.toLocaleString()}</td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        )}
+                    </section>
+                )}
+
+                <section className="rounded-card bg-card p-5 shadow sm:p-6">
+                    <h2 className="text-lg text-text">Run limits</h2>
+                    <p className="mt-1 text-sm text-muted">A run stops when it reaches any of these. Runs started after you save use the new values.</p>
+                    <form
+                        onSubmit={(e) => {
+                            e.preventDefault();
+                            runLimits.patch(route('settings.ai.run-limits'), { preserveScroll: true });
+                        }}
+                        className="mt-4 space-y-4"
+                    >
+                        {(
+                            [
+                                ['max_steps', 'Steps per run', 1, 50],
+                                ['token_budget', 'Tokens per run', 1000, 1000000],
+                                ['timeout_seconds', 'Seconds per run', 30, 600],
+                            ] as const
+                        ).map(([name, label, min, max]) => (
+                            <div key={name}>
+                                <InputLabel htmlFor={name} value={`${label} (${min.toLocaleString()} to ${max.toLocaleString()})`} />
+                                <TextInput
+                                    id={name}
+                                    type="number"
+                                    min={min}
+                                    max={max}
+                                    required
+                                    className="mt-1 block w-full sm:w-64"
+                                    value={runLimits.data[name]}
+                                    onChange={(e) => runLimits.setData(name, e.target.value)}
+                                />
+                                <InputError className="mt-2" message={runLimits.errors[name]} />
+                            </div>
+                        ))}
+                        <div className="flex justify-end">
+                            <PrimaryButton disabled={runLimits.processing || !runLimits.isDirty}>Save changes</PrimaryButton>
+                        </div>
+                    </form>
+                </section>
 
                 <section className="rounded-card bg-card p-5 shadow sm:p-6">
                     <h2 className="text-lg text-text">Mode C</h2>

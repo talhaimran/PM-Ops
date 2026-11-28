@@ -10,6 +10,7 @@ use App\Mcp\Servers\LocalPmServer;
 use App\Mcp\Servers\PmServer;
 use App\Mcp\Tools;
 use App\Models\Agent;
+use App\Models\AgentRole;
 use App\Models\AgentRun;
 use App\Models\AgentRunChange;
 use App\Models\AiProvider;
@@ -53,7 +54,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 const B_MARKER = 'B-SECRET';
 
-/** Placeholders: {P} project key, {I} issue key, {C} comment id, {COL}/{COLN} column id/name, {L}/{LN} label id/name, {S}/{SN} sprint id/name, {T} token id, {INV} invitation id, {AR} approval request id, {N} notification id, {U} user id, {E} member email, {RUN}/{RCH} agent run/change id. */
+/** Placeholders: {P} project key, {I} issue key, {C} comment id, {COL}/{COLN} column id/name, {L}/{LN} label id/name, {S}/{SN} sprint id/name, {T} token id, {INV} invitation id, {AR} approval request id, {N} notification id, {U} user id, {E} member email, {RUN}/{RCH} agent run/change id, {ROLE} custom agent role id. */
 function isolationRouteCases(): array
 {
     $confirm = ['confirm' => true];
@@ -125,6 +126,7 @@ function isolationRouteCases(): array
         'POST {workspace}/approvals/{approval}/reject' => ['alpha/approvals/{AR}/reject', ['note' => 'x']],
         // Step B: B's issue and ann's B agent; then ann's own run in B, and (child in A) her run in A with B's change.
         'POST {workspace}/issues/{key}/runs' => ['alpha/issues/{I}/runs', ['agent' => '{T}', 'instruction' => 'x']],
+        'POST {workspace}/runs' => ['alpha/runs', ['issues' => ['{I}'], 'agent' => '{T}', 'instruction' => 'x']],
         'POST {workspace}/runs/{run}/cancel' => ['alpha/runs/{RUN}/cancel', []],
         'POST {workspace}/runs/{run}/apply' => ['alpha/runs/{RUN}/apply', []],
         'POST {workspace}/runs/{run}/discard' => ['alpha/runs/{RUN}/discard', []],
@@ -185,11 +187,17 @@ function isolationRouteCases(): array
         'POST {workspace}/settings/agents/{agent}/resume' => ['alpha/settings/agents/{T}/resume', []],
         'POST {workspace}/settings/agents/{agent}/regenerate' => ['alpha/settings/agents/{T}/regenerate', []],
         'DELETE {workspace}/settings/agents/{agent}' => ['alpha/settings/agents/{T}', []],
+        'GET {workspace}/settings/agents/roles' => ['alpha/settings/agents/roles', []],
+        'POST {workspace}/settings/agents/roles' => ['alpha/settings/agents/roles', ['name' => 'x', 'instructions' => 'x', 'allowed_tools' => ['read_issue']], false],
+        'PATCH {workspace}/settings/agents/roles/{role}' => ['alpha/settings/agents/roles/{ROLE}', ['name' => 'x', 'instructions' => 'x', 'allowed_tools' => ['read_issue']]],
+        'DELETE {workspace}/settings/agents/roles/{role}' => ['alpha/settings/agents/roles/{ROLE}', []],
+        'PATCH {workspace}/settings/agents/roles/{role}/apply' => ['alpha/settings/agents/roles/{ROLE}/apply', ['apply_mode' => 'apply']],
         'PATCH {workspace}/settings/agent-policy' => ['alpha/settings/agent-policy', ['agents_enabled' => true]],
         'GET {workspace}/settings/ai' => ['alpha/settings/ai', []],
         'PATCH {workspace}/settings/ai' => ['alpha/settings/ai', ['provider' => 'anthropic', 'model' => 'claude-x', 'api_key' => 'sk-alpha']],
         'DELETE {workspace}/settings/ai' => ['alpha/settings/ai', []],
         'PATCH {workspace}/settings/ai/cap' => ['alpha/settings/ai/cap', ['monthly_token_cap' => 5]],
+        'PATCH {workspace}/settings/ai/run-limits' => ['alpha/settings/ai/run-limits', ['max_steps' => 5, 'token_budget' => 5000, 'timeout_seconds' => 60]],
         'PATCH {workspace}/settings/ai/mode-c' => ['alpha/settings/ai/mode-c', ['mode_c_enabled' => false]],
         'GET {workspace}/settings/general' => ['alpha/settings/general', []],
         'PATCH {workspace}/settings/general' => ['alpha/settings/general', ['name' => 'Alpha', 'slug' => 'alpha', 'members_can_create_projects' => true]],
@@ -334,14 +342,14 @@ function isolationVariants($t): array
         '{L}' => (string) $t->bLabel->id, '{LN}' => 'b-secret', '{S}' => (string) $t->bSprint->id, '{SN}' => 'B-SECRET sprint',
         '{T}' => (string) $t->annB[0]->id, '{INV}' => (string) $t->bInvitation->id, '{U}' => (string) $t->bob->id, '{E}' => $t->bob->email,
         '{AR}' => (string) $t->bApproval->id, '{N}' => (string) $t->bNotification->id, '{ST}' => (string) $t->bStatus->id, '{STN}' => $t->bStatus->name,
-        '{RUN}' => (string) $t->bRun->id, '{RCH}' => (string) $t->bRunChange->id,
+        '{RUN}' => (string) $t->bRun->id, '{RCH}' => (string) $t->bRunChange->id, '{ROLE}' => (string) $t->bRole->id,
     ];
     $missing = [
         '{P}' => 'NOPE', '{I}' => 'NOPE-1', '{C}' => '999999', '{COL}' => '999998', '{COLN}' => 'No such col',
         '{L}' => '999997', '{LN}' => 'no-such', '{S}' => '999996', '{SN}' => 'No such sprint',
         '{T}' => '999995', '{INV}' => '999994', '{U}' => '999993', '{E}' => 'nobody@example.com',
         '{AR}' => '999992', '{N}' => '999990', '{ST}' => '999991', '{STN}' => 'No such status',
-        '{RUN}' => '999989', '{RCH}' => '999988',
+        '{RUN}' => '999989', '{RCH}' => '999988', '{ROLE}' => '999987',
     ];
     $inA = ['{P}' => 'WEB', '{I}' => 'WEB-1', '{RUN}' => (string) $t->aRun->id];
 
@@ -393,6 +401,7 @@ function workspaceSnapshot(Workspace $w): string
         DB::table('statuses')->where('workspace_id', $w->id)->orderBy('id')->get(),
         DB::table('column_statuses')->whereIn('column_id', Column::whereIn('project_id', $projects)->select('id'))->orderBy('column_id')->get(),
         DB::table('agent_runs')->where('workspace_id', $w->id)->orderBy('id')->get(),
+        DB::table('agent_roles')->where('workspace_id', $w->id)->orderBy('id')->get(),
         DB::table('agent_run_changes')->whereIn('run_id', DB::table('agent_runs')->where('workspace_id', $w->id)->select('id'))->orderBy('id')->get(),
     ]));
 }
@@ -420,6 +429,7 @@ beforeEach(function () {
     $this->bNotification = app(NotificationService::class)->notify($this->ann, $opsIssue, 'commented', ['action' => 'commented', 'from' => null, 'to' => null], $this->bob, null, 'web');
     $this->annB = app(AgentService::class)->create($this->ann, ['name' => 'B-SECRET token', 'level' => 'delete']);
     AiProvider::create(['workspace_id' => $this->b->id, 'provider' => 'anthropic', 'model' => 'B-SECRET model', 'key' => 'B-SECRET-key', 'monthly_token_cap' => 7]);
+    $this->bRole = AgentRole::create(['workspace_id' => $this->b->id, 'name' => 'B-SECRET role', 'instructions' => 'B-SECRET instructions', 'allowed_tools' => ['read_issue']]);
     // ann's own run in B, with a proposed change: only the workspace boundary stops her.
     $this->bRun = AgentRun::create(['workspace_id' => $this->b->id, 'issue_id' => $opsIssue->id, 'issue_key' => 'OPS-1', 'user_id' => $this->ann->id, 'agent_id' => $this->annB[0]->id,
         'role_name' => 'Instruction', 'instruction' => 'B-SECRET instruction', 'status' => AgentRunStatus::Finished]);

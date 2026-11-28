@@ -195,6 +195,12 @@ class AgentRunService
         }
         $run->setRelation('issue', $issue);
         $deadline = $run->started_at->copy()->addSeconds((int) $workspace->setting('run_timeout_seconds'));
+        // A role deleted since the run was queued: no role means a typed instruction, which is only "Instruction" (names are reserved).
+        if (! $run->role && $run->role_name !== 'Instruction') {
+            $this->end($run, AgentRunStatus::Failed, "The role {$run->role_name} was deleted.");
+
+            return;
+        }
         $tools = RunTools::for($run->role);
         $system = RunPrompt::system($run);
         $messages = [['role' => 'user', 'content' => RunPrompt::context($run)]];

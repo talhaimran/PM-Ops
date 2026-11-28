@@ -53,6 +53,50 @@ class AiSettingsService
         return ['cap' => $this->row($workspace)?->monthly_token_cap, 'used' => AgentRun::monthTokens($workspace)];
     }
 
+    /** Step B: what one in-app run may do before it stops (B-R2), from the workspace's settings. @return array{max_steps: int, token_budget: int, timeout_seconds: int} */
+    public function runLimits(Workspace $workspace): array
+    {
+        return ['max_steps' => (int) $workspace->setting('run_max_steps'), 'token_budget' => (int) $workspace->setting('run_token_budget'), 'timeout_seconds' => (int) $workspace->setting('run_timeout_seconds')];
+    }
+
+    /** The next run uses them; runs already started keep reading the settings per step. Ranges are checked by the controller. @param array{max_steps: int, token_budget: int, timeout_seconds: int} $limits */
+    public function setRunLimits(Workspace $workspace, User $actor, array $limits): void
+    {
+        DB::transaction(function () use ($workspace, $actor, $limits) {
+            Workspace::whereKey($workspace->id)->lockForUpdate()->firstOrFail();
+            $workspace->refresh();
+            $before = $this->runLimits($workspace);
+            $limits = array_map('intval', array_intersect_key($limits, $before));
+            if ($limits === $before) {
+                return;
+            }
+            $workspace->forceFill(['settings' => [...($workspace->settings ?? []), 'run_max_steps' => $limits['max_steps'], 'run_token_budget' => $limits['token_budget'], 'run_timeout_seconds' => $limits['timeout_seconds']]])->save();
+            $this->audit->log('agent_run_limits.changed', $workspace, ['before' => $before, 'after' => $limits], $workspace, $actor);
+        });
+    }
+
+    /**
+     * Owners and Admins (B-D6): this month's tokens by agent and the workspace's last 20 runs: who, which agent, issue, role,
+     * status, tokens. No instruction, steps or changes: only a run's starter sees those.
+     *
+     * @return array{by_agent: list<array{agent: string, tokens: int}>, recent: list<array<string, mixed>>}
+     */
+    public function usageDetail(Workspace $workspace): array
+    {
+        $byAgent = AgentRun::where('agent_runs.workspace_id', $workspace->id)->where('agent_runs.created_at', '>=', now()->utc()->startOfMonth())
+            ->leftJoin('agents', 'agents.id', '=', 'agent_runs.agent_id')->groupBy('agent_runs.agent_id', 'agents.name')
+            ->selectRaw('agents.name as agent, sum(tokens_in + tokens_out) as tokens')->orderByDesc('tokens')->orderBy('agents.name')->get();
+        $recent = AgentRun::where('workspace_id', $workspace->id)->with(['user:id,name', 'agent:id,name'])->latest('id')->limit(20)->get();
+
+        return [
+            'by_agent' => $byAgent->map(fn ($r) => ['agent' => $r->agent ?? 'Removed agent', 'tokens' => (int) $r->tokens])->all(),
+            'recent' => $recent->map(fn (AgentRun $r) => [
+                'id' => $r->id, 'who' => $r->user?->name ?? 'Removed user', 'agent' => $r->agent?->name ?? 'Removed agent', 'issue_key' => $r->issue_key,
+                'role' => $r->role_name, 'status' => $r->status->value, 'tokens' => $r->tokens_in + $r->tokens_out, 'created_at' => $r->created_at,
+            ])->all(),
+        ];
+    }
+
     /** The key belongs to one provider and endpoint: moving either means the old key must not go along. */
     public function keyMoves(Workspace $workspace, AiProviderType $provider, ?string $endpoint): bool
     {

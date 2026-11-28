@@ -9,6 +9,7 @@ use App\Enums\Entitlement;
 use App\Enums\WorkspaceRole;
 use App\Http\Middleware\EnsureWorkspaceWritable;
 use App\Models\Agent;
+use App\Models\AgentRun;
 use App\Models\ApprovalRequest;
 use App\Models\User;
 use App\Models\Workspace;
@@ -227,6 +228,8 @@ class AgentService
             ->unless($seesAll, fn ($q) => $q->where('owner_user_id', $viewer->id))
             ->orderBy('name')->orderBy('id')->get();
         $connections = $this->oauthConnections($agents->modelKeys());
+        $tokens = AgentRun::where('workspace_id', $workspace->id)->whereIn('agent_id', $agents->modelKeys())->where('created_at', '>=', now()->utc()->startOfMonth())
+            ->groupBy('agent_id')->selectRaw('agent_id, sum(tokens_in + tokens_out) as tokens')->pluck('tokens', 'agent_id');
 
         return $agents->map(fn (Agent $agent) => [
             'id' => $agent->id,
@@ -242,6 +245,7 @@ class AgentService
             'expires_at' => $agent->token?->expires_at,
             'created_at' => $agent->created_at,
             'connections' => $connections[$agent->id] ?? [],
+            'tokens_month' => (int) ($tokens[$agent->id] ?? 0),
         ])->all();
     }
 

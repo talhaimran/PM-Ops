@@ -4,6 +4,7 @@ use App\Http\Controllers\Auth\SocialSignInController;
 use App\Http\Controllers\Auth\TwoFactorController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\Web\AgentController;
+use App\Http\Controllers\Web\AgentRoleController;
 use App\Http\Controllers\Web\AgentRunController;
 use App\Http\Controllers\Web\AiSettingsController;
 use App\Http\Controllers\Web\ApprovalController;
@@ -86,6 +87,11 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
     Route::post('/settings/agents/{agent}/resume', [AgentController::class, 'resume'])->name('agents.resume')->whereNumber('agent');
     Route::post('/settings/agents/{agent}/regenerate', [AgentController::class, 'regenerate'])->name('agents.regenerate')->whereNumber('agent');
     Route::delete('/settings/agents/{agent}', [AgentController::class, 'revoke'])->name('agents.revoke')->whereNumber('agent');
+    Route::get('/settings/agents/roles', [AgentRoleController::class, 'index'])->name('agents.roles');
+    Route::post('/settings/agents/roles', [AgentRoleController::class, 'store'])->name('agents.roles.store');
+    Route::patch('/settings/agents/roles/{role}', [AgentRoleController::class, 'update'])->name('agents.roles.update')->whereNumber('role');
+    Route::delete('/settings/agents/roles/{role}', [AgentRoleController::class, 'destroy'])->name('agents.roles.destroy')->whereNumber('role');
+    Route::patch('/settings/agents/roles/{role}/apply', [AgentRoleController::class, 'apply'])->name('agents.roles.apply')->whereNumber('role');
 
     Route::get('/settings/general', [WorkspaceSettingsController::class, 'general'])->name('settings.general');
     Route::patch('/settings/general', [WorkspaceSettingsController::class, 'update'])->name('settings.general.update');
@@ -105,6 +111,7 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
     Route::patch('/settings/ai', [AiSettingsController::class, 'update'])->name('settings.ai.update');
     Route::delete('/settings/ai', [AiSettingsController::class, 'destroy'])->name('settings.ai.destroy');
     Route::patch('/settings/ai/cap', [AiSettingsController::class, 'cap'])->name('settings.ai.cap');
+    Route::patch('/settings/ai/run-limits', [AiSettingsController::class, 'runLimits'])->name('settings.ai.run-limits');
     Route::patch('/settings/ai/mode-c', [AiSettingsController::class, 'modeC'])->name('settings.ai.mode-c');
     Route::patch('/settings/sign-in-methods', [WorkspaceSettingsController::class, 'updateSignInMethods'])->name('settings.sign-in-methods.update');
     Route::get('/settings/audit-log/export', [AuditLogController::class, 'export'])->name('settings.audit-log.export');
@@ -132,6 +139,7 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
     Route::post('/issues/{key}/comments', [IssueController::class, 'comment'])->name('issues.comments.store');
     // Step B: in-app agent runs, only ever their starter's (B-D6).
     Route::post('/issues/{key}/runs', [AgentRunController::class, 'start'])->name('runs.store');
+    Route::post('/runs', [AgentRunController::class, 'startMany'])->name('runs.many');
     Route::post('/runs/{run}/cancel', [AgentRunController::class, 'cancel'])->name('runs.cancel')->whereNumber('run');
     Route::post('/runs/{run}/apply', [AgentRunController::class, 'apply'])->name('runs.apply')->whereNumber('run');
     Route::post('/runs/{run}/discard', [AgentRunController::class, 'discard'])->name('runs.discard')->whereNumber('run');

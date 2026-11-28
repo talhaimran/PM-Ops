@@ -11,7 +11,7 @@ import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
 import WarningConfirm from '@/Components/WarningConfirm';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, router, useForm, usePage } from '@inertiajs/react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { Bot, Plus } from 'lucide-react';
 import { FormEvent, useState } from 'react';
 
@@ -29,6 +29,7 @@ interface AgentRow {
     has_token: boolean;
     expires_at: string | null;
     connections: string[];
+    tokens_month: number;
 }
 
 const levels: Record<Level, { label: string; hint: string; tint: string }> = {
@@ -60,7 +61,8 @@ export default function Index({
     can: { manageAll: boolean };
     endpoints: { api: string; docs: string; mcp: string };
 }) {
-    const props = usePage().props as unknown as { flash?: { token?: string | null; tokenAgent?: string | null }; workspace?: { name: string } | null };
+    const props = usePage().props as unknown as { flash?: { token?: string | null; tokenAgent?: string | null }; workspace?: { name: string; role?: string | null } | null };
+    const admin = props.workspace?.role === 'owner' || props.workspace?.role === 'admin';
     const flashToken = props.flash?.token;
     const workspaceName = props.workspace?.name ?? 'this workspace';
     const [editing, setEditing] = useState<AgentRow | 'new' | null>(null);
@@ -97,6 +99,14 @@ export default function Index({
                         <dt className="text-muted">MCP (HTTP)</dt>
                         <dd className="font-mono text-text">{endpoints.mcp}</dd>
                     </dl>
+                    {admin && (
+                        <p className="mt-3 text-sm text-muted">
+                            Roles for in-app runs:{' '}
+                            <Link href={route('agents.roles')} className="text-primary underline">
+                                Settings → Agents → Roles
+                            </Link>
+                        </p>
+                    )}
                 </section>
 
                 {!agentsEnabled && (
@@ -198,7 +208,7 @@ function AgentTable({
             <table className="min-w-full text-left text-md">
                 <thead className="border-b border-line text-xs text-muted">
                     <tr>
-                        {['Agent', 'Level', 'Projects', 'Status', 'Last used', 'Expires', ''].map((h, i) => (
+                        {['Agent', 'Level', 'Projects', 'Status', 'Last used', 'Tokens this month', 'Expires', ''].map((h, i) => (
                             <th key={i} scope="col" className="px-3 py-2 font-normal">
                                 {h || <span className="sr-only">Actions</span>}
                             </th>
@@ -227,6 +237,7 @@ function AgentTable({
                                     <Pill tint={a.status === 'active' ? 'tint-good' : 'tint-warn'}>{a.status === 'active' ? 'Active' : 'Paused'}</Pill>
                                 </td>
                                 <td className="whitespace-nowrap px-3 py-2 text-muted">{a.last_used_at ? new Date(a.last_used_at).toLocaleString() : 'Never'}</td>
+                                <td className="whitespace-nowrap px-3 py-2 text-muted">{a.tokens_month.toLocaleString()}</td>
                                 <td className="whitespace-nowrap px-3 py-2 text-muted">{!a.has_token ? 'No token' : expired ? <span className="font-medium text-t-bad">Expired</span> : when(a.expires_at, 'Never')}</td>
                                 <td className="px-3 py-2">
                                     <div className="flex flex-wrap justify-end gap-1">

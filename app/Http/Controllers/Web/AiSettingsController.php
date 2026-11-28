@@ -40,6 +40,8 @@ class AiSettingsController extends Controller
             'providers' => array_map(fn (AiProviderType $p) => ['value' => $p->value, 'label' => $p->label()], AiProviderType::cases()),
             'env_warning' => $this->ai->envWarning(),
             'mode_c' => (bool) $workspace->setting('mode_c_enabled'),
+            'limits' => $this->ai->runLimits($workspace),
+            ...$this->ai->usageDetail($workspace),
         ]);
     }
 
@@ -67,6 +69,20 @@ class AiSettingsController extends Controller
         Gate::authorize('manageAi', $workspace);
         $cap = $request->validate(['monthly_token_cap' => ['nullable', 'integer', 'min:1', 'max:1000000000000']])['monthly_token_cap'];
         $this->ai->setCap($workspace, $request->user(), $cap);
+
+        return back();
+    }
+
+    public function runLimits(Request $request): RedirectResponse
+    {
+        $workspace = $this->current->get();
+        Gate::authorize('manageAi', $workspace);
+        $limits = $request->validate([
+            'max_steps' => ['required', 'integer', 'between:1,50'],
+            'token_budget' => ['required', 'integer', 'between:1000,1000000'],
+            'timeout_seconds' => ['required', 'integer', 'between:30,600'],
+        ]);
+        $this->ai->setRunLimits($workspace, $request->user(), $limits);
 
         return back();
     }

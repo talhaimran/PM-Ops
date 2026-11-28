@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Web;
 
 use App\Enums\AgentStatus;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\AgentRuns\StartManyRequest;
 use App\Http\Requests\AgentRuns\StartRunRequest;
 use App\Models\Agent;
 use App\Models\AgentRole;
@@ -23,18 +24,17 @@ class AgentRunController extends Controller
     public function start(StartRunRequest $request, string $key): RedirectResponse
     {
         $user = $request->user();
-        $issue = $this->issues->resolve($user, $key);
-        $workspaceId = $this->current->id();
-        $agents = Agent::where('owner_user_id', $user->id)->where('workspace_id', $workspaceId);
-        $agent = (clone $agents)->find($request->validated('agent'))
-            ?? throw ValidationException::withMessages(['agent' => 'Choose one of your own agents: '.((clone $agents)->where('status', AgentStatus::Active)->orderBy('name')->pluck('name')->implode(', ') ?: 'none yet').'.']);
-        $role = null;
-        if ($request->filled('role')) {
-            $roles = AgentRole::where(fn ($q) => $q->whereNull('workspace_id')->orWhere('workspace_id', $workspaceId));
-            $role = (clone $roles)->find($request->validated('role'))
-                ?? throw ValidationException::withMessages(['role' => 'That role was not found. Roles: '.$roles->orderBy('name')->pluck('name')->implode(', ').'.']);
-        }
-        $this->runs->start($user, $agent, $issue, $role, $request->validated('instruction'));
+        $this->runs->start($user, $this->agent($request), $this->issues->resolve($user, $key), $this->role($request), $request->validated('instruction'));
+
+        return back();
+    }
+
+    /** The list view's selection (B-R10): one run per issue, all or none. */
+    public function startMany(StartManyRequest $request): RedirectResponse
+    {
+        $user = $request->user();
+        $issues = collect($request->validated('issues'))->map(fn ($key) => $this->issues->resolve($user, $key));
+        $this->runs->startMany($user, $this->agent($request), $issues, $this->role($request), $request->validated('instruction'));
 
         return back();
     }
@@ -64,5 +64,24 @@ class AgentRunController extends Controller
         $this->changes->discard($run, $request->user(), $change);
 
         return back();
+    }
+
+    private function agent(StartRunRequest $request): Agent
+    {
+        $agents = Agent::where('owner_user_id', $request->user()->id)->where('workspace_id', $this->current->id());
+
+        return (clone $agents)->find($request->validated('agent'))
+            ?? throw ValidationException::withMessages(['agent' => 'Choose one of your own agents: '.((clone $agents)->where('status', AgentStatus::Active)->orderBy('name')->pluck('name')->implode(', ') ?: 'none yet').'.']);
+    }
+
+    private function role(StartRunRequest $request): ?AgentRole
+    {
+        if (! $request->filled('role')) {
+            return null;
+        }
+        $roles = AgentRole::where(fn ($q) => $q->whereNull('workspace_id')->orWhere('workspace_id', $this->current->id()));
+
+        return (clone $roles)->find($request->validated('role'))
+            ?? throw ValidationException::withMessages(['role' => 'That role was not found. Roles: '.$roles->orderBy('name')->pluck('name')->implode(', ').'.']);
     }
 }

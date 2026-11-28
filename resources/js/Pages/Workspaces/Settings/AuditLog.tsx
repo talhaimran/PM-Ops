@@ -65,6 +65,11 @@ const sentences: Record<string, string> = {
     'agent.token_regenerated': 'Regenerated the token of agent',
     'agent.oauth_connected': 'Connected an MCP client to agent',
     'agent_policy.changed': 'Changed the agent policy',
+    'agent_role.created': 'Created agent role',
+    'agent_role.updated': 'Changed agent role',
+    'agent_role.deleted': 'Deleted agent role',
+    'agent_role.apply_mode_changed': 'Changed how agent role applies changes:',
+    'agent_run_limits.changed': 'Changed the agent run limits',
     'issue.purged': 'Purged deleted issue',
     'audit_log.exported': 'Exported the audit log',
 };
@@ -74,6 +79,7 @@ const viaLabel: Record<string, string> = { web: 'Web', api: 'API', mcp: 'MCP', s
 function detail(m: Entry['metadata']): string | null {
     if (!m) return null;
     if (m.from && m.to) return `${m.from} → ${m.to}`;
+    if (typeof m.before === 'string' && typeof m.after === 'string') return `${m.before} → ${m.after}`;
     if (m.before && m.after) {
         const before = m.before as Record<string, unknown>;
         const after = m.after as Record<string, unknown>;
