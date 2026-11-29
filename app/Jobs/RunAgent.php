@@ -19,15 +19,19 @@ class RunAgent implements ShouldQueue
     /** A worker killed at the timeout still marks the run failed (failed() below). */
     public bool $failOnTimeout = true;
 
+    /** The run's time limit, fixed when it is queued: the loop uses it too, so a later settings change can't make them disagree. */
+    public int $timeoutSeconds = 180;
+
     /** $timeoutSeconds: the workspace's run_timeout_seconds; the worker gets 30 s more, so the loop's own limit stops it first. */
     public function __construct(public int $runId, int $timeoutSeconds = 180)
     {
+        $this->timeoutSeconds = $timeoutSeconds;
         $this->timeout = $timeoutSeconds + 30;
     }
 
     public function handle(AgentRunService $runs): void
     {
-        $runs->run($this->runId);
+        $runs->run($this->runId, $this->timeoutSeconds);
     }
 
     public function failed(?Throwable $e): void

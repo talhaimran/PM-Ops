@@ -41,7 +41,9 @@ test('Owners and Admins create, edit and delete custom roles, each audited', fun
     expect(AuditLog::where('action', 'agent_role.created')->count())->toBe(2)
         ->and(AuditLog::where('action', 'agent_role.updated')->first()->metadata['before']['name'])->toBe('Reviewer 0')
         ->and(AuditLog::where('action', 'agent_role.deleted')->count())->toBe(2)
-        ->and(AuditLog::where('action', 'agent_role.created')->first()->target_label)->toBe('Reviewer 0');
+        ->and(AuditLog::where('action', 'agent_role.created')->first()->target_label)->toBe('Reviewer 0')
+        // The instructions text is never written to the audit log.
+        ->and(AuditLog::where('action', 'like', 'agent_role.%')->get()->toJson())->not->toContain($this->payload['instructions']);
 });
 
 test('Members and agent tokens cannot read or write roles', function () {

@@ -59,7 +59,7 @@ class AiSettingsService
         return ['max_steps' => (int) $workspace->setting('run_max_steps'), 'token_budget' => (int) $workspace->setting('run_token_budget'), 'timeout_seconds' => (int) $workspace->setting('run_timeout_seconds')];
     }
 
-    /** The next run uses them; runs already started keep reading the settings per step. Ranges are checked by the controller. @param array{max_steps: int, token_budget: int, timeout_seconds: int} $limits */
+    /** Steps and budget apply from each run's next step; the time limit applies to runs queued after saving. Ranges are checked by the controller. @param array{max_steps: int, token_budget: int, timeout_seconds: int} $limits */
     public function setRunLimits(Workspace $workspace, User $actor, array $limits): void
     {
         DB::transaction(function () use ($workspace, $actor, $limits) {

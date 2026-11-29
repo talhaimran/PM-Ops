@@ -270,7 +270,7 @@ export default function Ai({
 
                 <section className="rounded-card bg-card p-5 shadow sm:p-6">
                     <h2 className="text-lg text-text">Run limits</h2>
-                    <p className="mt-1 text-sm text-muted">A run stops when it reaches any of these. Saved values apply from each run’s next step, running ones included.</p>
+                    <p className="mt-1 text-sm text-muted">A run stops when it reaches any of these. Steps and tokens apply from each run’s next step, running ones included; the time limit applies to runs started after saving.</p>
                     <form
                         onSubmit={(e) => {
                             e.preventDefault();
