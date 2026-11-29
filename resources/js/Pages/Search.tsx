@@ -15,6 +15,8 @@ const MAX_SELECTED = 25;
 export default function Search({ issues, filters, ask }: { issues: Paginated<Issue>; filters: { q?: string; sort?: string }; ask: AskAgentData | null }) {
     const [selected, setSelected] = useState<string[]>([]);
     const [asking, setAsking] = useState(false);
+    // Said once after starting, so the person knows where the runs went.
+    const [started, setStarted] = useState<string | null>(null);
 
     return (
         <AuthenticatedLayout
@@ -25,6 +27,11 @@ export default function Search({ issues, filters, ask }: { issues: Paginated<Iss
             <Head title={filters.q ? `Search: ${filters.q}` : 'Search'} />
 
             <div className="space-y-4 px-4 pb-10 md:px-8">
+                {started && selected.length === 0 && (
+                    <p role="status" className="text-sm text-muted">
+                        {started}
+                    </p>
+                )}
                 {ask && selected.length > 0 && (
                     <div className="space-y-2" role="region" aria-label="Ask an agent about the selection">
                         <div className="flex flex-wrap items-center gap-3 text-sm text-muted">
@@ -45,8 +52,10 @@ export default function Search({ issues, filters, ask }: { issues: Paginated<Iss
                             <AskAgent
                                 issues={selected}
                                 ask={ask}
-                                onClose={() => {
+                                onClose={(ok) => {
                                     setAsking(false);
+                                    if (!ok) return;
+                                    setStarted(`Started ${selected.length} ${selected.length === 1 ? 'run' : 'runs'}. Open an issue to see its run in the AI box.`);
                                     setSelected([]);
                                 }}
                             />

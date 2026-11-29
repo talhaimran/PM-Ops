@@ -87,6 +87,19 @@ test('an issue the person or the agent cannot see is refused by key, and nothing
     expect(AgentRun::count())->toBe(0);
 });
 
+test('a Viewer selecting an issue they can only read gets a form error naming it, and nothing is queued', function () {
+    $keys = ($this->keys)(2);
+    $ops = makeProject($this->owner, 'OPS');
+    $readOnly = makeIssue($ops, $this->owner);
+    $member = addMember($this->web, User::factory()->create(), ProjectRole::Member);
+    addMember($ops, $member, ProjectRole::Viewer);
+    [$theirs] = makeAgent($member, AgentLevel::Write);
+
+    $this->actingAs($member)->post(w('/runs'), ['issues' => [$keys[0], $readOnly->key], 'agent' => $theirs->id, 'instruction' => 'x'])
+        ->assertSessionHasErrors(['issue' => "You can't change {$readOnly->key}, so an agent can't work on it."]);
+    expect(AgentRun::count())->toBe(0);
+});
+
 test('only your own agents and real roles are accepted, as for one issue', function () {
     $keys = ($this->keys)(1);
     [$theirs] = makeAgent(addMember($this->web, User::factory()->create(), ProjectRole::Member), AgentLevel::Write);

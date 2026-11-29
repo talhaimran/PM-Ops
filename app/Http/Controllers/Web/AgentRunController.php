@@ -34,6 +34,10 @@ class AgentRunController extends Controller
     {
         $user = $request->user();
         $issues = collect($request->validated('issues'))->map(fn ($key) => $this->issues->resolve($user, $key));
+        // Search offers the selection without a per-project check, so a read-only issue is a form error, not a 403.
+        if ($denied = $issues->first(fn ($issue) => $user->cannot('update', $issue))) {
+            throw ValidationException::withMessages(['issue' => "You can't change {$denied->key}, so an agent can't work on it."]);
+        }
         $this->runs->startMany($user, $this->agent($request), $issues, $this->role($request), $request->validated('instruction'));
 
         return back();

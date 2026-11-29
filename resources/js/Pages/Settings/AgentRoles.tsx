@@ -70,7 +70,7 @@ export default function AgentRoles({ roles, tools }: { roles: Role[]; tools: str
                             <thead className="border-b border-line text-xs text-muted">
                                 <tr>
                                     {['Role', 'Tools', 'Apply directly', ''].map((h, i) => (
-                                        <th key={i} scope="col" className="px-3 py-2 font-normal">
+                                        <th key={i} scope="col" className={`px-3 py-2 font-normal ${h === 'Tools' ? 'hidden sm:table-cell' : ''}`}>
                                             {h || <span className="sr-only">Actions</span>}
                                         </th>
                                     ))}
@@ -83,8 +83,10 @@ export default function AgentRoles({ roles, tools }: { roles: Role[]; tools: str
                                             <span className="text-text">{r.name}</span>
                                             {r.builtin && <span className="ml-2 inline-flex h-pill-h items-center rounded-pill px-2.5 text-xs font-semibold tint-slate">Built in</span>}
                                             <div className="mt-0.5 line-clamp-2 text-sm text-muted">{r.instructions}</div>
+                                            {/* On phones the Tools column is hidden so the switch stays in view; the tools show here. */}
+                                            <div className="mt-1 break-words text-xs text-muted sm:hidden">{r.allowed_tools.join(', ')}</div>
                                         </td>
-                                        <td className="px-3 py-2 text-sm text-text">{r.allowed_tools.join(', ')}</td>
+                                        <td className="hidden px-3 py-2 text-sm text-text sm:table-cell">{r.allowed_tools.join(', ')}</td>
                                         <td className="px-3 py-2">
                                             <label className="flex min-h-control-h-sm items-center gap-2 text-sm text-text">
                                                 <Checkbox checked={r.apply_mode === 'apply'} onChange={(e) => apply(r, e.target.checked)} aria-label={`Apply changes directly for ${r.name}`} />
@@ -109,7 +111,7 @@ export default function AgentRoles({ roles, tools }: { roles: Role[]; tools: str
                         </table>
                     </div>
                     <p className="mt-3 text-sm text-muted">
-                        Applying directly lets a run change issues as its agent, as soon as it finishes, when the agent has write access.
+                        Applying directly lets a run change issues as its agent, as it proposes each one, when the agent has write access.
                     </p>
                 </section>
             </div>
