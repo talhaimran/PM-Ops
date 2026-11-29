@@ -57,6 +57,13 @@ Spec section 5 lists the conventions for all new code; these are how step 0 buil
 - MCP OAuth: `config/mcp.php` allowlists redirects (`PM_MCP_REDIRECT_DOMAINS` / `_SCHEMES`); consent applies the workspace's rules. Keep the allowlist narrow.
 - Demo seed: the "Demo token" agent and one pending approval (WEB-5 to Done) are made through the services, so keep it that way.
 
+## Agent runs (step B)
+- `AgentRunService::start` / `startMany` is the only entry (people in the web UI, never tokens); it queues `RunAgent` with the time limit fixed then. `AiClient` is the only caller of providers, always through `AiRequestGuard`; `RunTools` are propose-only behind a fixed allowlist.
+- B-R1: `ActivityLogger::forRun` binds the run, so its agent acts with `via=agent_run` and sees only what the agent may (`accessibleProjects()` also drops projects with Mode C off). `forRunApply` records a panel apply (agent and run, `via=web`).
+- `ChangeSetService` is the only applier and discarder of `agent_run_changes`; `editable()` (issue visible plus `update`) is the rule, direct apply uses the role's switch (`agent_role_apply` for built-ins, `agent_roles.apply_mode`). Done still goes through `ApprovalService::needsApproval`.
+- B-D6: only the starter sees a run's content; Owners and Admins see usage only. Issue data reaches the model only inside `<untrusted_issue_data>` (`RunPrompt`).
+- Demo seed: the finished Triage run is made through the services with a scripted `AiClient` and a provider row that exists only while it runs.
+
 ## Statuses (step 1)
 - Statuses are a workspace library (`StatusService`); columns map to them (`column_statuses`) and issues hold `status_id`. Done means the status category: `Issue::scopeOpen`, `scopeCompleted` (resolution Done) and `Status::isDone`; never a column position.
 - Written in one place: status, resolution and `resolved_at` in `IssueService::create/update` (`resolution()`); `issues.version` / `comments.version` bumped there and in `CommentService`; history rows (`issue_status_history`, `sprint_scope_events`, `estimate_history`) only through `HistoryRecorder`, who/agent/via from `ActivityLogger::attribution()`.

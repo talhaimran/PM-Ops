@@ -241,6 +241,18 @@ Workspace Owners and Admins set the AI provider (Anthropic, OpenAI, Google, or a
 
 To configure it on the server instead, set `PM_AI_PROVIDER`, `PM_AI_MODEL`, `PM_AI_KEY` and, for `openai_compatible`, `PM_AI_ENDPOINT`. The page is then read-only ("Configured by your server"); only the token cap stays editable. If the variables are incomplete or unusable (no key, no endpoint, a refused endpoint), they are ignored and the page says so, naming the variables and never their values. Endpoints must be `https://` (or `http://localhost`) and may not point at private or reserved addresses. The same check runs on every request to the provider: the host's DNS answers must all be public (private, loopback, link-local, carrier-grade NAT, multicast, cloud metadata and other reserved ranges, IPv4 or IPv6, are refused), the request connects to the address that was checked, and redirects aren't followed.
 
+### Agent runs (Mode C)
+
+With a provider set and Mode C on (workspace switch in Settings → AI, one per project), people can ask one of their own agents to work on an issue: **Ask agent** in the AI box, or on selected rows of the Search/list page (up to 25). Pick a role (built-in Triage, Writer, Planner, Summariser, or a custom one) or type an instruction. Runs are started in the web app only; tokens can't start them.
+
+- **Queue worker required.** Runs are queued jobs. Run `php artisan queue:work` (or `composer run dev`); without a worker they stay queued.
+- **Propose only.** A run reads issues and proposes field changes, child issues and links, plus a final comment. Nothing changes until its starter applies the proposals in the panel (all, or one by one), unless the role is switched to apply directly. A move to Done is never part of a run. Conflicts with edits made since are shown per field.
+- **Limits** (Settings → AI, Owners and Admins): steps (default 15), tokens per run (50,000) and seconds (180; fixed when the run is queued). The plan's runs per day and the monthly token cap (soft: runs already active may pass it) apply too. Settings → AI shows usage; the Agents page shows tokens per agent.
+- **Roles:** Owners and Admins add custom roles at Settings → Agents → Roles (instructions and a set of the five run tools).
+- **What goes to the provider:** the role's instructions, the project's agent instructions, your typed instruction, and the issue the agent can see: its fields, parent, children, visible links and its last 20 comments, plus whatever the agent reads or searches with its tools. Issue text is marked as untrusted data in the prompt. Only issues the agent's own project scope allows are read. No keys or other workspace data are sent.
+- **Privacy:** only the person who started a run sees its steps and instruction. After 30 days steps, the instruction and unapplied proposals are deleted; who, when, issue and tokens stay.
+- **Demo seed:** the demo workspace has one finished Triage run on WEB-19 with a proposed change. It has no provider (the seed adds none), so "Ask agent" stays hidden until you set one in Settings → AI.
+
 Every REST and MCP call uses the token as `Authorization: Bearer <token>`.
 
 ### Untrusted text

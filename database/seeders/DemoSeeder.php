@@ -5,8 +5,17 @@ namespace Database\Seeders;
 use App\Enums\ProjectRole;
 use App\Enums\Reaction;
 use App\Enums\WorkspaceRole;
+use App\Models\Agent;
+use App\Models\AgentRole;
+use App\Models\AiProvider;
+use App\Models\Issue;
 use App\Models\User;
+use App\Models\Workspace;
+use App\Services\AgentRunService;
 use App\Services\AgentService;
+use App\Services\Ai\AiClient;
+use App\Services\Ai\AiReply;
+use App\Services\AiSettingsService;
 use App\Services\ApprovalService;
 use App\Services\CommentService;
 use App\Services\CurrentWorkspace;
@@ -169,6 +178,8 @@ class DemoSeeder extends Seeder
             app(StatusService::class)->resolveFor($project, 'Done'), 'Review notes are addressed and checks are green.',
         );
 
+        $this->seedRun($workspace, $demo, $agent, $issues->resolve($demo, 'WEB-19'));
+
         $this->command?->newLine();
         $this->command?->info('Demo workspace ready: project WEB with '.$project->issues()->count().' issues, active sprint "'.$sprint1->name.'".');
         $this->command?->line('  Log in at '.url('/login').' as demo@example.com / password');
@@ -177,5 +188,44 @@ class DemoSeeder extends Seeder
         $this->command?->line('  MCP over HTTP: '.url('/mcp').' (Authorization: Bearer <token>)');
         $this->command?->line('  MCP over stdio: PM_MCP_TOKEN=<token> php artisan mcp:start pm');
         $this->command?->warn('  The token is shown only now. Revoke it at '.url('/demo/settings/agents').' when you are done.');
+    }
+
+    /**
+     * One finished Triage run (WEB-19) with a proposed priority change, through AgentRunService with a scripted client.
+     * Starting a run needs a provider, so a keyless local one exists only for these lines and is removed in finally;
+     * it is made with the model, not AiSettingsService, so the audit log shows no provider change.
+     */
+    private function seedRun(Workspace $workspace, User $demo, Agent $agent, Issue $issue): void
+    {
+        $row = AiProvider::create(['workspace_id' => $workspace->id, 'provider' => 'openai_compatible', 'model' => 'demo', 'endpoint' => 'http://localhost:11434']);
+        try {
+            // shortcut: skipped where a local endpoint is refused (Cloud edition); upgrade if the demo needs runs there.
+            if (! app(AiSettingsService::class)->for($workspace)) {
+                return;
+            }
+            $script = [
+                new AiReply(null, [['id' => 'call_demo', 'name' => 'propose_fields', 'args' => ['priority' => 'highest']]], 120, 25),
+                new AiReply('The footer is unreachable for iOS users, so I proposed raising the priority to Highest.', [], 160, 30),
+            ];
+            // Bound before the service is resolved: with a sync queue the dispatched job runs at once through it.
+            app()->instance(AiClient::class, new class($script) extends AiClient
+            {
+                public function __construct(private array $script) {}
+
+                public function chat(Workspace $workspace, string $system, array $messages, array $tools, int $timeout): AiReply
+                {
+                    return array_shift($this->script) ?? new AiReply('Done.', [], 1, 1);
+                }
+            });
+            app()->forgetInstance(AgentRunService::class);
+            $runs = app(AgentRunService::class);
+            $run = $runs->start($demo, $agent, $issue, AgentRole::whereNull('workspace_id')->where('name', 'Triage')->firstOrFail(), null);
+            // A queued database job would do this later; the run is already finished then, so that job does nothing.
+            $runs->run($run->id, (int) $workspace->setting('run_timeout_seconds'));
+        } finally {
+            app()->forgetInstance(AiClient::class);
+            app()->forgetInstance(AgentRunService::class);
+            $row->delete();
+        }
     }
 }

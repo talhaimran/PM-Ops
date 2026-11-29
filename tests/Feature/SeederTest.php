@@ -1,11 +1,15 @@
 <?php
 
 use App\Enums\AgentLevel;
+use App\Enums\AgentRunChangeStatus;
+use App\Enums\AgentRunStatus;
 use App\Enums\IssueType;
 use App\Enums\Resolution;
 use App\Enums\SprintState;
 use App\Enums\WorkspaceRole;
 use App\Models\Agent;
+use App\Models\AgentRun;
+use App\Models\AiProvider;
 use App\Models\ApprovalRequest;
 use App\Models\CommentReaction;
 use App\Models\InboxItem;
@@ -18,6 +22,7 @@ use App\Models\Status;
 use App\Models\User;
 use App\Models\Workspace;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\PersonalAccessToken;
 
 test('demo seed builds a usable project and prints a working token', function () {
@@ -111,4 +116,19 @@ test('demo seed has watchers, a mention of demo, a reaction and an unread inbox'
         ->and(CommentReaction::count())->toBeGreaterThan(0)
         ->and(InboxItem::where('user_id', $demo->id)->whereNull('read_at')->count())->toBeGreaterThan(1)
         ->and(InboxItem::where('user_id', $demo->id)->where('issue_id', $web10->id)->exists())->toBeTrue();
+});
+
+test('demo seed leaves one finished Triage run with a proposed change and no provider behind', function () {
+    $this->artisan('db:seed')->assertSuccessful();
+
+    $run = AgentRun::sole();
+    expect($run->status)->toBe(AgentRunStatus::Finished)
+        ->and($run->role_name)->toBe('Triage')
+        ->and($run->issue_key)->toBe('WEB-19')
+        ->and($run->user->email)->toBe('demo@example.com')
+        ->and($run->agent->name)->toBe('Demo token')
+        ->and($run->changes()->where('status', AgentRunChangeStatus::Proposed)->where('target', 'priority')->exists())->toBeTrue()
+        ->and(AiProvider::count())->toBe(0)
+        ->and(DB::table('audit_logs')->where('action', 'like', 'ai_provider.%')->count())->toBe(0)
+        ->and(Issue::where('number', 19)->sole()->priority->value)->toBe('high');
 });
