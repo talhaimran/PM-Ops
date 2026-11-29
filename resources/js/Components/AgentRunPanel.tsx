@@ -21,7 +21,7 @@ const statusTint: Record<AgentRunStatus, [string, string]> = {
  * Apply all / per-change Apply and Discard. Propose again starts the same run (`canRepeat`) or opens Ask (`onAsk`, B-R8).
  * A refusal (applied meanwhile, issue gone, the month's cap…) shows under the panel.
  */
-export default function AgentRunPanel({ run, issueKey, canRepeat, onAsk }: { run: AgentRun; issueKey: string; canRepeat: boolean; onAsk: () => void }) {
+export default function AgentRunPanel({ run, issueKey, canRepeat, onAsk }: { run: AgentRun; issueKey: string; canRepeat: boolean; onAsk?: () => void }) {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [ask, dialog] = useWarningConfirm();
@@ -37,7 +37,7 @@ export default function AgentRunPanel({ run, issueKey, canRepeat, onAsk }: { run
             onFinish: () => setBusy(false),
         });
     const post = (name: string, params: number[]) => send(route(name, params));
-    const proposeAgain = () => (canRepeat ? send(route('runs.store', issueKey), { agent: run.agent_id, role: run.role_id, instruction: run.instruction }) : onAsk());
+    const proposeAgain = () => (canRepeat ? send(route('runs.store', issueKey), { agent: run.agent_id, role: run.role_id, instruction: run.instruction }) : onAsk?.());
 
     return (
         <article className="space-y-3 rounded-card border border-line bg-card p-4" aria-label="Agent run">
@@ -72,7 +72,7 @@ export default function AgentRunPanel({ run, issueKey, canRepeat, onAsk }: { run
             {run.changes.length > 0 && <ChangeSetDiff run={run} busy={busy} onApply={(c) => post('runs.changes.apply', [run.id, c.id])} onDiscard={(c) => post('runs.changes.discard', [run.id, c.id])} />}
             {(act.apply > 0 || act.discard > 0 || act.propose) && !isActive(run) && (
                 <div className="flex flex-wrap justify-end gap-2">
-                    {act.propose && (
+                    {act.propose && (canRepeat || onAsk) && (
                         <button type="button" disabled={busy} className={`${button} border border-line-2 text-text hover:bg-card-2`} onClick={proposeAgain}>
                             Propose again
                         </button>

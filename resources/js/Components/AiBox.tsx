@@ -50,7 +50,7 @@ export default function AiBox({ issue, full = false }: { issue: Issue; full?: bo
                                 run={run}
                                 issueKey={issue.key}
                                 canRepeat={!!ask?.agents.some((a) => a.id === run.agent_id)}
-                                onAsk={() => setAsking({ agent: run.agent_id, role: run.role_id, instruction: run.instruction })}
+                                onAsk={ask ? () => setAsking({ agent: run.agent_id, role: run.role_id, instruction: run.instruction }) : undefined}
                             />
                         </>
                     )}

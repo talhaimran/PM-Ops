@@ -27,6 +27,7 @@ class RunAgent implements ShouldQueue
     {
         $this->timeoutSeconds = $timeoutSeconds;
         $this->timeout = $timeoutSeconds + 30;
+        $this->onConnection('agent-runs')->onQueue('agent-runs');
     }
 
     public function handle(AgentRunService $runs): void

@@ -18,6 +18,7 @@ use App\Services\AgentService;
 use App\Services\IssueService;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -45,11 +46,20 @@ class RunTools
 
     private const SEARCH_LIMIT = 10;
 
+    /** The version of its own issue each run last showed the model, by run id: field proposals are checked against it (B-R8). */
+    private array $shown = [];
+
     public function __construct(private IssueService $issues, private AgentService $agents) {}
 
-    /** The tools $role may call (null: a typed instruction, B-R17), as provider-neutral {name, description, parameters}. */
-    public static function for(?AgentRole $role): array
+    public function shown(AgentRun $run, int $version): void
     {
+        $this->shown[$run->id] = $version;
+    }
+
+    /** The tools $role may call (null: a typed instruction, B-R17), as provider-neutral {name, description, parameters}. */
+    public static function for(?AgentRole $role, bool $direct = false): array
+    {
+        $review = $direct ? 'It is applied as proposed.' : 'A person reviews it.';
         $names = $role ? array_values(array_intersect(self::ALL, $role->allowed_tools)) : self::ALL;
         $string = fn (string $description, ?array $enum = null) => ['type' => 'string', 'description' => $description, ...($enum ? ['enum' => $enum] : [])];
         $key = ['type' => 'object', 'properties' => ['key' => $string('An issue key like WEB-12.')], 'required' => ['key']];
@@ -63,13 +73,13 @@ class RunTools
         $tools = [
             'read_issue' => ['Read one issue: fields, parent, links and recent comments.', $key],
             'search_issues' => ['Find issues by text in the title, or by key.', ['type' => 'object', 'properties' => ['q' => $string('Words from the title, or a key.')], 'required' => ['q']]],
-            'propose_fields' => ['Propose new values for fields of the issue you work on. A person reviews them.',
+            'propose_fields' => ['Propose new values for fields of the issue you work on. '.($direct ? 'They are applied as proposed.' : 'A person reviews them.'),
                 ['type' => 'object', 'properties' => Arr::only($fields, self::fieldsFor($role))]],
-            'propose_child_issue' => ['Propose a new child issue under the issue you work on. A person reviews it.', ['type' => 'object', 'properties' => [
+            'propose_child_issue' => ['Propose a new child issue under the issue you work on. '.$review, ['type' => 'object', 'properties' => [
                 ...Arr::only($fields, ['title', 'description', 'type', 'priority']),
                 'story_points' => ['type' => 'integer', 'minimum' => 0, 'description' => 'Estimate in story points.'],
             ], 'required' => ['title']]],
-            'propose_link' => ['Propose a link from the issue you work on to another issue. A person reviews it.', ['type' => 'object', 'properties' => [
+            'propose_link' => ['Propose a link from the issue you work on to another issue. '.$review, ['type' => 'object', 'properties' => [
                 'type' => $string('Link type.', self::linksFor($role)),
                 'issue' => $string('The other issue\'s key.'),
             ], 'required' => ['type', 'issue']]],
@@ -140,7 +150,12 @@ class RunTools
     {
         $data = Validator::make($args, ['key' => ['required', 'string', 'max:30']])->validate();
 
-        return RunPrompt::issue($this->issues->resolve($run->user, $data['key']), $run->user);
+        $issue = $this->issues->resolve($run->user, $data['key']);
+        if ($issue->id === $run->issue_id) {
+            $this->shown($run, $issue->version);
+        }
+
+        return RunPrompt::issue($issue, $run->user);
     }
 
     private function searchIssues(AgentRun $run, array $args): array
@@ -165,10 +180,14 @@ class RunTools
         $this->ensureRoom($run, count($data));
         $now = ['title' => $issue->title, 'description' => $issue->description, 'type' => $issue->type->value, 'priority' => $issue->priority->value,
             'labels' => $issue->labels()->pluck('name')->all()];
+        $version = $this->shown[$run->id] ?? $issue->version;
         foreach ($data as $field => $value) {
-            // A newer proposal for the same field replaces the one not yet applied.
-            AgentRunChange::updateOrCreate(['run_id' => $run->id, 'kind' => 'field', 'target' => $field, 'status' => AgentRunChangeStatus::Proposed],
-                ['before' => ['value' => $now[$field]], 'after' => ['value' => $value], 'issue_version' => $issue->version]);
+            // A newer proposal for the same field replaces the one not yet applied; the lock keeps an apply in flight from being rewritten.
+            DB::transaction(function () use ($run, $field, $value, $now, $version) {
+                $key = ['run_id' => $run->id, 'kind' => 'field', 'target' => $field, 'status' => AgentRunChangeStatus::Proposed];
+                $values = ['before' => ['value' => $now[$field]], 'after' => ['value' => $value], 'issue_version' => $version];
+                ($row = AgentRunChange::where($key)->lockForUpdate()->first()) ? $row->update($values) : AgentRunChange::create([...$key, ...$values]);
+            });
         }
 
         return ['proposed' => array_keys($data)];

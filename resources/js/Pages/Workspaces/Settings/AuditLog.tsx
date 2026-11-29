@@ -73,7 +73,7 @@ const sentences: Record<string, string> = {
     'issue.purged': 'Purged deleted issue',
     'audit_log.exported': 'Exported the audit log',
 };
-const viaLabel: Record<string, string> = { web: 'Web', api: 'API', mcp: 'MCP', system: 'System' };
+const viaLabel: Record<string, string> = { web: 'Web', api: 'API', mcp: 'MCP', agent_run: 'Run', system: 'System' };
 
 /** "member → admin", or "name: Acme → Acme Co" for before/after changes. */
 function detail(m: Entry['metadata']): string | null {

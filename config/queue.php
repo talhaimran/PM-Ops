@@ -44,6 +44,16 @@ return [
             'after_commit' => false,
         ],
 
+        // Runs wait on a model for minutes: their own queue keeps live updates and mail moving, and retry_after outlasts the longest run (600 s + 30 s slack + 30 s).
+        'agent-runs' => env('QUEUE_CONNECTION') === 'sync' ? ['driver' => 'sync'] : [
+            'driver' => 'database',
+            'connection' => env('DB_QUEUE_CONNECTION'),
+            'table' => env('DB_QUEUE_TABLE', 'jobs'),
+            'queue' => 'agent-runs',
+            'retry_after' => 660,
+            'after_commit' => false,
+        ],
+
         'beanstalkd' => [
             'driver' => 'beanstalkd',
             'host' => env('BEANSTALKD_QUEUE_HOST', 'localhost'),

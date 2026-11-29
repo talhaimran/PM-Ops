@@ -61,6 +61,8 @@ class AppServiceProvider extends ServiceProvider
         if (config('broadcasting.default') !== 'reverb' || ! $reverb['key'] || ! $reverb['secret'] || ! $reverb['app_id']) {
             DevCommands::except('reverb');
         }
+        // Agent runs have their own queue (config/queue.php); the dev worker covers it too.
+        DevCommands::artisan('queue:listen agent-runs --queue=agent-runs --tries=1 --timeout=0', 'runs');
         // Names people choose (workspace, inviter, project) are echoed into Markdown mail: keep them text, not links.
         Markdown::withSecuredEncoding();
         Model::preventLazyLoading(! $this->app->isProduction());
