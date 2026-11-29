@@ -382,7 +382,7 @@ function toolReply(string $name, array $args, int $in = 100, int $out = 20, ?str
 /** Runs a queued agent run's job now, as the worker would, and returns the run as stored. */
 function runAgentNow(AgentRun $run): AgentRun
 {
-    (new RunAgent($run->id))->handle(app(AgentRunService::class));
+    (new RunAgent($run->id, (int) Workspace::findOrFail($run->workspace_id)->setting('run_timeout_seconds')))->handle(app(AgentRunService::class));
 
     return $run->fresh();
 }

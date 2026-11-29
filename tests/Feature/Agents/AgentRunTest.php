@@ -241,6 +241,31 @@ test('the token budget and the time limit stop a run, using the configured numbe
         ->and($ai->calls[0]['timeout'])->toBe(60);
 });
 
+test('PR 55 review: a run keeps the time limit it was queued with, so the worker timeout and the loop agree', function () {
+    $setTimeout = fn (int $s) => $this->ws->forceFill(['settings' => [...($this->ws->fresh()->settings ?? []), 'run_timeout_seconds' => $s]])->save();
+    $run = startTriage($this);
+    $job = null;
+    Queue::assertPushed(RunAgent::class, function (RunAgent $j) use ($run, &$job) {
+        return $j->runId === $run->id && ($job = $j);
+    });
+    expect([$job->timeoutSeconds, $job->timeout])->toBe([180, 210]);
+
+    // Raised while queued: the worker still stops at 210 s, so the loop must stop at 180 s, and say so.
+    $setTimeout(600);
+    scriptAi([fn () => tap(toolReply('read_issue', ['key' => 'WEB-1']), fn () => $this->travel(181)->seconds())]);
+    $job->handle(app(AgentRunService::class));
+    expect($run->fresh()->error)->toBe('Stopped: reached the 3-minute time limit');
+
+    // Lowered while running: the run keeps the limit it started with.
+    $run = startTriage($this);
+    scriptAi([fn () => tap(toolReply('read_issue', ['key' => 'WEB-1']), function () use ($setTimeout) {
+        $setTimeout(30);
+        $this->travel(31)->seconds();
+    }), new AiReply('Done.', [], 10, 5)]);
+    (new RunAgent($run->id, 600))->handle(app(AgentRunService::class));
+    expect([$run->fresh()->status, $run->fresh()->error])->toBe([AgentRunStatus::Finished, null]);
+});
+
 test('a run that crosses the monthly cap stops after that step', function () {
     aiReady($this->ws, ['monthly_token_cap' => 1000]);
     $ai = scriptAi([toolReply('read_issue', ['key' => 'WEB-1'], 900, 200), toolReply('read_issue', ['key' => 'WEB-1'])]);

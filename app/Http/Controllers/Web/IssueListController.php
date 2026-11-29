@@ -10,6 +10,7 @@ use App\Http\Resources\ApprovalRequestResource;
 use App\Http\Resources\IssueResource;
 use App\Http\Resources\ProjectResource;
 use App\Models\Project;
+use App\Services\AiSettingsService;
 use App\Services\ApprovalService;
 use App\Services\CurrentWorkspace;
 use App\Services\DashboardService;
@@ -27,7 +28,7 @@ class IssueListController extends Controller
 {
     use PresentsIssue;
 
-    public function __construct(private ProjectService $projects, private IssueService $issues, private DashboardService $dashboard) {}
+    public function __construct(private ProjectService $projects, private IssueService $issues, private DashboardService $dashboard, private CurrentWorkspace $current) {}
 
     public function index(IssueListRequest $request, Project $project): Response
     {
@@ -63,7 +64,16 @@ class IssueListController extends Controller
             'peek' => $this->peek($request),
             'issues' => IssueResource::collection($this->issues->list($request->user(), null, $params))->response()->getData(true),
             'filters' => (object) $params,
+            // B-R10: the selection can start runs when a provider and Mode C are on; each project's own switch is checked at start.
+            'ask' => $this->canAsk() ? $this->askAgent($request->user(), $this->current->id()) : null,
         ]);
+    }
+
+    private function canAsk(): bool
+    {
+        $workspace = $this->current->get();
+
+        return (bool) $workspace->setting('mode_c_enabled') && app(AiSettingsService::class)->for($workspace) !== null;
     }
 
     public function dashboard(BoardFilterRequest $request): Response

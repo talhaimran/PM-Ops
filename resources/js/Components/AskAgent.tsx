@@ -11,8 +11,21 @@ export interface AskPreset {
     instruction?: string | null;
 }
 
-/** "Ask agent" (spec 8): one of your own active agents, a role or a typed instruction. Progress shows in the run panel. */
-export default function AskAgent({ issueKey, ask, preset, onClose }: { issueKey: string; ask: AskAgentData; preset: AskPreset; onClose: () => void }) {
+/** "Ask agent" (spec 8): one of your own active agents, a role or a typed instruction. Progress shows in the run panel. With `issues` (the list view's selection) it starts one run per issue. */
+export default function AskAgent({
+    issueKey,
+    issues,
+    ask,
+    preset = {},
+    onClose,
+}: {
+    issueKey?: string;
+    issues?: string[];
+    ask: AskAgentData;
+    preset?: AskPreset;
+    /** `started` is true after the run(s) were queued, false on Cancel. */
+    onClose: (started?: boolean) => void;
+}) {
     // A preset agent that is no longer one of yours falls back to the first.
     const agent = ask.agents.some((a) => a.id === preset.agent) ? preset.agent : ask.agents[0]?.id;
     const form = useForm({ agent: String(agent ?? ''), role: String(preset.role ?? ''), instruction: preset.instruction ?? '' });
@@ -34,7 +47,9 @@ export default function AskAgent({ issueKey, ask, preset, onClose }: { issueKey:
             className="space-y-2 rounded-card bg-card-2 p-3"
             onSubmit={(e) => {
                 e.preventDefault();
-                form.post(route('runs.store', issueKey), { preserveScroll: true, preserveState: true, onSuccess: onClose });
+                const options = { preserveScroll: true, preserveState: true, onSuccess: () => onClose(true) };
+                form.transform((d) => (issues ? { ...d, issues } : d));
+                issues ? form.post(route('runs.many'), options) : form.post(route('runs.store', issueKey), options);
             }}
         >
             <div className="flex flex-wrap gap-2">
@@ -67,8 +82,8 @@ export default function AskAgent({ issueKey, ask, preset, onClose }: { issueKey:
             {/* Any refusal: the cap, Mode C off, a suspended workspace, an agent that can't see the project. */}
             <InputError message={Object.values(form.errors)[0]} />
             <div className="flex justify-end gap-2">
-                <SecondaryButton onClick={onClose}>Cancel</SecondaryButton>
-                <PrimaryButton disabled={form.processing}>Ask</PrimaryButton>
+                <SecondaryButton onClick={() => onClose(false)}>Cancel</SecondaryButton>
+                <PrimaryButton disabled={form.processing}>{issues ? `Ask on ${issues.length} issue${issues.length === 1 ? '' : 's'}` : 'Ask'}</PrimaryButton>
             </div>
         </form>
     );

@@ -46,6 +46,12 @@ class WorkspacePolicy
         return $this->admin($user, $workspace);
     }
 
+    /** Settings → Agents → Roles (step B, B-R16): web only for Owners and Admins. */
+    public function manageAgentRoles(User $user, Workspace $workspace): Response
+    {
+        return $this->admin($user, $workspace);
+    }
+
     /** Settings → Statuses (spec 7.4): web only for Owners and Admins; agents have no route here. */
     public function manageStatuses(User $user, Workspace $workspace): Response
     {

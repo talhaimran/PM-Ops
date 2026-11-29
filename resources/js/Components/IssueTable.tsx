@@ -5,6 +5,7 @@ import { resolutionLabels } from '@/Components/ResolutionChip';
 import StatusLozenge from '@/Components/StatusLozenge';
 import { issueUrl, onPeekClick } from '@/issueUrl';
 import { Issue } from '@/types';
+import Checkbox from '@/Components/Checkbox';
 import { Link } from '@inertiajs/react';
 import { ArrowDown, ArrowUp, Ban } from 'lucide-react';
 
@@ -93,20 +94,35 @@ export default function IssueTable({
     onSort,
     peek = false,
     empty = 'No issues match these filters.',
+    selection,
 }: {
     issues: Issue[];
     sort?: string;
     onSort?: (sort: string) => void;
     peek?: boolean;
     empty?: string;
+    /** Row checkboxes (the list view only): the selected keys, at most `max`. */
+    selection?: { keys: string[]; max: number; onChange: (keys: string[]) => void };
 }) {
     const current = sort ?? '-key';
+    const chosen = selection?.keys ?? [];
+    const toggle = (key: string) => selection?.onChange(chosen.includes(key) ? chosen.filter((k) => k !== key) : [...chosen, key]);
+    const allOnPage = issues.length > 0 && issues.every((i) => chosen.includes(i.key));
 
     return (
         <div className="overflow-x-auto rounded-card border border-line bg-card shadow-xs">
             <table className="min-w-full text-left">
                 <thead className="border-b border-line text-xs text-muted">
                     <tr>
+                        {selection && (
+                            <th scope="col" className="w-10 px-3 py-2.5">
+                                <Checkbox
+                                    aria-label="Select all issues on this page"
+                                    checked={allOnPage}
+                                    onChange={() => selection.onChange(allOnPage ? chosen.filter((k) => !issues.some((i) => i.key === k)) : [...new Set([...chosen, ...issues.map((i) => i.key)])].slice(0, selection.max))}
+                                />
+                            </th>
+                        )}
                         {columns.map((c) => {
                             const active = current.replace('-', '') === c.sort;
                             const desc = current.startsWith('-');
@@ -136,13 +152,23 @@ export default function IssueTable({
                 <tbody className="divide-y divide-line">
                     {issues.length === 0 && (
                         <tr>
-                            <td colSpan={columns.length} className="px-3 py-10 text-center text-muted">
+                            <td colSpan={columns.length + (selection ? 1 : 0)} className="px-3 py-10 text-center text-muted">
                                 {empty}
                             </td>
                         </tr>
                     )}
                     {issues.map((i) => (
                         <tr key={i.id} className="h-11 hover:bg-card-2">
+                            {selection && (
+                                <td className="w-10 px-3 py-1.5">
+                                    <Checkbox
+                                        aria-label={`Select ${i.key}`}
+                                        checked={chosen.includes(i.key)}
+                                        disabled={!chosen.includes(i.key) && chosen.length >= selection.max}
+                                        onChange={() => toggle(i.key)}
+                                    />
+                                </td>
+                            )}
                             {columns.map((c) => (
                                 <td key={c.label} className={`px-3 py-1.5 ${c.className ?? ''}`}>
                                     {c.cell(i, peek)}

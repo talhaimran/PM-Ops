@@ -137,7 +137,7 @@ class AgentRunService
     }
 
     /** The job's body (B-R2): any error fails the run with a plain message, never a provider body. */
-    public function run(int $runId): void
+    public function run(int $runId, int $timeoutSeconds): void
     {
         $run = AgentRun::with(['user', 'agent', 'role'])->find($runId);
         $now = now();
@@ -152,7 +152,7 @@ class AgentRunService
         $workspace = Workspace::findOrFail($run->workspace_id);
         $this->current->set($workspace);
         try {
-            ActivityLogger::forRun($run, fn () => $this->loop($run, $workspace));
+            ActivityLogger::forRun($run, fn () => $this->loop($run, $workspace, $timeoutSeconds));
         } catch (AiProviderError $e) {
             $this->end($run, AgentRunStatus::Failed, $e->getMessage());
         } catch (ValidationException $e) {
@@ -185,7 +185,7 @@ class AgentRunService
         return $old()->where(fn ($q) => $q->whereNotNull('steps')->orWhereNotNull('instruction'))->update(['steps' => null, 'instruction' => null]);
     }
 
-    private function loop(AgentRun $run, Workspace $workspace): void
+    private function loop(AgentRun $run, Workspace $workspace, int $timeoutSeconds): void
     {
         $issue = $run->user ? Issue::visibleTo($run->user)->with('project')->find($run->issue_id) : null;
         if (! $issue) {
@@ -194,7 +194,13 @@ class AgentRunService
             return;
         }
         $run->setRelation('issue', $issue);
-        $deadline = $run->started_at->copy()->addSeconds((int) $workspace->setting('run_timeout_seconds'));
+        $deadline = $run->started_at->copy()->addSeconds($timeoutSeconds);
+        // A role deleted since the run was queued: no role means a typed instruction, which is only "Instruction" (names are reserved).
+        if (! $run->role && $run->role_name !== 'Instruction') {
+            $this->end($run, AgentRunStatus::Failed, "The role {$run->role_name} was deleted.");
+
+            return;
+        }
         $tools = RunTools::for($run->role);
         $system = RunPrompt::system($run);
         $messages = [['role' => 'user', 'content' => RunPrompt::context($run)]];
@@ -204,7 +210,7 @@ class AgentRunService
             if ($this->cancelled($run)) {
                 return;
             }
-            if ($stop = $this->stopReason($run, $issue, $workspace, $step, $deadline)) {
+            if ($stop = $this->stopReason($run, $issue, $workspace, $step, $deadline, $timeoutSeconds)) {
                 $this->end($run, AgentRunStatus::Failed, $stop);
 
                 return;
@@ -257,14 +263,13 @@ class AgentRunService
         }
     }
 
-    /** B-R15, before each step, in order: agent usable, workspace writable, Mode C on, steps, budget, time, the month's cap. Null: go on. */
-    private function stopReason(AgentRun $run, Issue $issue, Workspace $workspace, int $step, Carbon $deadline): ?string
+    /** B-R15, before each step (steps, budget and cap read fresh; the time limit is the one the run was queued with), in order: agent usable, workspace writable, Mode C on, steps, budget, time, the month's cap. Null: go on. */
+    private function stopReason(AgentRun $run, Issue $issue, Workspace $workspace, int $step, Carbon $deadline, int $seconds): ?string
     {
         // Fresh each step: a suspension or a settings change made during the run counts.
         $workspace->refresh();
         $maxSteps = (int) $workspace->setting('run_max_steps');
         $budget = (int) $workspace->setting('run_token_budget');
-        $seconds = (int) $workspace->setting('run_timeout_seconds');
 
         return $this->tools->unusable($run->agent)
             ?? $this->readOnly($workspace)

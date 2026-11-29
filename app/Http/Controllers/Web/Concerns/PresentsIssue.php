@@ -62,17 +62,24 @@ trait PresentsIssue
         $workspaceId = $issue->project->workspace_id;
         $ask = null;
         if (app(AiSettingsService::class)->modeCEnabled($issue->project) && $user->can('contribute', $issue->project)) {
-            $lastRun = AgentRun::where('user_id', $user->id)->selectRaw('agent_id, max(id) as last_run')->groupBy('agent_id');
-            $ask = [
-                'agents' => Agent::where('agents.owner_user_id', $user->id)->where('agents.workspace_id', $workspaceId)->where('status', AgentStatus::Active)
-                    ->leftJoinSub($lastRun, 'lr', 'lr.agent_id', '=', 'agents.id')->orderByRaw('lr.last_run is null')->orderByDesc('lr.last_run')->orderBy('agents.name')
-                    ->get(['agents.id', 'agents.name'])->map(fn (Agent $a) => ['id' => $a->id, 'label' => $a->label()])->all(),
-                'roles' => AgentRole::where(fn ($q) => $q->whereNull('workspace_id')->orWhere('workspace_id', $workspaceId))->orderBy('name')->get(['id', 'name'])
-                    ->map(fn (AgentRole $r) => ['id' => $r->id, 'name' => $r->name])->all(),
-            ];
+            $ask = $this->askAgent($user, $workspaceId);
         }
 
         return ['run' => $run ? (new AgentRunResource($run))->resolve() : null, 'ask' => $ask];
+    }
+
+    /** What "Ask agent" offers: the person's own active agents (latest used first) and the roles of the workspace. @return array{agents: list<array{id: int, label: string}>, roles: list<array{id: int, name: string}>} */
+    protected function askAgent(User $user, int $workspaceId): array
+    {
+        $lastRun = AgentRun::where('user_id', $user->id)->selectRaw('agent_id, max(id) as last_run')->groupBy('agent_id');
+
+        return [
+            'agents' => Agent::where('agents.owner_user_id', $user->id)->where('agents.workspace_id', $workspaceId)->where('status', AgentStatus::Active)
+                ->leftJoinSub($lastRun, 'lr', 'lr.agent_id', '=', 'agents.id')->orderByRaw('lr.last_run is null')->orderByDesc('lr.last_run')->orderBy('agents.name')
+                ->get(['agents.id', 'agents.name'])->map(fn (Agent $a) => ['id' => $a->id, 'label' => $a->label()])->all(),
+            'roles' => AgentRole::where(fn ($q) => $q->whereNull('workspace_id')->orWhere('workspace_id', $workspaceId))->orderBy('name')->get(['id', 'name'])
+                ->map(fn (AgentRole $r) => ['id' => $r->id, 'name' => $r->name])->all(),
+        ];
     }
 
     /**
