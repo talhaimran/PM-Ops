@@ -180,9 +180,12 @@ class AgentRunService
     {
         $old = fn () => AgentRun::where('created_at', '<', now()->subDays(30));
         // `after` can't be null: an empty list.
-        // Discarded, so the panel never offers Apply on a blanked change; those already discarded drop out of the next pass.
-        AgentRunChange::whereIn('run_id', $old()->select('id'))->whereIn('status', [AgentRunChangeStatus::Proposed, AgentRunChangeStatus::Conflict])
+        // Every change not applied loses its content (hand-discarded ones too); rows already blanked drop out of the next pass.
+        $detail = fn () => AgentRunChange::whereIn('run_id', $old()->select('id'))->where('status', '!=', AgentRunChangeStatus::Applied)->whereRaw('JSON_LENGTH(`after`) > 0');
+        // Still open ones become discarded, so the panel never offers Apply on a blanked change.
+        $detail()->whereIn('status', [AgentRunChangeStatus::Proposed, AgentRunChangeStatus::Conflict])
             ->update(['before' => null, 'after' => '[]', 'status' => AgentRunChangeStatus::Discarded, 'message' => 'Cleared after 30 days.']);
+        $detail()->update(['before' => null, 'after' => '[]']);
 
         return $old()->where(fn ($q) => $q->whereNotNull('steps')->orWhereNotNull('instruction'))->update(['steps' => null, 'instruction' => null]);
     }

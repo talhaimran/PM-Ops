@@ -26,6 +26,7 @@ use App\Services\Ai\AiProviderError;
 use App\Services\Ai\AiReply;
 use App\Services\Ai\RunTools;
 use App\Services\AuditLogger;
+use App\Services\ChangeSetService;
 use App\Services\CurrentWorkspace;
 use App\Services\Entitlements;
 use App\Services\HistoryRecorder;
@@ -523,6 +524,20 @@ test('prune: a run older than 30 days keeps who, what and tokens and drops its d
     AgentRunChange::whereKey($old->changes()->where('target', 'priority')->value('id'))->update(['message' => 'kept']);
     $this->artisan('agent-runs:prune')->assertSuccessful();
     expect($old->changes()->where('target', 'priority')->value('message'))->toBe('kept');
+});
+
+test('PR 56 review: prune also clears a proposal a person discarded before the 30 days were up', function () {
+    scriptAi([toolReply('propose_fields', ['priority' => 'high']), new AiReply('Done.', [], 5, 5)]);
+    $run = runAgentNow(startTriage($this));
+    $field = $run->changes()->where('target', 'priority')->sole();
+    app(ChangeSetService::class)->discard($run, $this->owner, $field);
+    expect($field->fresh()->after)->toEqual(['value' => 'high']);
+
+    $this->travel(31)->days();
+    $this->artisan('agent-runs:prune')->assertSuccessful();
+
+    expect([$field->fresh()->status, $field->fresh()->before, $field->fresh()->after])->toEqual([AgentRunChangeStatus::Discarded, null, []])
+        ->and([$run->fresh()->issue_key, $run->fresh()->tokens_in])->toBe(['WEB-1', $run->tokens_in]);
 });
 
 test('fix 1: a run whose issue was deleted after it started fails with a plain reason and notifies nobody', function () {

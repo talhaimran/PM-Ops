@@ -21,6 +21,7 @@ use App\Models\Project;
 use App\Models\Status;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\AgentRunService;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\PersonalAccessToken;
@@ -131,4 +132,11 @@ test('demo seed leaves one finished Triage run with a proposed change and no pro
         ->and(AiProvider::count())->toBe(0)
         ->and(DB::table('audit_logs')->where('action', 'like', 'ai_provider.%')->count())->toBe(0)
         ->and(Issue::where('number', 19)->sole()->priority->value)->toBe('high');
+});
+
+test('PR 56 review: the seed removes its temporary provider even when the run fails partway', function () {
+    app()->bind(AgentRunService::class, fn () => throw new RuntimeException('provider down'));
+
+    expect(fn () => $this->artisan('db:seed'))->toThrow(RuntimeException::class, 'provider down')
+        ->and(AiProvider::count())->toBe(0);
 });
