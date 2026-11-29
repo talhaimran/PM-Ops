@@ -15,6 +15,7 @@ test('changes are described by kind', () => {
     assert.deepEqual(describeChange(c('field', 'priority', { value: 'medium' }, { value: 'high' })), { field: 'priority', before: 'medium', after: 'high' });
     assert.deepEqual(describeChange(c('field', 'labels', { value: [] }, { value: ['a', 'b'] })), { field: 'labels', before: 'none', after: 'a, b' });
     assert.equal(describeChange(c('child_issue', null, null, { title: 'Test', story_points: 2 })).after, 'Test, 2 points');
+    assert.equal(describeChange(c('child_issue', null, null, { title: 'Test', description: `Do it ${'x'.repeat(300)}` })).after.length, 'Test — '.length + 200 + 1);
     assert.equal(describeChange(c('link', 'WEB-2', null, { type: 'relates to', issue: 'WEB-2' })).after, 'relates to WEB-2');
     assert.equal(describeChange(c('comment', null, null, { body: '<b>x</b>' })).after, '<b>x</b>');
 });

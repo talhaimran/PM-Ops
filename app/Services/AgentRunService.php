@@ -180,7 +180,9 @@ class AgentRunService
     {
         $old = fn () => AgentRun::where('created_at', '<', now()->subDays(30));
         // `after` can't be null: an empty list.
-        AgentRunChange::whereIn('run_id', $old()->select('id'))->where('status', '!=', AgentRunChangeStatus::Applied)->update(['before' => null, 'after' => '[]']);
+        // Discarded, so the panel never offers Apply on a blanked change; those already discarded drop out of the next pass.
+        AgentRunChange::whereIn('run_id', $old()->select('id'))->whereIn('status', [AgentRunChangeStatus::Proposed, AgentRunChangeStatus::Conflict])
+            ->update(['before' => null, 'after' => '[]', 'status' => AgentRunChangeStatus::Discarded, 'message' => 'Cleared after 30 days.']);
 
         return $old()->where(fn ($q) => $q->whereNotNull('steps')->orWhereNotNull('instruction'))->update(['steps' => null, 'instruction' => null]);
     }
@@ -189,7 +191,7 @@ class AgentRunService
     {
         $issue = $run->user ? Issue::visibleTo($run->user)->with('project')->find($run->issue_id) : null;
         if (! $issue) {
-            $this->end($run, AgentRunStatus::Failed, "{$run->issue_key} was deleted, or the agent can no longer see it.");
+            $this->end($run, AgentRunStatus::Failed, $this->gone($run));
 
             return;
         }
@@ -201,13 +203,16 @@ class AgentRunService
 
             return;
         }
-        $tools = RunTools::for($run->role);
-        $system = RunPrompt::system($run);
+        $direct = $this->appliesDirectly($run);
+        $tools = RunTools::for($run->role, $direct);
+        $system = RunPrompt::system($run, $direct);
         $messages = [['role' => 'user', 'content' => RunPrompt::context($run)]];
+        // What the model is shown of its own issue: a field proposal is checked against this version (B-R8).
+        $this->tools->shown($run, $issue->version);
         $steps = [];
 
         for ($step = 1; ; $step++) {
-            if ($this->cancelled($run)) {
+            if ($this->stopped($run)) {
                 return;
             }
             if ($stop = $this->stopReason($run, $issue, $workspace, $step, $deadline, $timeoutSeconds)) {
@@ -223,7 +228,7 @@ class AgentRunService
             $run->tokens_out += (int) $reply->tokensOut;
             // Saved at once: the provider has spent these, whatever happens to the calls below.
             $this->save($run, [...$steps, $entry]);
-            if ($this->cancelled($run)) {
+            if ($this->stopped($run)) {
                 return;
             }
             // A reply that crosses the budget is not acted on: its calls aren't run and its text isn't proposed.
@@ -241,7 +246,7 @@ class AgentRunService
             $messages[] = ['role' => 'assistant', 'content' => $reply->text, 'tool_calls' => $reply->toolCalls];
             foreach ($reply->toolCalls as $call) {
                 // A cancel that landed during an earlier call of this reply stops the rest.
-                if ($this->cancelled($run)) {
+                if ($this->stopped($run)) {
                     $this->save($run, [...$steps, $entry]);
 
                     return;
@@ -249,7 +254,7 @@ class AgentRunService
                 $result = $this->tools->call($run, (string) $call['name'], (array) $call['args']);
                 $failed = isset($result['error']);
                 // A cancel that landed during the call: the change stays proposed.
-                if (! $failed && isset($result['proposed']) && ! $this->cancelled($run)) {
+                if (! $failed && isset($result['proposed']) && ! $this->stopped($run)) {
                     $this->applyDirectly($run);
                 }
                 // shortcut: results are cut to RESULT_CHARS in the stored log (the model got them whole), keep more if the run panel needs it.
@@ -274,6 +279,7 @@ class AgentRunService
         return $this->tools->unusable($run->agent)
             ?? $this->readOnly($workspace)
             ?? (! $this->ai->modeCEnabled($issue->project) ? self::MODE_C_OFF : null)
+            ?? (Issue::visibleTo($run->user)->whereKey($run->issue_id)->exists() ? null : $this->gone($run))
             ?? ($step > $maxSteps ? "Stopped: reached the {$maxSteps}-step limit" : null)
             ?? $this->overBudget($run, $budget)
             ?? (now()->gte($deadline) ? 'Stopped: reached the '.($seconds % 60 ? "{$seconds}-second" : ($seconds / 60).'-minute').' time limit' : null)
@@ -305,7 +311,7 @@ class AgentRunService
      */
     private function applyDirectly(AgentRun $run): void
     {
-        if (! $run->user || ! $run->role?->appliesDirectly($this->current->get()) || ! $run->agent?->permission_level->canWrite()) {
+        if (! $this->appliesDirectly($run)) {
             return;
         }
         try {
@@ -315,15 +321,26 @@ class AgentRunService
         }
     }
 
+    private function appliesDirectly(AgentRun $run): bool
+    {
+        return $run->user && $run->role?->appliesDirectly($this->current->get()) && $run->agent?->permission_level->canWrite();
+    }
+
+    private function gone(AgentRun $run): string
+    {
+        return "{$run->issue_key} was deleted, or the agent can no longer see it.";
+    }
+
     /** Why nothing may change in $workspace (suspended or archived), or null. */
     private function readOnly(Workspace $workspace): ?string
     {
         return $workspace->isWritable() ? null : EnsureWorkspaceWritable::MESSAGES[$workspace->state()];
     }
 
-    private function cancelled(AgentRun $run): bool
+    /** Cancelled by the starter, or ended by someone else meanwhile (crashed() after a second worker took the job): this loop must stop. */
+    private function stopped(AgentRun $run): bool
     {
-        return AgentRun::whereKey($run->id)->value('status') === AgentRunStatus::Cancelled;
+        return AgentRun::whereKey($run->id)->value('status') !== AgentRunStatus::Running;
     }
 
     /** Steps and tokens only: the status column stays as cancel() may have set it. */
@@ -346,7 +363,8 @@ class AgentRunService
             $run->loadMissing(['issue.project', 'user', 'agent']);
             $issue = $run->issue;
             if (filled($reply)) {
-                AgentRunChange::create(['run_id' => $run->id, 'kind' => 'comment', 'after' => ['body' => $reply], 'issue_version' => $issue?->version, 'status' => AgentRunChangeStatus::Proposed]);
+                // Bytes, not characters: the column is TEXT (65,535 bytes), CommentRequest counts characters. shortcut: a longer reply is cut silently, raise if replies need more.
+                AgentRunChange::create(['run_id' => $run->id, 'kind' => 'comment', 'after' => ['body' => mb_strcut($reply, 0, 65000)], 'issue_version' => $issue?->version, 'status' => AgentRunChangeStatus::Proposed]);
             }
             if ($issue && $run->user) {
                 ActivityLogger::forRun($run, fn () => $this->notifications->notify($run->user, $issue, "agent_run.{$status->value}",

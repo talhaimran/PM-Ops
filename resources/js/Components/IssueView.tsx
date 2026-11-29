@@ -637,7 +637,7 @@ function ActivityList({ entries }: { entries: ActivityEntry[] }) {
                                 <span className="text-xs">{new Date(a.created_at).toLocaleString()}</span>
                                 {a.via !== 'web' && (
                                     <span className="ms-2 inline-block rounded-ctl tint-amber px-1 text-2xs font-bold uppercase ">
-                                        via {a.via}
+                                        via {a.via === 'agent_run' ? 'run' : a.via}
                                     </span>
                                 )}
                                 {a.token_name && <span className="ms-1 text-xs">token “{a.token_name}”</span>}

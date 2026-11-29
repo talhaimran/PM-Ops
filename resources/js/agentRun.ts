@@ -11,11 +11,13 @@ export function runActions(run: AgentRun) {
 
 const text = (v: unknown): string => (Array.isArray(v) ? v.join(', ') : String(v ?? '')) || 'none';
 
+const clip = (v: unknown, max = 200) => { const s = typeof v === 'string' ? v.trim() : ''; return s.length > max ? `${s.slice(0, max)}…` : s; };
+
 /** One change as the diff shows it: what it touches, the value before (if any) and after. Comment bodies are plain text. */
 export function describeChange(c: AgentRunChange): { field: string; before?: string; after: string } {
     const a = (c.after ?? {}) as Record<string, unknown>;
     if (c.kind === 'field') return { field: c.target ?? 'Field', before: text(c.before?.value), after: text(a.value) };
-    if (c.kind === 'child_issue') return { field: 'New child issue', after: [a.title, a.type, a.story_points != null ? `${a.story_points} points` : null].filter(Boolean).join(', ') };
+    if (c.kind === 'child_issue') return { field: 'New child issue', after: [[a.title, a.type, a.story_points != null ? `${a.story_points} points` : null].filter(Boolean).join(', '), clip(a.description)].filter(Boolean).join(' — ') };
     if (c.kind === 'link') return { field: 'Link', after: `${text(a.type)} ${text(a.issue)}` };
     return { field: 'Comment', after: text(a.body) };
 }

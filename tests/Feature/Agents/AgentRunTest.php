@@ -74,7 +74,7 @@ test('start queues a run for the starter with the role\'s name', function () {
     expect($run->only(['user_id', 'agent_id', 'issue_id', 'issue_key', 'role_name', 'workspace_id']))->toEqual([
         'user_id' => $this->owner->id, 'agent_id' => $this->agent->id, 'issue_id' => $this->issue->id, 'issue_key' => 'WEB-1', 'role_name' => 'Triage', 'workspace_id' => $this->ws->id,
     ])->and($run->status)->toBe(AgentRunStatus::Queued);
-    Queue::assertPushed(RunAgent::class, fn (RunAgent $job) => $job->runId === $run->id && $job->tries === 1 && $job->timeout === 210);
+    Queue::assertPushed(RunAgent::class, fn (RunAgent $job) => $job->runId === $run->id && $job->tries === 1 && $job->timeout === 210 && $job->connection === 'agent-runs' && $job->queue === 'agent-runs');
     Event::assertDispatched(AgentRunChanged::class, fn ($e) => $e->userId === $this->owner->id && $e->runId === $run->id && $e->kind === 'queued');
 });
 
@@ -513,10 +513,16 @@ test('prune: a run older than 30 days keeps who, what and tokens and drops its d
         ->and([$old->user_id, $old->issue_id, $old->issue_key, $old->agent_id, $old->tokens_in, $old->tokens_out])
         ->toBe([$this->owner->id, $this->issue->id, 'WEB-1', $this->agent->id, 105, 25])
         ->and($old->started_at)->not->toBeNull()
-        ->and($old->changes()->orderBy('id')->get()->map(fn ($c) => [$c->target, $c->before, $c->after])->all())->toEqual([
-            ['type', ['value' => 'task'], ['value' => 'bug']], ['priority', null, []], [null, null, []],
+        ->and($old->changes()->orderBy('id')->get()->map(fn ($c) => [$c->target, $c->before, $c->after, $c->status, $c->message])->all())->toEqual([
+            ['type', ['value' => 'task'], ['value' => 'bug'], AgentRunChangeStatus::Applied, null],
+            ['priority', null, [], AgentRunChangeStatus::Discarded, 'Cleared after 30 days.'], [null, null, [], AgentRunChangeStatus::Discarded, 'Cleared after 30 days.'],
         ])
         ->and($recent->fresh()->steps)->not->toBeNull();
+
+    // A second prune finds nothing left to clear.
+    AgentRunChange::whereKey($old->changes()->where('target', 'priority')->value('id'))->update(['message' => 'kept']);
+    $this->artisan('agent-runs:prune')->assertSuccessful();
+    expect($old->changes()->where('target', 'priority')->value('message'))->toBe('kept');
 });
 
 test('fix 1: a run whose issue was deleted after it started fails with a plain reason and notifies nobody', function () {
@@ -607,4 +613,68 @@ test('a reply\'s tokens are kept when one of its tool calls crashes', function (
     expect($run->status)->toBe(AgentRunStatus::Failed)
         ->and([$run->tokens_in, $run->tokens_out])->toBe([300, 40])
         ->and(AgentRun::monthTokens($this->ws))->toBe(340);
+});
+
+test('final review I2: a run marked failed meanwhile (as crashed() does) makes no further provider call', function () {
+    $run = startTriage($this);
+    $ai = scriptAi([
+        toolReply('read_issue', ['key' => 'WEB-1']),
+        function () use ($run) {
+            $this->runs->crashed($run->id);
+
+            return toolReply('propose_fields', ['priority' => 'high']);
+        },
+        toolReply('read_issue', ['key' => 'WEB-1']),
+    ]);
+
+    $run = runAgentNow($run);
+
+    expect($run->status)->toBe(AgentRunStatus::Failed)
+        ->and($run->error)->toBe('The run stopped unexpectedly. Try again.')
+        ->and($ai->calls)->toHaveCount(2)
+        ->and($run->changes()->count())->toBe(0);
+});
+
+test('final review M8: a run stops when its issue is deleted mid-run', function () {
+    $run = startTriage($this);
+    $ai = scriptAi([
+        function () {
+            app(IssueService::class)->delete($this->issue, $this->owner);
+
+            return toolReply('read_issue', ['key' => 'WEB-1']);
+        },
+        toolReply('read_issue', ['key' => 'WEB-1']),
+    ]);
+
+    $run = runAgentNow($run);
+
+    expect([$run->status, $run->error])->toBe([AgentRunStatus::Failed, 'WEB-1 was deleted, or the agent can no longer see it.'])
+        ->and($ai->calls)->toHaveCount(1);
+});
+
+test('final review M1: the prompt and tool descriptions say whether a person reviews, by the role\'s apply mode', function () {
+    $triage = ($this->role)('Triage');
+    $ai = scriptAi([]);
+    runAgentNow($this->runs->start($this->owner, $this->agent, $this->issue, $triage, null));
+    $this->ws->forceFill(['settings' => [...($this->ws->settings ?? []), 'agent_role_apply' => [$triage->id => 'apply']]])->save();
+    runAgentNow($this->runs->start($this->owner, $this->agent, $this->issue, $triage, null));
+
+    [$review, $direct] = $ai->calls;
+    expect($review['system'])->toContain('A person reviews every proposal')
+        ->and(collect($review['tools'])->firstWhere('name', 'propose_fields')['description'])->toContain('A person reviews')
+        ->and($direct['system'])->toContain('applied as you propose them')->not->toContain('A person reviews')
+        ->and(collect($direct['tools'])->firstWhere('name', 'propose_fields')['description'])->toContain('applied as proposed')->not->toContain('A person reviews');
+});
+
+test('final review M3: a proposal for a field already applied is a new row, the applied one is never rewritten', function () {
+    scriptAi([toolReply('propose_fields', ['priority' => 'high']), function () {
+        AgentRunChange::where('target', 'priority')->update(['status' => AgentRunChangeStatus::Applied]);
+
+        return toolReply('propose_fields', ['priority' => 'low']);
+    }]);
+
+    $run = runAgentNow(startTriage($this));
+
+    expect($run->changes()->where('target', 'priority')->orderBy('id')->get()->map(fn ($c) => [$c->status, $c->after])->all())
+        ->toEqual([[AgentRunChangeStatus::Applied, ['value' => 'high']], [AgentRunChangeStatus::Proposed, ['value' => 'low']]]);
 });

@@ -45,7 +45,7 @@ class ChangeSetService
     /**
      * Applies $only, or every proposed change in order. A field someone changed since the proposal, a link whose other
      * issue is gone or hidden, or anything a service refuses is marked `conflict` with the reason; the rest go on.
-     * $direct (inside the job): a change is left proposed once the run is cancelled, checked under the run's row lock.
+     * $direct (inside the job): a change is left proposed once the run is cancelled or failed (a finished run still applies its reply), checked under the run's row lock.
      *
      * @return array{applied: int, conflicts: list<array{id: int, message: string}>}
      */
@@ -92,7 +92,7 @@ class ChangeSetService
     {
         return DB::transaction(function () use ($id, $issue, $by, $single, $unlessCancelled) {
             // Held until commit, so cancel() waits for this write or this write sees the cancel (run row first, 2-R4).
-            if ($unlessCancelled && AgentRun::whereKey($unlessCancelled)->lockForUpdate()->value('status') === AgentRunStatus::Cancelled) {
+            if ($unlessCancelled && in_array(AgentRun::whereKey($unlessCancelled)->lockForUpdate()->value('status'), [AgentRunStatus::Cancelled, AgentRunStatus::Failed], true)) {
                 return false;
             }
             $change = AgentRunChange::whereKey($id)->lockForUpdate()->firstOrFail();

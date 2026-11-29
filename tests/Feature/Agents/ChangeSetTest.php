@@ -328,3 +328,27 @@ test('AgentRunResource: the run panel\'s shape, with the instruction but never t
         ->and($data['instruction'])->toBe('Tidy this up.')
         ->and(json_encode($data))->not->toContain('sk-RUN-SECRET')->not->toContain('endpoint');
 });
+
+test('final review I3: an edit made after the model read the issue is a conflict, never overwritten, under direct apply', function () {
+    $triage = ($this->role)('Triage');
+    $this->ws->forceFill(['settings' => [...($this->ws->settings ?? []), 'agent_role_apply' => [$triage->id => 'apply']]])->save();
+    scriptAi([function () {
+        $issue = $this->issue->fresh();
+        app(IssueService::class)->update($issue, $this->owner, ['priority' => 'highest', 'version' => $issue->version]);
+
+        return toolReply('propose_fields', ['priority' => 'low']);
+    }]);
+
+    $run = runAgentNow($this->runs->start($this->owner, $this->agent, $this->issue, $triage, null));
+
+    expect($run->changes()->where('kind', 'field')->sole()->status)->toBe(AgentRunChangeStatus::Conflict)
+        ->and($this->issue->fresh()->priority)->toBe(IssuePriority::Highest);
+});
+
+test('final review M2: an over-long final reply is cut so Apply still works', function () {
+    scriptAi([new AiReply(str_repeat('é', 70000), [], 1, 1)]);
+    $run = runAgentNow($this->runs->start($this->owner, $this->agent, $this->issue, null, 'Summarise'));
+
+    expect(app(ChangeSetService::class)->apply($run, $this->owner))->toEqual(['applied' => 1, 'conflicts' => []])
+        ->and(strlen(Comment::sole()->body))->toBeLessThanOrEqual(65535);
+});
