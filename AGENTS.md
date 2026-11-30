@@ -76,7 +76,7 @@ Permissions: **Admins** manage settings, members, columns and the project itself
 | `update_comment` | Edit your own comment; send its `version` (from `get_issue`), a stale one saves nothing | comment_id, body, version | |
 | `delete_comment` | Delete your comment (admins: any). Soft, like issues | comment_id | |
 | `list_labels` / `create_label` / `update_label` / `delete_label` | Manage labels (by name) | project (+ name or label) | color, name |
-| `get_board` | Columns with their statuses and issue cards in rank order (epics hidden); cards carry `category`, `resolution`, `resolved_at` | project | assignee, type, priority, label, category, resolution, q, sprint |
+| `get_board` | Columns with their statuses and issue cards in rank order (epics hidden); cards carry `category`, `resolution`, `resolved_at` | project | filter (the filter model, below; wins over a flat param), assignee, type, priority, label, category, resolution, q, sprint |
 | `move_issue` | Change status and/or position on the board. Moving to a Done-category status waits for a person's approval; `resolution` says how it ended (default `done`). A blocked issue (or one whose predecessor isn't resolved) needs `confirm: true` to enter In Progress, as for `update_issue` | issue | status, resolution, duplicate_of, position, after, reason, confirm |
 | `list_columns` | Columns with their statuses (name, category) and issue counts | project | |
 | `create_column` / `update_column` / `delete_column` | People only (as above) | project (+ name or column) | position, name, status, category, move_issues_to |

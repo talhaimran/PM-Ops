@@ -99,4 +99,7 @@ test('the board takes the filter model on the web page, REST and get_board alike
     expect($keys($web))->toBe(['WEB-2', 'WEB-3'])
         ->and($keys($rest))->toBe(['WEB-2', 'WEB-3']);
     $mcp->assertSee(['WEB-2', 'WEB-3']);
+    // The `filter` object (4-R9) gives the same cards, and wins over a clashing flat param.
+    PmServer::tool(GetBoard::class, ['project' => 'WEB', 'assignee' => 'bob@example.com', 'filter' => $filter])
+        ->assertOk()->assertSee(['WEB-2', 'WEB-3'])->assertDontSee(['WEB-1', 'WEB-4']);
 });
