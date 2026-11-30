@@ -32,7 +32,7 @@ export default function ExportCsv({ filter, sort, project }: { filter: Filter; s
 
     return (
         <>
-            <SecondaryButton onClick={run} disabled={busy} className="!h-control-h-sm">
+            <SecondaryButton onClick={run} disabled={busy} className="!h-control-h-sm whitespace-nowrap">
                 <Download className="h-4 w-4" aria-hidden="true" />
                 Export CSV
             </SecondaryButton>

@@ -9,7 +9,7 @@ import { ProjectHeader } from '@/Components/ProjectNav';
 import { useCreateShortcut } from '@/Components/useCreateShortcut';
 import IssueDrawer from '@/Components/IssueDrawer';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Filter, FilterOptions, queryFor } from '@/filters';
+import { Filter, FilterOptions, queryFor, SavedFilterItem } from '@/filters';
 import { Issue, IssueOptions, Project } from '@/types';
 import { useLiveReload, useProjectChannel } from '@/useLiveReload';
 import { Head, router } from '@inertiajs/react';
@@ -24,6 +24,8 @@ export default function Issues({
     filter_options,
     options,
     can,
+    saved_filters,
+    save_to,
 }: {
     project: Project;
     issues: Paginated<Issue>;
@@ -32,6 +34,8 @@ export default function Issues({
     filter_options: FilterOptions;
     options: IssueOptions;
     can: { contribute: boolean };
+    saved_filters: SavedFilterItem[];
+    save_to: string[];
 }) {
     const [creating, setCreating] = useState(false);
     const openCreate = useCallback(() => setCreating(true), []);
@@ -63,6 +67,7 @@ export default function Issues({
                     onChange={visit}
                     onClear={clear}
                     count={issues.meta.total}
+                    saved={{ items: saved_filters, saveTo: save_to }}
                     actions={<ExportCsv filter={filter} sort={sort} project={project.key} />}
                 />
                 {issues.data.length === 0 ? (

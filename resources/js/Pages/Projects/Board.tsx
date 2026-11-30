@@ -22,7 +22,7 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { UNDO_LIFETIME } from '@/undo';
 import { dropAnnouncement } from '@/board';
 import { useLiveReload, useProjectChannel } from '@/useLiveReload';
-import { Filter, FilterOptions, queryFor } from '@/filters';
+import { Filter, FilterOptions, queryFor, SavedFilterItem } from '@/filters';
 import { IssueOptions, Project, Resolution, StatusCategory } from '@/types';
 import { closestCorners, DndContext, DragOverlay } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
@@ -67,6 +67,8 @@ export default function Board({
     filter_options,
     options,
     can,
+    saved_filters,
+    save_to,
 }: {
     project: Project;
     board: BoardData;
@@ -75,6 +77,8 @@ export default function Board({
     filter_options: FilterOptions;
     options: IssueOptions;
     can: { contribute: boolean };
+    saved_filters: SavedFilterItem[];
+    save_to: string[];
 }) {
     const source = useMemo(() => toLanes(board), [board]);
     const [moved, setMoved] = useState('');
@@ -164,7 +168,7 @@ export default function Board({
             <div className="px-4 pb-4 md:px-8">
                 {sprintOnly && sprint?.goal && <p className="-mt-1 mb-3 text-muted">{sprint.goal}</p>}
                 <div className="mb-4">
-                    <FilterBar filter={filter} options={barOptions} onChange={visit} onClear={clearFilters} count={total} />
+                    <FilterBar filter={filter} options={barOptions} onChange={visit} onClear={clearFilters} count={total} saved={{ items: saved_filters, saveTo: save_to }} />
                 </div>
 
                 {board.truncated && (

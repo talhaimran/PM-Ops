@@ -89,6 +89,8 @@ Permissions: **Admins** manage settings, members, columns and the project itself
 | `get_backlog` | Open sprints and backlog in rank order | project | |
 | `rank_backlog` | Reorder within, or move between, backlog and sprints | issue | sprint, position, after |
 | `search_issues` | Filter and sort issues across projects with the filter model (below); each issue carries `blocked`. Returns `filter`: the normalized filter it used | | filter, q, project, assignee, type, priority, label, category, resolution, sprint, blocked, blocked_by, watching, sort, page, per_page, cursor, fields |
+| `list_saved_filters` | Saved filters you can run: your own private ones and those shared with a project you can access (people make and edit them in the web app; there is no write tool). REST `GET /saved-filters` | | |
+| `run_saved_filter` | Run a saved filter by id: its issues, paginated like `search_issues`; a shared filter always runs inside its project, and you see only issues you can access. Returns `filter`, the filter that ran. REST `GET /saved-filters/{id}/issues` (`meta.filter`) | id | sort, page, per_page, cursor, fields |
 | `my_issues` | Your assigned issues that aren't done (pass `category` or `resolution` to see others), by priority then due date. Each row has `focus`: `waiting_on_you` (an approval request from your agents), `blocking_others`, `urgent_or_overdue`, `due_soon` (next 3 days), `in_progress`, `to_do`; null for done ones. REST `GET /me/issues` has it too. | | limit, category, resolution, fields |
 | `project_summary` | Counts per column and type, open (not done)/overdue, sprint progress | project | |
 | `bulk_create_issues` | Up to 50 creates, all or nothing | project, issues[] | |

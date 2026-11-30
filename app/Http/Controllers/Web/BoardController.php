@@ -18,6 +18,7 @@ use App\Services\ColumnService;
 use App\Services\FilterService;
 use App\Services\IssueService;
 use App\Services\ProjectService;
+use App\Services\SavedFilterService;
 use App\Services\SprintService;
 use App\Services\UndoService;
 use Illuminate\Http\RedirectResponse;
@@ -37,6 +38,7 @@ class BoardController extends Controller
         private SprintService $sprints,
         private UndoService $undo,
         private FilterService $filters,
+        private SavedFilterService $saved,
     ) {}
 
     public function show(BoardFilterRequest $request, Project $project): Response
@@ -54,6 +56,7 @@ class BoardController extends Controller
             'filter_options' => $this->filters->options($request->user(), $project),
             'options' => $this->projects->issueOptions($project),
             'can' => ['contribute' => $request->user()->can('contribute', $project)],
+            ...$this->saved->forPage($request->user(), $project),
         ]);
     }
 

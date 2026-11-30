@@ -32,12 +32,14 @@ use App\Mcp\Tools\LinkIssues;
 use App\Mcp\Tools\ListColumns;
 use App\Mcp\Tools\ListLabels;
 use App\Mcp\Tools\ListProjects;
+use App\Mcp\Tools\ListSavedFilters;
 use App\Mcp\Tools\ListSprints;
 use App\Mcp\Tools\MoveIssue;
 use App\Mcp\Tools\MyIssues;
 use App\Mcp\Tools\ProjectSummary;
 use App\Mcp\Tools\RankBacklog;
 use App\Mcp\Tools\RemoveReaction;
+use App\Mcp\Tools\RunSavedFilter;
 use App\Mcp\Tools\SearchIssues;
 use App\Mcp\Tools\StartSprint;
 use App\Mcp\Tools\UnlinkIssues;
@@ -123,6 +125,8 @@ class PmServer extends Server
         GetBacklog::class,
         RankBacklog::class,
         SearchIssues::class,
+        ListSavedFilters::class,
+        RunSavedFilter::class,
         MyIssues::class,
         ProjectSummary::class,
         BulkCreateIssues::class,

@@ -53,7 +53,7 @@ enum Entitlement: string
             self::AgentRunsPerDay => 'In-app agent runs per person per day',
             self::StorageMb => 'Attachment storage in MB',
             self::MaxFileMb => 'Largest attachment in MB',
-            self::SavedFiltersPerUser => 'Private saved filters per person',
+            self::SavedFiltersPerUser => 'Saved filters per person',
             self::DashboardsPerUser => 'Personal dashboards per person',
             self::HistoryDays => 'Days of history shown in reports and activity',
             self::CustomFieldsMode => 'catalog_only or full',
@@ -104,6 +104,7 @@ enum Entitlement: string
             self::Viewers => 'Viewer',
             self::Projects => 'project',
             self::AgentsPerUser => 'agent',
+            self::SavedFiltersPerUser => 'saved filter',
             default => str_replace('_', ' ', $this->value),
         };
 
