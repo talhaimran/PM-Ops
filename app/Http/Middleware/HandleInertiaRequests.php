@@ -85,6 +85,8 @@ class HandleInertiaRequests extends Middleware
                 'dateShift' => fn () => $request->session()->get('dateShift'),
                 // Spec 7.11: {key, version, url, yours, theirs, by, at} after a stale save, for the conflict dialog (EditConflict).
                 'conflict' => fn () => $request->session()->get('conflict'),
+                // 4-R16: {preview: {items, skipped, warned}} or {result: {applied, skipped}} for the bulk edit bar.
+                'bulk' => fn () => $request->session()->get('bulk'),
             ],
         ];
     }

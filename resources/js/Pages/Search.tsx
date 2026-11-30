@@ -1,4 +1,5 @@
 import AskAgent from '@/Components/AskAgent';
+import BulkEditBar, { BULK_MAX } from '@/Components/BulkEditBar';
 import EmptyState from '@/Components/EmptyState';
 import ExportCsv from '@/Components/ExportCsv';
 import FilterBar from '@/Components/FilterBar';
@@ -14,7 +15,7 @@ import { Bot, Inbox } from 'lucide-react';
 import { useState } from 'react';
 
 // B-R10: one run per issue, at most this many at once (the server checks too).
-const MAX_SELECTED = 25;
+const MAX_ASK = 25;
 
 export default function Search({
     issues,
@@ -34,9 +35,16 @@ export default function Search({
     save_to: string[];
 }) {
     const q = filter.q as string | undefined;
-    const visit = (next: Filter, nextSort = sort) => router.get(route('search'), queryFor(next, nextSort), { preserveState: true, replace: true });
     const [selected, setSelected] = useState<string[]>([]);
+    // "All N matching" the current filter (4-R16).
+    const [all, setAll] = useState(false);
     const [asking, setAsking] = useState(false);
+    const clear = () => (setSelected([]), setAll(false), setAsking(false));
+    // A new filter is a new set: the selection doesn't carry over.
+    const visit = (next: Filter, nextSort = sort) => {
+        if (next !== filter) clear();
+        router.get(route('search'), queryFor(next, nextSort), { preserveState: true, replace: true });
+    };
     // Said once after starting, so the person knows where the runs went.
     const [started, setStarted] = useState<string | null>(null);
 
@@ -55,34 +63,34 @@ export default function Search({
                         {started}
                     </p>
                 )}
-                {ask && selected.length > 0 && (
-                    <div className="space-y-2" role="region" aria-label="Ask an agent about the selection">
-                        <div className="flex flex-wrap items-center gap-3 text-sm text-muted">
-                            <span>
-                                {selected.length} selected{selected.length >= MAX_SELECTED ? ` (the most at once)` : ''}
-                            </span>
-                            {!asking && (
-                                <SecondaryButton onClick={() => setAsking(true)}>
-                                    <Bot className="mr-1.5 h-4 w-4" aria-hidden="true" />
-                                    Ask agent
-                                </SecondaryButton>
+                <BulkEditBar selected={selected} all={all} total={issues.meta.total} filter={filter} options={filter_options} onClear={clear}>
+                    {/* "Ask agent" still needs a provider and Mode C (B-R10); selecting doesn't. */}
+                    {ask && !asking && (
+                        <>
+                            <SecondaryButton onClick={() => setAsking(true)} disabled={all || selected.length > MAX_ASK} aria-describedby="ask-limit" className="!h-control-h-sm">
+                                <Bot className="mr-1.5 h-4 w-4" aria-hidden="true" />
+                                Ask agent
+                            </SecondaryButton>
+                            {(all || selected.length > MAX_ASK) && (
+                                <span id="ask-limit" className="text-sm text-muted">
+                                    Ask agent works on up to {MAX_ASK} issues
+                                </span>
                             )}
-                            <button type="button" className="text-primary hover:underline" onClick={() => (setSelected([]), setAsking(false))}>
-                                Clear selection
-                            </button>
-                        </div>
-                        {asking && (
-                            <AskAgent
-                                issues={selected}
-                                ask={ask}
-                                onClose={(ok) => {
-                                    setAsking(false);
-                                    if (!ok) return;
-                                    setStarted(`Started ${selected.length} ${selected.length === 1 ? 'run' : 'runs'}. Open an issue to see its run in the AI box.`);
-                                    setSelected([]);
-                                }}
-                            />
-                        )}
+                        </>
+                    )}
+                </BulkEditBar>
+                {ask && asking && selected.length > 0 && (
+                    <div role="region" aria-label="Ask an agent about the selection">
+                        <AskAgent
+                            issues={selected}
+                            ask={ask}
+                            onClose={(ok) => {
+                                setAsking(false);
+                                if (!ok) return;
+                                setStarted(`Started ${selected.length} ${selected.length === 1 ? 'run' : 'runs'}. Open an issue to see its run in the AI box.`);
+                                setSelected([]);
+                            }}
+                        />
                     </div>
                 )}
                 {issues.data.length === 0 ? (
@@ -94,7 +102,8 @@ export default function Search({
                             issues={issues.data}
                             sort={sort ?? undefined}
                             onSort={(next) => visit(filter, next)}
-                            selection={ask ? { keys: selected, max: MAX_SELECTED, onChange: setSelected } : undefined}
+                            selection={{ keys: selected, max: BULK_MAX, onChange: (keys) => (setSelected(keys), setAll(false)) }}
+                            matching={{ total: issues.meta.total, all, onChange: setAll }}
                         />
                         <Pagination page={issues} />
                     </>

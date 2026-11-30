@@ -1,0 +1,270 @@
+import DangerButton from '@/Components/DangerButton';
+import { selectClass } from '@/Components/IssueFormModal';
+import Modal from '@/Components/Modal';
+import PrimaryButton from '@/Components/PrimaryButton';
+import SecondaryButton from '@/Components/SecondaryButton';
+import WarningConfirm from '@/Components/WarningConfirm';
+import { Filter, FilterOptions } from '@/filters';
+import { DialogTitle } from '@headlessui/react';
+import { router } from '@inertiajs/react';
+import { X } from 'lucide-react';
+import { PropsWithChildren, useState } from 'react';
+
+/** 4-D2: the most issues one bulk edit takes (the server checks too). */
+export const BULK_MAX = 500;
+
+type Field = 'status' | 'assignee' | 'priority' | 'labels_add' | 'labels_remove' | 'sprint' | 'estimate' | 'delete';
+type Skip = { key: string; reason: string };
+type Preview = { items: { key: string; version: number }[]; skipped: Skip[]; unchanged: string[]; warned: { key: string; message: string }[] };
+type Bulk = { preview?: Preview; result?: { applied: string[]; skipped: Skip[]; unchanged: string[] } };
+
+const FIELDS: { value: Field; label: string; noun: string }[] = [
+    { value: 'status', label: 'Status', noun: 'status' },
+    { value: 'assignee', label: 'Assignee', noun: 'assignee' },
+    { value: 'priority', label: 'Priority', noun: 'priority' },
+    { value: 'labels_add', label: 'Add label', noun: 'labels' },
+    { value: 'labels_remove', label: 'Remove label', noun: 'labels' },
+    { value: 'sprint', label: 'Sprint', noun: 'sprint' },
+    { value: 'estimate', label: 'Estimate', noun: 'estimate' },
+    { value: 'delete', label: 'Delete', noun: '' },
+];
+
+// The "Choose…" placeholder's value; never sent.
+const NONE = '__none';
+
+const issues = (n: number) => `${n} ${n === 1 ? 'issue' : 'issues'}`;
+
+/** Issues that already have the chosen value, listed like skipped ones. */
+const alreadySet = (keys: string[]): Skip[] => keys.map((key) => ({ key, reason: `${key} already has this value.` }));
+
+/** Spec 5.1: "Change priority on 34 issues", "Delete 12 issues". */
+const title = (field: Field, n: number) => (field === 'delete' ? `Delete ${issues(n)}` : `Change ${FIELDS.find((f) => f.value === field)!.noun} on ${issues(n)}`);
+
+/**
+ * 4-R15/R16: the bar over a selection (or "all N matching" the current filter). Preview lists what will be skipped and
+ * why; warned issues (2-D4) get the warning confirm; the result lists what was skipped, and the toast carries one Undo
+ * for the batch. One field per edit. `children` adds actions (Search's "Ask agent"). Stays mounted so the result shows
+ * (inline, so the Undo toast stays reachable) after the selection clears.
+ */
+export default function BulkEditBar({
+    selected,
+    all,
+    total,
+    filter,
+    project,
+    options,
+    onClear,
+    children,
+}: PropsWithChildren<{ selected: string[]; all: boolean; total: number; filter: Filter; project?: string; options: FilterOptions; onClear: () => void }>) {
+    const [field, setField] = useState<Field>('status');
+    // null: nothing chosen yet; '' is Unassigned or Backlog.
+    const [value, setValue] = useState<string | null>(null);
+    const [preview, setPreview] = useState<Preview | null>(null);
+    const [result, setResult] = useState<{ applied: number; skipped: Skip[]; unchanged: string[] } | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    const [confirming, setConfirming] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const count = all ? total : selected.length;
+
+    const choices: Partial<Record<Field, { value: string; label: string }[]>> = {
+        status: options.statuses.map((s) => ({ value: s, label: s })),
+        assignee: [{ value: '', label: 'Unassigned' }, ...options.members.map((m) => ({ value: m.email, label: m.name }))],
+        priority: options.priorities.map((p) => ({ value: p, label: p[0].toUpperCase() + p.slice(1) })),
+        labels_add: options.labels.map((l) => ({ value: l, label: l })),
+        labels_remove: options.labels.map((l) => ({ value: l, label: l })),
+        sprint: [{ value: '', label: 'Backlog' }, ...options.sprints.map((s) => ({ value: s, label: s }))],
+    };
+    const ready = field === 'delete' || field === 'estimate' || value !== null;
+
+    const changes = () => {
+        if (field === 'delete') return { delete: true };
+        if (field === 'labels_add' || field === 'labels_remove') return { [field]: [value] };
+        if (field === 'estimate') return { estimate: value === null || value === '' ? null : Number(value) };
+        return { [field]: value === '' ? null : value };
+    };
+
+    const send = (url: string, data: Record<string, unknown>, done: (bulk: Bulk) => void) =>
+        router.post(url, data as never, {
+            // The page reloads its list; this bar keeps its state (and the dialog stays open).
+            preserveState: true,
+            preserveScroll: true,
+            onStart: () => setBusy(true),
+            onFinish: () => setBusy(false),
+            onSuccess: (page) => done(((page.props.flash as { bulk?: Bulk } | undefined)?.bulk ?? {}) as Bulk),
+            onError: (errors) => setError(Object.values(errors)[0] ?? 'Something went wrong. Try again.'),
+        });
+
+    const runPreview = () => {
+        setError(null);
+        const selection = all ? { all: true, filter: project ? { ...filter, project: [project] } : filter } : { keys: selected };
+        send(route('bulk-edit.preview'), { ...selection, changes: changes() }, (bulk) => {
+            setResult(null);
+            setPreview(bulk.preview ?? null);
+        });
+    };
+
+    const apply = (confirm: boolean) => {
+        if (!preview) return;
+        setError(null);
+        setConfirming(false);
+        send(route('bulk-edit.apply'), { items: preview.items, changes: changes(), confirm }, (bulk) => {
+            setResult({
+                applied: bulk.result?.applied.length ?? 0,
+                skipped: [...preview.skipped, ...(bulk.result?.skipped ?? [])],
+                unchanged: [...preview.unchanged, ...(bulk.result?.unchanged ?? [])],
+            });
+            setPreview(null);
+            onClear();
+        });
+    };
+
+    const close = () => {
+        setPreview(null);
+        setResult(null);
+        setError(null);
+    };
+
+    return (
+        <>
+            {count > 0 && (
+                <div role="region" aria-label="Bulk edit" className="flex flex-wrap items-center gap-2 rounded-card border border-line bg-card px-3 py-2 shadow-xs">
+                    <span className="text-sm text-text" aria-live="polite">
+                        {all ? `All ${total} matching selected` : `${selected.length} selected`}
+                    </span>
+                    <select
+                        aria-label="Field to change"
+                        className={selectClass}
+                        value={field}
+                        onChange={(e) => {
+                            setField(e.target.value as Field);
+                            setValue(null);
+                        }}
+                    >
+                        {FIELDS.map((f) => (
+                            <option key={f.value} value={f.value}>
+                                {f.label}
+                            </option>
+                        ))}
+                    </select>
+                    {choices[field] && (
+                        <select aria-label="New value" className={selectClass} value={value ?? NONE} onChange={(e) => setValue(e.target.value)}>
+                            <option value={NONE} disabled>
+                                Choose…
+                            </option>
+                            {choices[field]!.map((c) => (
+                                <option key={c.value} value={c.value}>
+                                    {c.label}
+                                </option>
+                            ))}
+                        </select>
+                    )}
+                    {field === 'estimate' && (
+                        <input
+                            type="number"
+                            min={0}
+                            max={1000}
+                            aria-label="Estimate (empty clears it)"
+                            placeholder="None"
+                            className={`${selectClass} w-24`}
+                            value={value ?? ''}
+                            onChange={(e) => setValue(e.target.value)}
+                        />
+                    )}
+                    <PrimaryButton onClick={runPreview} disabled={!ready || busy} className="!h-control-h-sm">
+                        Preview
+                    </PrimaryButton>
+                    {children}
+                    <button type="button" className="text-sm text-primary hover:underline" onClick={onClear}>
+                        Clear selection
+                    </button>
+                    {error && !preview && (
+                        <p role="alert" className="basis-full text-sm text-t-bad">
+                            {error}
+                        </p>
+                    )}
+                </div>
+            )}
+
+            {/* Inline, not a dialog: the batch Undo toast must stay clickable while this is read. Mounted while empty (hidden) so it is a live region before the result arrives. */}
+            <div aria-live="polite" className="empty:hidden">
+                {result && (
+                    <div role="region" aria-label="Bulk edit result" className="space-y-2 rounded-card border border-line bg-card px-3 py-2 shadow-xs">
+                        <div className="flex items-start gap-2">
+                            <p className="min-w-0 flex-1 text-md text-text">
+                                {result.applied ? `Changed ${issues(result.applied)}.` : 'Nothing was changed.'}
+                                {result.unchanged.length > 0 && ` ${result.unchanged.length} already set.`}
+                                {result.skipped.length > 0 && ` ${issues(result.skipped.length)} skipped.`}
+                            </p>
+                            <button type="button" onClick={close} aria-label="Dismiss" className="flex h-control-h-sm w-control-h-sm shrink-0 items-center justify-center rounded-sm text-muted hover:text-text">
+                                <X className="h-4 w-4" aria-hidden="true" />
+                            </button>
+                        </div>
+                        <Skipped items={result.skipped} heading="Skipped" />
+                        <Skipped items={alreadySet(result.unchanged)} heading="Already set" />
+                    </div>
+                )}
+            </div>
+
+            <Modal show={!!preview && !confirming} onClose={close} maxWidth="lg">
+                <div className="space-y-4 p-6">
+                    {preview && (
+                        <>
+                            <DialogTitle className="text-heading-xl text-text">{title(field, preview.items.length)}</DialogTitle>
+                            {preview.items.length === 0 && <p className="text-md text-muted">Nothing to change: every selected issue is skipped or already set.</p>}
+                            <Skipped items={preview.skipped} heading="Skipped" />
+                            <Skipped items={alreadySet(preview.unchanged)} heading="Already set" />
+                            {error && (
+                                <p role="alert" className="text-sm text-t-bad">
+                                    {error}
+                                </p>
+                            )}
+                            <div className="flex justify-end gap-2">
+                                <SecondaryButton onClick={close}>Cancel</SecondaryButton>
+                                {preview.items.length > 0 &&
+                                    (field === 'delete' ? (
+                                        <DangerButton disabled={busy} onClick={() => (preview.warned.length ? setConfirming(true) : apply(false))}>
+                                            {title(field, preview.items.length)}
+                                        </DangerButton>
+                                    ) : (
+                                        <PrimaryButton disabled={busy} onClick={() => (preview.warned.length ? setConfirming(true) : apply(false))}>
+                                            Apply
+                                        </PrimaryButton>
+                                    ))}
+                            </div>
+                        </>
+                    )}
+                </div>
+            </Modal>
+
+            {/* 2-D4: issues moving into In Progress while blocked or before a predecessor resolves. */}
+            <WarningConfirm
+                open={confirming && !!preview}
+                title={`${issues(preview?.warned.length ?? 0)} not ready to start`}
+                warnings={(preview?.warned ?? []).map((w) => ({ text: w.message }))}
+                confirmLabel="Apply anyway"
+                processing={busy}
+                onConfirm={() => apply(true)}
+                onCancel={() => setConfirming(false)}
+            />
+        </>
+    );
+}
+
+function Skipped({ items, heading }: { items: Skip[]; heading: string }) {
+    if (!items.length) return null;
+
+    return (
+        <div className="space-y-1.5">
+            <h3 className="text-sm font-semibold text-text">
+                {heading} ({items.length})
+            </h3>
+            <ul className="max-h-60 space-y-1 overflow-y-auto">
+                {items.map((s) => (
+                    <li key={s.key} className="rounded-ctl bg-card-2 px-3 py-1.5 text-sm text-muted">
+                        {s.reason}
+                    </li>
+                ))}
+            </ul>
+        </div>
+    );
+}

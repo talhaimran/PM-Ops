@@ -1,3 +1,4 @@
+import BulkEditBar, { BULK_MAX } from '@/Components/BulkEditBar';
 import ExportCsv from '@/Components/ExportCsv';
 import FilterBar from '@/Components/FilterBar';
 import EmptyState from '@/Components/EmptyState';
@@ -43,9 +44,15 @@ export default function Issues({
     // 3-R15: others' changes reload the list and an open peek.
     useLiveReload(useProjectChannel(project.id), ['issues', 'peek']);
 
-    // Changing filters or sort always returns to page 1.
-    const visit = (next: Filter, nextSort = sort) =>
+    const [selected, setSelected] = useState<string[]>([]);
+    // "All N matching" the current filter (4-R16).
+    const [all, setAll] = useState(false);
+    const unselect = () => (setSelected([]), setAll(false));
+    // Changing filters or sort always returns to page 1; a new filter is a new set, so the selection doesn't carry over.
+    const visit = (next: Filter, nextSort = sort) => {
+        if (next !== filter) unselect();
         router.get(route('projects.issues.index', project.key), queryFor(next, nextSort), { preserveState: true, preserveScroll: true, replace: true });
+    };
     const clear = () => visit({});
     const filtered = Object.keys(filter).length > 0;
 
@@ -70,6 +77,7 @@ export default function Issues({
                     saved={{ items: saved_filters, saveTo: save_to }}
                     actions={<ExportCsv filter={filter} sort={sort} project={project.key} />}
                 />
+                {can.contribute && <BulkEditBar selected={selected} all={all} total={issues.meta.total} filter={filter} project={project.key} options={filter_options} onClear={unselect} />}
                 {issues.data.length === 0 ? (
                     filtered ? (
                         <EmptyState icon={Inbox} title="No issues match these filters." hint="Try removing a filter." action={{ label: 'Clear filters', onClick: clear }} />
@@ -78,7 +86,14 @@ export default function Issues({
                     )
                 ) : (
                     <>
-                        <IssueTable peek issues={issues.data} sort={sort ?? undefined} onSort={(next) => visit(filter, next)} />
+                        <IssueTable
+                            peek
+                            issues={issues.data}
+                            sort={sort ?? undefined}
+                            onSort={(next) => visit(filter, next)}
+                            selection={can.contribute ? { keys: selected, max: BULK_MAX, onChange: (keys) => (setSelected(keys), setAll(false)) } : undefined}
+                            matching={can.contribute ? { total: issues.meta.total, all, onChange: setAll } : undefined}
+                        />
                         <Pagination page={issues} />
                     </>
                 )}

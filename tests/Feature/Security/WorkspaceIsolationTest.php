@@ -146,6 +146,10 @@ function isolationRouteCases(): array
         'POST {workspace}/saved-filters/{savedFilter}/star' => ['alpha/saved-filters/{SF}/star', []],
         'DELETE {workspace}/saved-filters/{savedFilter}/star' => ['alpha/saved-filters/{SF}/star', []],
         'GET {workspace}/issues/export.csv' => ['alpha/issues/export.csv?project={P}', []],
+        // 4-R16/17: B's key is dropped (preview) and not found (apply), as a missing key is; Undo takes only a token bound to the person and workspace (BulkEditTest).
+        'POST {workspace}/bulk-edit/preview' => ['alpha/bulk-edit/preview', ['keys' => ['{I}'], 'changes' => ['priority' => 'high']]],
+        'POST {workspace}/bulk-edit/apply' => ['alpha/bulk-edit/apply', ['items' => [['key' => '{I}', 'version' => 1]], 'changes' => ['delete' => true]]],
+        'POST {workspace}/bulk-edit/undo' => ['alpha/bulk-edit/undo', ['token' => '{I}']],
         'GET {workspace}/issues/{key}' => ['alpha/issues/{I}', []],
         'PATCH {workspace}/issues/{key}' => ['alpha/issues/{I}', ['title' => 'x']],
         'DELETE {workspace}/issues/{key}' => ['alpha/issues/{I}', []],

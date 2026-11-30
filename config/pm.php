@@ -33,6 +33,8 @@ return [
     'shift_limit' => (int) env('PM_SHIFT_LIMIT', 500),
     // 4-R19: rows in a CSV export of issues.
     'export_limit' => (int) env('PM_EXPORT_LIMIT', 10_000),
+    // 4-D2: issues in one web bulk edit ("select all N matching" included).
+    'bulk_limit' => (int) env('PM_BULK_LIMIT', 500),
 
     // At most this many sub-tasks, and separately this many links, are copied by one clone (spec 7.9).
     'clone_limit' => (int) env('PM_CLONE_LIMIT', 100),
