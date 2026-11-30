@@ -27,6 +27,9 @@ class BulkEditService
     /** Change => the issue field it writes (UndoService::forUpdate's names). */
     private const FIELDS = ['assignee' => 'assignee', 'status' => 'status', 'priority' => 'priority', 'labels_add' => 'labels', 'labels_remove' => 'labels', 'sprint' => 'sprint', 'estimate' => 'story_points'];
 
+    /** update()'s answer when the issue already had every value (IssueService::update left its version alone). */
+    private const UNCHANGED = 'unchanged';
+
     public function __construct(private IssueService $issues, private UndoService $undo, private LinkService $links, private StatusService $statuses, private CurrentWorkspace $current) {}
 
     /** 4-D2: the most issues one bulk edit takes. */
@@ -43,7 +46,7 @@ class BulkEditService
     /**
      * $selection: `keys` (explicit; hidden, deleted and unknown ones are dropped) or `filter` ("all N matching").
      *
-     * @return array{items: list<array{key: string, version: int}>, skipped: list<array{key: string, reason: string}>, warned: list<array{key: string, message: string}>}
+     * @return array{items: list<array{key: string, version: int}>, skipped: list<array{key: string, reason: string}>, unchanged: list<string>, warned: list<array{key: string, message: string}>}
      */
     public function preview(User $user, array $selection, array $changes): array
     {
@@ -52,12 +55,17 @@ class BulkEditService
             throw ValidationException::withMessages(['bulk' => self::tooMany()]);
         }
 
-        $out = ['items' => [], 'skipped' => [], 'warned' => []];
+        $out = ['items' => [], 'skipped' => [], 'unchanged' => [], 'warned' => []];
         $check = $this->checker($user, $changes);
-        foreach ($query->with(['project', 'status'])->get() as $issue) {
+        foreach ($query->with(['project', 'status', 'labels', 'assignee', 'sprint'])->get() as $issue) {
             [$reason, $status] = $check($issue);
             if ($reason) {
                 $out['skipped'][] = ['key' => $issue->key, 'reason' => $reason];
+
+                continue;
+            }
+            if ($this->unchanged($issue, $changes, $status)) {
+                $out['unchanged'][] = $issue->key;
 
                 continue;
             }
@@ -76,7 +84,7 @@ class BulkEditService
      * $user and the workspace (null when nothing changed), so the Undo route can't be used as a general bulk update.
      *
      * @param  list<array{key: string, version: int}>  $items
-     * @return array{applied: list<string>, skipped: list<array{key: string, reason: string}>, undo: ?string}
+     * @return array{applied: list<string>, skipped: list<array{key: string, reason: string}>, unchanged: list<string>, undo: ?string}
      */
     public function apply(User $user, array $items, array $changes, bool $confirm): array
     {
@@ -100,9 +108,9 @@ class BulkEditService
             }
         }
 
-        $applied = $skipped = [];
+        $applied = $skipped = $unchanged = [];
         $undo = ['items' => [], 'restore' => []];
-        ProjectChanged::batched(function () use ($user, $items, $changes, $confirm, $found, $check, &$applied, &$skipped, &$undo) {
+        ProjectChanged::batched(function () use ($user, $items, $changes, $confirm, $found, $check, &$applied, &$skipped, &$unchanged, &$undo) {
             foreach ($items as $item) {
                 $key = strtoupper($item['key']);
                 $issue = $found[$key] ?? null;
@@ -114,13 +122,17 @@ class BulkEditService
                 if (! $reason) {
                     $reason = empty($changes['delete']) ? $this->update($user, $issue, $item['version'], $changes, $confirm, $undo) : $this->delete($user, $issue, $item['version'], $undo);
                 }
-                $reason ? $skipped[] = ['key' => $key, 'reason' => $reason] : $applied[] = $key;
+                match (true) {
+                    $reason === self::UNCHANGED => $unchanged[] = $key,
+                    (bool) $reason => $skipped[] = ['key' => $key, 'reason' => $reason],
+                    default => $applied[] = $key,
+                };
             }
         });
 
         $token = $undo['items'] || $undo['restore'] ? Crypt::encrypt(['user_id' => $user->id, 'workspace_id' => $this->current->id(), ...$undo]) : null;
 
-        return ['applied' => $applied, 'skipped' => $skipped, 'undo' => $token];
+        return ['applied' => $applied, 'skipped' => $skipped, 'unchanged' => $unchanged, 'undo' => $token];
     }
 
     /**
@@ -145,14 +157,18 @@ class BulkEditService
         }
         $applied = $skipped = [];
         ProjectChanged::batched(function () use ($user, $undo, &$applied, &$skipped) {
-            foreach (array_reverse($undo['restore'] ?? []) as $key) {
+            foreach (array_reverse($undo['restore'] ?? []) as ['key' => $key, 'deleted_at' => $at]) {
                 $stale = "{$key} changed since, so it wasn't undone.";
-                $reason = $this->attempt(function () use ($user, $key, $stale) {
+                $reason = $this->attempt(function () use ($user, $key, $at, $stale) {
                     try {
                         $issue = $this->issues->resolveDeleted($user, $key);
                     } catch (ValidationException) {
                         // Back already (restored with its parent, or by someone else) is done; purged or hidden now reads as changed.
                         return $this->issues->peek($user, $key) ? null : $stale;
+                    }
+                    if ($issue->deleted_at->format('Y-m-d H:i:s') !== $at) {
+                        // Deleted again since: that later deletion isn't this batch's to undo.
+                        return $stale;
                     }
                     if ($user->cannot('delete', $issue)) {
                         return "You can't restore {$issue->key}.";
@@ -180,7 +196,7 @@ class BulkEditService
         return ['applied' => $applied, 'skipped' => $skipped];
     }
 
-    /** One issue: all fields in one update with the version read at preview; its Undo data goes in $undo. Null, or why it was skipped. */
+    /** One issue: all fields in one update with the version read at preview; its Undo data goes in $undo. Null, UNCHANGED, or why it was skipped. */
     private function update(User $user, Issue $issue, int $version, array $changes, bool $confirm, array &$undo): ?string
     {
         $data = collect($changes)->only(['assignee', 'status', 'priority', 'sprint'])->all();
@@ -188,9 +204,7 @@ class BulkEditService
             $data['story_points'] = $changes['estimate'];
         }
         if (isset($changes['labels_add']) || isset($changes['labels_remove'])) {
-            $remove = array_map(Str::lower(...), $changes['labels_remove'] ?? []);
-            $data['labels'] = $issue->labels->pluck('name')->reject(fn ($n) => in_array(Str::lower($n), $remove, true))->merge($changes['labels_add'] ?? [])
-                ->unique(fn ($n) => Str::lower($n))->values()->all();
+            $data['labels'] = $this->labels($issue, $changes);
             if (count($data['labels']) > 20) {
                 // The issue rules' cap (StoreIssueRequest), which the batch Undo would also hit.
                 return "{$issue->key} would have more than 20 labels.";
@@ -200,11 +214,37 @@ class BulkEditService
 
         return $this->attempt(function () use ($user, $issue, $version, $data, $confirm, $before, &$undo) {
             $issue = $this->issues->update($issue, $user, [...$data, 'version' => $version, 'confirm' => $confirm]);
-            if ($issue->version !== $version) {
-                // Lean: only the fields this batch wrote, per issue.
-                $undo['items'][] = ['key' => $issue->key, 'version' => $this->undo->token($issue), 'data' => $before];
+            if ($issue->version === $version) {
+                return self::UNCHANGED;
             }
+            // Lean: only the fields this batch wrote, per issue.
+            $undo['items'][] = ['key' => $issue->key, 'version' => $this->undo->token($issue), 'data' => $before];
         }, "{$issue->key} changed since you selected it.");
+    }
+
+    /** The issue's label names after labels_add / labels_remove (case-insensitive). */
+    private function labels(Issue $issue, array $changes): array
+    {
+        $remove = array_map(Str::lower(...), $changes['labels_remove'] ?? []);
+
+        return $issue->labels->pluck('name')->reject(fn ($n) => in_array(Str::lower($n), $remove, true))->merge($changes['labels_add'] ?? [])
+            ->unique(fn ($n) => Str::lower($n))->values()->all();
+    }
+
+    /** Whether $changes would leave $issue as it is ($status: the target the project rule resolved). Delete always changes. */
+    private function unchanged(Issue $issue, array $changes, ?Status $status): bool
+    {
+        $same = fn (?string $a, ?string $b) => Str::lower(trim((string) $a)) === Str::lower(trim((string) $b));
+        $labels = fn (array $names) => collect($names)->map(fn ($n) => Str::lower(trim($n)))->unique()->sort()->values()->all();
+
+        return empty($changes['delete'])
+            && (! array_key_exists('assignee', $changes) || $same($issue->assignee?->email, $changes['assignee']))
+            && (! $status || $status->id === $issue->status_id)
+            && (! isset($changes['priority']) || $issue->priority->value === $changes['priority'])
+            && (! array_key_exists('sprint', $changes) || $same($issue->sprint?->name, $changes['sprint']))
+            && (! array_key_exists('estimate', $changes) || $issue->story_points === $changes['estimate'])
+            && (! isset($changes['labels_add']) && ! isset($changes['labels_remove'])
+                || $labels($this->labels($issue, $changes)) === $labels($issue->labels->pluck('name')->all()));
     }
 
     /** Soft delete, if the issue is still at the version read at preview. */
@@ -216,7 +256,8 @@ class BulkEditService
                 return "{$issue->key} changed since you selected it.";
             }
             $this->issues->delete($issue, $user);
-            $undo['restore'][] = $issue->key;
+            // Bound to this deletion, so a replayed token can't restore a later one.
+            $undo['restore'][] = ['key' => $issue->key, 'deleted_at' => $issue->deleted_at->format('Y-m-d H:i:s')];
 
             return null;
         });

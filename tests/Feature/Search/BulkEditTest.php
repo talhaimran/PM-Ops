@@ -124,7 +124,7 @@ test('"all N matching" never includes hidden or deleted issues, and the count ma
         ->and(json_encode($bulk))->not->toContain('OPS');
     // A hidden or deleted key sent by hand is dropped, not listed.
     $bulk = bulk('preview', ['keys' => ['WEB-1', 'WEB-4', 'OPS-1', 'NOPE-9'], 'changes' => ['priority' => 'high']], $mia)[1];
-    expect($bulk['preview'])->toEqual(['items' => [['key' => 'WEB-1', 'version' => 1]], 'skipped' => [], 'warned' => []]);
+    expect($bulk['preview'])->toEqual(['items' => [['key' => 'WEB-1', 'version' => 1]], 'skipped' => [], 'unchanged' => [], 'warned' => []]);
 });
 
 test('labels are added and removed, never replaced', function () {
@@ -323,7 +323,7 @@ test('M3: Undo counts items and restores together against the cap', function () 
     $service = app(BulkEditService::class);
     $edit = $service->apply($this->ann, [['key' => 'WEB-1', 'version' => 1], ['key' => 'WEB-2', 'version' => 1]], ['priority' => 'high'], false)['undo'];
     $payload = decrypt($edit);
-    $token = encrypt([...$payload, 'restore' => ['WEB-3']]);
+    $token = encrypt([...$payload, 'restore' => [['key' => 'WEB-3', 'deleted_at' => now()->format('Y-m-d H:i:s')]]]);
 
     expect(fn () => $service->undo($this->ann, $token))->toThrow(ValidationException::class, BulkEditService::tooMany());
 });
@@ -373,4 +373,43 @@ test('the 11th bulk apply or undo in a minute is refused, apart from the export 
     $this->actingAs($this->ann)->post(w('/bulk-edit/apply'))->assertStatus(429);
     $this->actingAs($this->ann)->post(w('/bulk-edit/undo'))->assertStatus(429);
     $this->actingAs($this->ann)->get(w('/issues/export.csv'))->assertOk();
+});
+
+test('PR 61: a delete Undo restores only the deletion it made, not a later one', function () {
+    makeIssue($this->web, $this->ann, ['title' => 'One']);
+    $service = app(BulkEditService::class);
+    $issues = app(IssueService::class);
+    $token = $service->apply($this->ann, [['key' => 'WEB-1', 'version' => 1]], ['delete' => true], false)['undo'];
+    expect($service->undo($this->ann, $token)['applied'])->toBe(['WEB-1']);
+    // Deleted again later (a different second, so deleted_at differs).
+    $this->travel(5)->seconds();
+    $issues->delete($issues->resolve($this->ann, 'WEB-1'), $this->bob);
+
+    $replay = $service->undo($this->ann, $token);
+
+    expect($replay['applied'])->toBe([])
+        ->and($replay['skipped'])->toEqual([['key' => 'WEB-1', 'reason' => "WEB-1 changed since, so it wasn't undone."]])
+        ->and(Issue::count())->toBe(0);
+});
+
+test('PR 61: issues that already have the values are reported as unchanged, in preview and apply', function () {
+    Label::create(['project_id' => $this->web->id, 'name' => 'ui', 'color' => '#000000']);
+    makeIssue($this->web, $this->ann, ['priority' => 'high', 'labels' => ['ui']]);
+    makeIssue($this->web, $this->ann, ['priority' => 'low']);
+    makeIssue($this->web, $this->ann, ['priority' => 'high', 'labels' => ['ui'], 'assignee' => 'bob@example.com']);
+    $changes = ['priority' => 'high', 'labels_add' => ['UI']];
+    $service = app(BulkEditService::class);
+
+    $preview = $service->preview($this->ann, ['keys' => ['WEB-1', 'WEB-2', 'WEB-3']], $changes);
+    expect(collect($preview['items'])->pluck('key')->all())->toBe(['WEB-2'])
+        ->and($preview['unchanged'])->toEqualCanonicalizing(['WEB-1', 'WEB-3'])
+        ->and($service->preview($this->ann, ['keys' => ['WEB-3']], ['assignee' => 'BOB@example.com', 'sprint' => null, 'estimate' => null])['unchanged'])->toBe(['WEB-3']);
+
+    // Already set by the time of apply (previewed before someone else set it).
+    [$response, $bulk] = bulk('apply', ['items' => [['key' => 'WEB-1', 'version' => 1], ['key' => 'WEB-2', 'version' => 1]], 'changes' => $changes], $this->ann);
+
+    $response->assertSessionHasNoErrors();
+    expect($bulk['result']['applied'])->toBe(['WEB-2'])
+        ->and($bulk['result']['unchanged'])->toBe(['WEB-1'])
+        ->and(session('undo')['message'])->toBe('Changed 1 issue');
 });

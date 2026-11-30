@@ -24,7 +24,7 @@ class BulkEditController extends Controller
     {
         $changes = $request->validated('changes');
         $result = $this->bulk->apply($request->user(), $request->validated('items'), $changes, $request->boolean('confirm'));
-        $back = back()->with('bulk', ['result' => ['applied' => $result['applied'], 'skipped' => $result['skipped']]]);
+        $back = back()->with('bulk', ['result' => ['applied' => $result['applied'], 'skipped' => $result['skipped'], 'unchanged' => $result['unchanged']]]);
 
         return $result['undo'] ? $back->with('undo', [
             'message' => $this->message($changes, count($result['applied'])),

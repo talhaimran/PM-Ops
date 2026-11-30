@@ -15,8 +15,8 @@ export const BULK_MAX = 500;
 
 type Field = 'status' | 'assignee' | 'priority' | 'labels_add' | 'labels_remove' | 'sprint' | 'estimate' | 'delete';
 type Skip = { key: string; reason: string };
-type Preview = { items: { key: string; version: number }[]; skipped: Skip[]; warned: { key: string; message: string }[] };
-type Bulk = { preview?: Preview; result?: { applied: string[]; skipped: Skip[] } };
+type Preview = { items: { key: string; version: number }[]; skipped: Skip[]; unchanged: string[]; warned: { key: string; message: string }[] };
+type Bulk = { preview?: Preview; result?: { applied: string[]; skipped: Skip[]; unchanged: string[] } };
 
 const FIELDS: { value: Field; label: string; noun: string }[] = [
     { value: 'status', label: 'Status', noun: 'status' },
@@ -33,6 +33,9 @@ const FIELDS: { value: Field; label: string; noun: string }[] = [
 const NONE = '__none';
 
 const issues = (n: number) => `${n} ${n === 1 ? 'issue' : 'issues'}`;
+
+/** Issues that already have the chosen value, listed like skipped ones. */
+const alreadySet = (keys: string[]): Skip[] => keys.map((key) => ({ key, reason: `${key} already has this value.` }));
 
 /** Spec 5.1: "Change priority on 34 issues", "Delete 12 issues". */
 const title = (field: Field, n: number) => (field === 'delete' ? `Delete ${issues(n)}` : `Change ${FIELDS.find((f) => f.value === field)!.noun} on ${issues(n)}`);
@@ -57,7 +60,7 @@ export default function BulkEditBar({
     // null: nothing chosen yet; '' is Unassigned or Backlog.
     const [value, setValue] = useState<string | null>(null);
     const [preview, setPreview] = useState<Preview | null>(null);
-    const [result, setResult] = useState<{ applied: number; skipped: Skip[] } | null>(null);
+    const [result, setResult] = useState<{ applied: number; skipped: Skip[]; unchanged: string[] } | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [confirming, setConfirming] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -105,7 +108,11 @@ export default function BulkEditBar({
         setError(null);
         setConfirming(false);
         send(route('bulk-edit.apply'), { items: preview.items, changes: changes(), confirm }, (bulk) => {
-            setResult({ applied: bulk.result?.applied.length ?? 0, skipped: [...preview.skipped, ...(bulk.result?.skipped ?? [])] });
+            setResult({
+                applied: bulk.result?.applied.length ?? 0,
+                skipped: [...preview.skipped, ...(bulk.result?.skipped ?? [])],
+                unchanged: [...preview.unchanged, ...(bulk.result?.unchanged ?? [])],
+            });
             setPreview(null);
             onClear();
         });
@@ -185,6 +192,7 @@ export default function BulkEditBar({
                         <div className="flex items-start gap-2">
                             <p className="min-w-0 flex-1 text-md text-text">
                                 {result.applied ? `Changed ${issues(result.applied)}.` : 'Nothing was changed.'}
+                                {result.unchanged.length > 0 && ` ${result.unchanged.length} already set.`}
                                 {result.skipped.length > 0 && ` ${issues(result.skipped.length)} skipped.`}
                             </p>
                             <button type="button" onClick={close} aria-label="Dismiss" className="flex h-control-h-sm w-control-h-sm shrink-0 items-center justify-center rounded-sm text-muted hover:text-text">
@@ -192,6 +200,7 @@ export default function BulkEditBar({
                             </button>
                         </div>
                         <Skipped items={result.skipped} heading="Skipped" />
+                        <Skipped items={alreadySet(result.unchanged)} heading="Already set" />
                     </div>
                 )}
             </div>
@@ -201,8 +210,9 @@ export default function BulkEditBar({
                     {preview && (
                         <>
                             <DialogTitle className="text-heading-xl text-text">{title(field, preview.items.length)}</DialogTitle>
-                            {preview.items.length === 0 && <p className="text-md text-muted">Nothing to change: every selected issue is skipped.</p>}
+                            {preview.items.length === 0 && <p className="text-md text-muted">Nothing to change: every selected issue is skipped or already set.</p>}
                             <Skipped items={preview.skipped} heading="Skipped" />
+                            <Skipped items={alreadySet(preview.unchanged)} heading="Already set" />
                             {error && (
                                 <p role="alert" className="text-sm text-t-bad">
                                     {error}
