@@ -300,3 +300,30 @@ test('partial edits: rename only keeps the filter, replacing the filter keeps th
 
     $this->actingAs($this->viewer)->patch(w("/saved-filters/{$id}"), ['name' => 'x'])->assertForbidden();
 });
+
+test('stars on filters you can no longer see do not count toward the 20 (PR 60 review)', function () {
+    $service = app(SavedFilterService::class);
+    foreach (range(1, 20) as $n) {
+        $service->star($service->create($this->member, ['name' => "W{$n}", 'filter' => ['type' => ['bug']], 'visibility' => 'project', 'project' => 'WEB']), $this->viewer);
+    }
+    $this->web->members()->detach($this->viewer->id);
+
+    $mine = $service->create($this->viewer, ['name' => 'Mine', 'filter' => ['type' => ['bug']], 'visibility' => 'private']);
+    $this->actingAs($this->viewer)->post(w("/saved-filters/{$mine->id}/star"))->assertSessionHasNoErrors();
+    expect($service->starred($this->viewer))->toHaveCount(1);
+});
+
+test('a shared filter re-checks project access when it runs, and its project wins over a stored one (PR 60 review)', function () {
+    saveFilter($this->member, ['visibility' => 'project', 'project' => 'WEB']);
+    $saved = SavedFilter::sole();
+    $service = app(SavedFilterService::class);
+
+    // A stored project other than the shared one never widens it.
+    DB::table('saved_filters')->where('id', $saved->id)->update(['filter' => json_encode(['type' => ['bug'], 'project' => ['OPS']])]);
+    expect($service->run($saved->fresh(), $this->admin, [])->pluck('key')->all())->toBe(['WEB-1']);
+
+    // Found while a member, access lost before it runs: nothing comes back.
+    $found = $service->find($this->viewer, $saved->id);
+    $this->web->members()->detach($this->viewer->id);
+    expect($service->run($found, $this->viewer, [])->total())->toBe(0);
+});

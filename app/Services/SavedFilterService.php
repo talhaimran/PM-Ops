@@ -130,8 +130,8 @@ class SavedFilterService
             if ($saved->stars()->whereKey($user->id)->exists()) {
                 return;
             }
-            $count = DB::table('saved_filter_stars')->join('saved_filters', 'saved_filters.id', '=', 'saved_filter_stars.saved_filter_id')
-                ->where('saved_filter_stars.user_id', $user->id)->where('saved_filters.workspace_id', $saved->workspace_id)->count();
+            // Only stars this person can still see count: one on a filter from a project they left can't be unstarred.
+            $count = SavedFilter::visibleTo($user)->whereHas('stars', fn ($q) => $q->whereKey($user->id))->count();
             if ($count >= self::MAX_STARS) {
                 throw ValidationException::withMessages(['star' => 'You can star at most '.self::MAX_STARS.' saved filters. Unstar one first.']);
             }
@@ -163,7 +163,8 @@ class SavedFilterService
     /** @param array $params sort, page, per_page, cursor, max_per_page */
     public function run(SavedFilter $saved, User $user, array $params): LengthAwarePaginator
     {
-        return $this->issues->list($user, $saved->project, [...Arr::only($params, ['sort', 'page', 'per_page', 'cursor', 'max_per_page']), ...$this->effectiveFilter($saved, $user)]);
+        // No project passed: access is checked again in the query that reads the issues (effectiveFilter adds the project).
+        return $this->issues->list($user, null, [...Arr::only($params, ['sort', 'page', 'per_page', 'cursor', 'max_per_page']), ...$this->effectiveFilter($saved, $user)]);
     }
 
     /** The canonical filter to store; a filter with nothing in it can't be saved. */
