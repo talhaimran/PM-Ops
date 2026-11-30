@@ -44,8 +44,7 @@ class PlainSearchService
         }
         $this->settings->for($workspace) ?? throw ValidationException::withMessages(['text' => 'Set up an AI provider in Settings → AI first.'])->status(404);
         // shortcut: the cap is checked without a lock, so concurrent searches can pass it by their in-flight tokens (as runs do,
-        // bounded by the throttle), and a 200 reply the adapter can't read spends tokens with no ai_requests row; lock the
-        // workspace row and record on read failure if the overshoot starts to matter.
+        // bounded by the throttle); lock the workspace row if the overshoot starts to matter.
         if ($stop = $this->settings->capReached($workspace)) {
             throw ValidationException::withMessages(['text' => $stop]);
         }
@@ -54,9 +53,13 @@ class PlainSearchService
         try {
             $reply = $this->ai->chat($workspace, FilterPrompt::system(), [['role' => 'user', 'content' => FilterPrompt::user($text, $options)]], [FilterPrompt::tool()], self::TIMEOUT);
         } catch (AiProviderError $e) {
+            // F1: a call that may still have been billed (timed out, or answered unreadably) counts toward the cap too.
+            if ($e->tokensIn + $e->tokensOut > 0) {
+                $this->record($workspace, $user, $e->tokensIn, $e->tokensOut);
+            }
             throw ValidationException::withMessages(['text' => $e->getMessage()]);
         }
-        AiRequest::create(['workspace_id' => $workspace->id, 'user_id' => $user->id, 'kind' => 'search', 'tokens_in' => $reply->tokensIn ?? 0, 'tokens_out' => $reply->tokensOut ?? 0]);
+        $this->record($workspace, $user, $reply->tokensIn ?? 0, $reply->tokensOut ?? 0);
 
         [$filter, $dropped] = $this->fit(self::args($reply) ?? [], $options, $user);
         if (! $filter && ! $dropped) {
@@ -64,6 +67,11 @@ class PlainSearchService
         }
 
         return ['filter' => $filter, 'dropped' => array_slice($dropped, 0, self::MAX_DROPPED)];
+    }
+
+    private function record(Workspace $workspace, User $user, int $in, int $out): void
+    {
+        AiRequest::create(['workspace_id' => $workspace->id, 'user_id' => $user->id, 'kind' => 'search', 'tokens_in' => $in, 'tokens_out' => $out]);
     }
 
     /** The set_filter call's arguments, or a JSON object in the text (``` fences allowed); null when neither. */

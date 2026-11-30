@@ -13,6 +13,7 @@ use App\Services\AiRequestGuard;
 use App\Services\AiSettingsService;
 use App\Services\CommentService;
 use App\Services\SprintService;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Inertia\Testing\AssertableInertia as Assert;
 
@@ -207,3 +208,26 @@ test('the text is required and at most 300 characters', function (mixed $text) {
     plainSearch($this, $text)->assertUnprocessable()->assertJsonValidationErrors('text');
     expect($ai->calls)->toBe([]);
 })->with(['', '   ', str_repeat('a', 301)]);
+
+test('F1: a search that may have been billed still counts toward the cap; refusals and server errors do not', function (Closure $response, bool $counted) {
+    AiRequestGuard::resolveUsing(fn () => ['93.184.216.34']);
+    Http::fake(['https://api.anthropic.com/v1/messages' => $response]);
+
+    plainSearch($this)->assertUnprocessable();
+
+    if (! $counted) {
+        expect(AiRequest::count())->toBe(0);
+
+        return;
+    }
+    $row = AiRequest::sole();
+    // Estimated: the request size at 3 bytes a token in, and Anthropic's per-call output limit (or the body read) out.
+    expect($row->kind)->toBe('search')->and($row->user_id)->toBe($this->me->id)
+        ->and($row->tokens_in)->toBeGreaterThan(100)->and($row->tokens_out)->toBeGreaterThan(0)
+        ->and(app(AiSettingsService::class)->usage($this->ws)['used'])->toBe($row->tokens_in + $row->tokens_out);
+})->with([
+    'timeout (the model may still be writing)' => [fn () => fn () => throw new ConnectionException('timed out'), true],
+    'unreadable 200 (it answered)' => [fn () => Http::response('<html>gateway</html>', 200), true],
+    'HTTP 500' => [fn () => Http::response(['error' => 'boom'], 500), false],
+    'HTTP 401' => [fn () => Http::response(['error' => 'bad key'], 401), false],
+]);
