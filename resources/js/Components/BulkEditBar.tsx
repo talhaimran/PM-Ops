@@ -7,6 +7,7 @@ import WarningConfirm from '@/Components/WarningConfirm';
 import { Filter, FilterOptions } from '@/filters';
 import { DialogTitle } from '@headlessui/react';
 import { router } from '@inertiajs/react';
+import { X } from 'lucide-react';
 import { PropsWithChildren, useState } from 'react';
 
 /** 4-D2: the most issues one bulk edit takes (the server checks too). */
@@ -40,7 +41,7 @@ const title = (field: Field, n: number) => (field === 'delete' ? `Delete ${issue
  * 4-R15/R16: the bar over a selection (or "all N matching" the current filter). Preview lists what will be skipped and
  * why; warned issues (2-D4) get the warning confirm; the result lists what was skipped, and the toast carries one Undo
  * for the batch. One field per edit. `children` adds actions (Search's "Ask agent"). Stays mounted so the result shows
- * after the selection clears.
+ * (inline, so the Undo toast stays reachable) after the selection clears.
  */
 export default function BulkEditBar({
     selected,
@@ -177,7 +178,25 @@ export default function BulkEditBar({
                 </div>
             )}
 
-            <Modal show={(!!preview && !confirming) || !!result} onClose={close} maxWidth="lg">
+            {/* Inline, not a dialog: the batch Undo toast must stay clickable while this is read. Mounted while empty (hidden) so it is a live region before the result arrives. */}
+            <div aria-live="polite" className="empty:hidden">
+                {result && (
+                    <div role="region" aria-label="Bulk edit result" className="space-y-2 rounded-card border border-line bg-card px-3 py-2 shadow-xs">
+                        <div className="flex items-start gap-2">
+                            <p className="min-w-0 flex-1 text-md text-text">
+                                {result.applied ? `Changed ${issues(result.applied)}.` : 'Nothing was changed.'}
+                                {result.skipped.length > 0 && ` ${issues(result.skipped.length)} skipped.`}
+                            </p>
+                            <button type="button" onClick={close} aria-label="Dismiss" className="flex h-control-h-sm w-control-h-sm shrink-0 items-center justify-center rounded-sm text-muted hover:text-text">
+                                <X className="h-4 w-4" aria-hidden="true" />
+                            </button>
+                        </div>
+                        <Skipped items={result.skipped} heading="Skipped" />
+                    </div>
+                )}
+            </div>
+
+            <Modal show={!!preview && !confirming} onClose={close} maxWidth="lg">
                 <div className="space-y-4 p-6">
                     {preview && (
                         <>
@@ -201,19 +220,6 @@ export default function BulkEditBar({
                                             Apply
                                         </PrimaryButton>
                                     ))}
-                            </div>
-                        </>
-                    )}
-                    {result && (
-                        <>
-                            <DialogTitle className="text-heading-xl text-text">Bulk edit done</DialogTitle>
-                            <p role="status" className="text-md text-text">
-                                {result.applied ? `Changed ${issues(result.applied)}.` : 'Nothing was changed.'}
-                                {result.skipped.length > 0 && ` ${issues(result.skipped.length)} skipped.`}
-                            </p>
-                            <Skipped items={result.skipped} heading="Skipped" />
-                            <div className="flex justify-end">
-                                <PrimaryButton onClick={close}>Done</PrimaryButton>
                             </div>
                         </>
                     )}
