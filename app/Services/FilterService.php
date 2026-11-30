@@ -21,6 +21,7 @@ use App\Models\Status;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -52,10 +53,11 @@ class FilterService
     private const KEY = '/^([A-Za-z][A-Za-z0-9]{1,9})-(\d+)$/';
 
     /**
-     * InnoDB's default stopwords of 3+ letters: a required one ("+the*") makes MATCH find nothing, so they're left out.
-     * shortcut: the built-in list, read innodb_ft_server_stopword_table if an install sets its own.
+     * [stopwords, min length, max length] from the database's full-text settings: a word MATCH ignores must not be required.
+     * shortcut: read once per process, and InnoDB fixed the list when the FULLTEXT indexes were built; after changing the
+     * settings, rebuild the indexes and restart the workers.
      */
-    private const STOPWORDS = ['about', 'are', 'com', 'for', 'from', 'how', 'that', 'the', 'this', 'was', 'what', 'when', 'where', 'who', 'will', 'with', 'und', 'www'];
+    private static ?array $fullText = null;
 
     /** Form Request rules for the flat (query string) form; `q` keeps its old rule. */
     public static function rules(): array
@@ -382,14 +384,30 @@ class FilterService
                 ->orWhereIn('issues.id', Comment::whereRaw('MATCH(body) AGAINST (? IN BOOLEAN MODE)', [$terms])->select('issue_id'))));
     }
 
-    /** BOOLEAN MODE terms: operators stripped, then every word of 3+ characters (stopwords aside) required as a prefix ("+word*"). None for a key. */
+    /** BOOLEAN MODE terms: operators stripped, then every word MATCH indexes (token size and stopwords from the database) required as a prefix ("+word*"). None for a key. */
     private static function terms(string $text): string
     {
         if (preg_match(self::KEY, $text)) {
             return '';
         }
         $words = preg_split('/\s+/u', preg_replace('/[+\-<>()~*"@]+/', ' ', $text), -1, PREG_SPLIT_NO_EMPTY);
+        [$stopwords, $min, $max] = self::fullText();
 
-        return collect($words)->filter(fn ($w) => mb_strlen($w) >= 3 && ! in_array(mb_strtolower($w), self::STOPWORDS, true))->map(fn ($w) => "+{$w}*")->implode(' ');
+        return collect($words)->filter(fn ($w) => mb_strlen($w) >= $min && mb_strlen($w) <= $max && ! isset($stopwords[mb_strtolower($w)]))
+            ->map(fn ($w) => "+{$w}*")->implode(' ');
+    }
+
+    /** Off: none; else the user's table, the server's table ("db/table", column `value`), or InnoDB's built-in list. */
+    private static function fullText(): array
+    {
+        if (self::$fullText === null) {
+            $config = DB::selectOne('SELECT @@innodb_ft_enable_stopword AS enabled, @@innodb_ft_user_stopword_table AS user_table,
+                @@innodb_ft_server_stopword_table AS server_table, @@innodb_ft_min_token_size AS min, @@innodb_ft_max_token_size AS max');
+            $table = $config->user_table ?: $config->server_table;
+            $words = ! $config->enabled ? collect() : DB::table($table ? str_replace('/', '.', $table) : 'information_schema.INNODB_FT_DEFAULT_STOPWORD')->pluck('value');
+            self::$fullText = [$words->mapWithKeys(fn ($w) => [mb_strtolower($w) => true])->all(), (int) $config->min, (int) $config->max];
+        }
+
+        return self::$fullText;
     }
 }

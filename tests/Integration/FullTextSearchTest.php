@@ -3,7 +3,11 @@
 use App\Models\Issue;
 use App\Models\User;
 use App\Services\CommentService;
+use App\Services\FilterService;
 use App\Services\IssueService;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 // 4-R6/R7: MATCH sees only committed rows, so this runs with DatabaseTruncation.
 
@@ -59,4 +63,40 @@ test('Review Focus 2: operators and stopwords never break the query; titles stil
         // A stopword of 3+ letters next to a real word.
         ->and(($this->search)(['q' => 'the payment']))->toBe(['WEB-1'])
         ->and(($this->search)(['q' => 'about payment']))->toBe(['WEB-1']);
+});
+
+/** InnoDB fixes a FULLTEXT index's stopwords when it is built: rebuild both under the session's settings, and forget the cached ones. */
+function rebuildFullTextIndexes(): void
+{
+    Schema::table('issues', fn (Blueprint $t) => $t->dropFullText('issues_title_description_fulltext'));
+    Schema::table('issues', fn (Blueprint $t) => $t->fullText(['title', 'description'], 'issues_title_description_fulltext'));
+    Schema::table('comments', fn (Blueprint $t) => $t->dropFullText('comments_body_fulltext'));
+    Schema::table('comments', fn (Blueprint $t) => $t->fullText(['body'], 'comments_body_fulltext'));
+    (new ReflectionProperty(FilterService::class, 'fullText'))->setValue(null, null);
+}
+
+test('stopwords come from the database settings: a custom stopword table, or stopwords turned off', function () {
+    app(CommentService::class)->add(Issue::where('number', 6)->sole(), $this->me, 'The payment receipt never arrives.');
+    DB::statement('CREATE TABLE ft_stopwords (value VARCHAR(30)) ENGINE=InnoDB');
+    DB::table('ft_stopwords')->insert(['value' => 'payment']);
+    try {
+        DB::statement("SET SESSION innodb_ft_user_stopword_table = '".DB::getDatabaseName()."/ft_stopwords'");
+        rebuildFullTextIndexes();
+        // Matching is under test, not ranking: right after an in-session rebuild, MySQL's relevance sum hit "DOUBLE value is out of range".
+        // "payment" isn't indexed now; the other word still finds a description-only and a comment-only match.
+        expect(($this->search)(['q' => 'payment widget', 'sort' => 'key']))->toBe(['WEB-1'])
+            ->and(($this->search)(['q' => 'payment receipt', 'sort' => 'key']))->toBe(['WEB-6']);
+
+        // innodb_ft_enable_stopword is a session variable: off, "the" is indexed and required like any word.
+        DB::statement('SET SESSION innodb_ft_user_stopword_table = NULL');
+        DB::statement('SET SESSION innodb_ft_enable_stopword = 0');
+        rebuildFullTextIndexes();
+        expect(($this->search)(['q' => 'the payment widget', 'sort' => 'key']))->toBe(['WEB-1'])
+            ->and(($this->search)(['q' => 'the receipt', 'sort' => 'key']))->toBe(['WEB-6']);
+    } finally {
+        DB::statement('SET SESSION innodb_ft_user_stopword_table = NULL');
+        DB::statement('SET SESSION innodb_ft_enable_stopword = 1');
+        rebuildFullTextIndexes();
+        DB::statement('DROP TABLE IF EXISTS ft_stopwords');
+    }
 });
