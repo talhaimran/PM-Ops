@@ -102,7 +102,7 @@ export default function SavedFilters({ filter, items, saveTo, onApply }: { filte
     return (
         <>
             <Popover className="relative">
-                <PopoverButton className="inline-flex h-control-h-sm items-center gap-1.5 rounded-ctl px-2.5 text-sm font-semibold text-muted hover:bg-card-2 hover:text-text">
+                <PopoverButton className="inline-flex h-control-h-sm whitespace-nowrap items-center gap-1.5 rounded-ctl px-2.5 text-sm font-semibold text-muted hover:bg-card-2 hover:text-text">
                     <Bookmark className="h-4 w-4" aria-hidden="true" />
                     Saved filters
                 </PopoverButton>
@@ -172,7 +172,7 @@ export default function SavedFilters({ filter, items, saveTo, onApply }: { filte
                     }
                 </PopoverPanel>
             </Popover>
-            <SecondaryButton onClick={() => setSaving(true)} disabled={activeFields(filter).length === 0 && !filter.q} className="!h-control-h-sm">
+            <SecondaryButton onClick={() => setSaving(true)} disabled={activeFields(filter).length === 0 && !filter.q} className="!h-control-h-sm whitespace-nowrap">
                 Save view
             </SecondaryButton>
             <SaveModal key={editing?.id ?? 'new'} show={saving || editing !== null} filter={filter} saveTo={saveTo} editing={editing} onClose={() => (setSaving(false), setEditing(null))} />

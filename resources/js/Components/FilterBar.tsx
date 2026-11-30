@@ -251,11 +251,11 @@ export default function FilterBar({
                     </MenuItems>
                 </Menu>
             )}
-            <span className="ms-auto flex items-center gap-2">
+            <span className="ms-auto flex flex-wrap items-center justify-end gap-2">
                 {(active.length > 0 || search.trim() !== '') && (
                     <button
                         type="button"
-                        className="h-control-h-sm rounded-ctl px-2.5 text-sm font-semibold text-muted hover:bg-card-2 hover:text-text"
+                        className="h-control-h-sm whitespace-nowrap rounded-ctl px-2.5 text-sm font-semibold text-muted hover:bg-card-2 hover:text-text"
                         onClick={() => {
                             setSearch('');
                             setPending([]);
