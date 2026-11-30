@@ -14,6 +14,7 @@ use App\Models\Comment;
 use App\Models\Issue;
 use App\Models\IssueLink;
 use App\Models\IssueWatcher;
+use App\Models\Label;
 use App\Models\Mention;
 use App\Models\Project;
 use App\Models\Sprint;
@@ -45,6 +46,9 @@ class FilterService
     public const VIA = ['web', 'api', 'mcp', 'agent_run'];
 
     public const MAX_VALUES = 20;
+
+    /** The most values of one kind `options()` lists. shortcut: the filter bar lists at most 200 values per field, add type-to-search choices when a workspace outgrows it */
+    public const OPTION_LIMIT = 200;
 
     /** Date field => column; "today" is UTC (4-R5). shortcut: UTC days, switch to the viewer's timezone when users get one. */
     private const DATES = ['created' => 'created_at', 'updated' => 'updated_at', 'resolved' => 'resolved_at', 'due' => 'due_date', 'start' => 'start_date'];
@@ -238,6 +242,35 @@ class FilterService
                 'via' => $list('Changed at least once via.', self::VIA),
                 'by_agent' => $list('Agent name: changed at least once by that agent.'),
             ],
+        ];
+    }
+
+    /**
+     * What the filter bar offers, from the projects $viewer can see only ($project: just that one, already authorized).
+     * `projects` is for the lists that span projects. Each list holds at most OPTION_LIMIT values.
+     * shortcut: agents come from activity on those projects (a scan of issue activity), cache or index it if that gets slow.
+     */
+    public function options(User $viewer, ?Project $project = null): array
+    {
+        $ids = $project ? [$project->id] : $viewer->accessibleProjects()->select('projects.id');
+        $limit = self::OPTION_LIMIT;
+        $agents = Agent::whereIn('id', Activity::whereIn('issue_id', Issue::whereIn('project_id', $ids)->select('id'))->whereNotNull('agent_id')->select('agent_id'))
+            ->with('owner:id,name')->orderBy('name')->limit($limit)->get();
+
+        return [
+            'projects' => $project ? [] : Project::whereIn('id', $ids)->orderBy('key')->limit($limit)->pluck('key')->all(),
+            'types' => IssueType::values(),
+            'priorities' => IssuePriority::values(),
+            'categories' => StatusCategory::values(),
+            'resolutions' => Resolution::values(),
+            'via' => self::VIA,
+            'statuses' => Status::whereIn('id', DB::table('column_statuses')->join('columns', 'columns.id', '=', 'column_statuses.column_id')
+                ->whereIn('columns.project_id', $ids)->select('column_statuses.status_id'))->orderBy('name')->limit($limit)->pluck('name')->all(),
+            'labels' => Label::whereIn('project_id', $ids)->distinct()->orderBy('name')->limit($limit)->pluck('name')->all(),
+            'sprints' => Sprint::whereIn('project_id', $ids)->where('state', '!=', SprintState::Completed)->distinct()->orderBy('name')->limit($limit)->pluck('name')->all(),
+            'members' => User::whereIn('id', DB::table('project_user')->whereIn('project_id', $ids)->select('user_id'))->orderBy('name')->limit($limit)->get(['name', 'email'])
+                ->map(fn ($u) => ['name' => $u->name, 'email' => $u->email])->all(),
+            'agents' => $agents->map(fn ($a) => ['value' => $a->name, 'label' => $a->name.' · '.explode(' ', $a->owner->name)[0].'’s agent'])->all(),
         ];
     }
 

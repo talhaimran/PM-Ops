@@ -3,11 +3,16 @@ import IssueTable from '@/Components/IssueTable';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { ApprovalRequest, Issue, ProjectRole } from '@/types';
 import EmptyState from '@/Components/EmptyState';
-import { categories } from '@/Components/IssueFilters';
 import { selectClass } from '@/Components/IssueFormModal';
 import { resolutionLabels, resolutions } from '@/Components/ResolutionChip';
 import { Head, Link, router } from '@inertiajs/react';
 import { CircleCheck, Eye, FolderKanban } from 'lucide-react';
+
+const categories = [
+    { value: 'to_do', label: 'To do' },
+    { value: 'in_progress', label: 'In progress' },
+    { value: 'done', label: 'Done' },
+];
 
 interface Summary {
     statuses: { name: string; count: number }[];

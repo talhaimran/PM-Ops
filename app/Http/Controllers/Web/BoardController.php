@@ -15,6 +15,7 @@ use App\Models\Column;
 use App\Models\Project;
 use App\Services\BoardService;
 use App\Services\ColumnService;
+use App\Services\FilterService;
 use App\Services\IssueService;
 use App\Services\ProjectService;
 use App\Services\SprintService;
@@ -35,6 +36,7 @@ class BoardController extends Controller
         private ColumnService $columns,
         private SprintService $sprints,
         private UndoService $undo,
+        private FilterService $filters,
     ) {}
 
     public function show(BoardFilterRequest $request, Project $project): Response
@@ -48,7 +50,8 @@ class BoardController extends Controller
             'project' => (new ProjectResource($project))->resolve(),
             'board' => (new BoardResource($this->board->board($project, $filters, $request->user())))->resolve(),
             'active_sprint' => $sprint ? (new SprintResource($sprint))->resolve() : null,
-            'filters' => (object) $filters,
+            'filter' => (object) $this->filters->normalize($filters, $request->user()),
+            'filter_options' => $this->filters->options($request->user(), $project),
             'options' => $this->projects->issueOptions($project),
             'can' => ['contribute' => $request->user()->can('contribute', $project)],
         ]);

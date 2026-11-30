@@ -1,6 +1,6 @@
 import Avatar from '@/Components/Avatar';
 import CompleteSprintModal from '@/Components/CompleteSprintModal';
-import IssueFilters, { Filters } from '@/Components/IssueFilters';
+import FilterBar from '@/Components/FilterBar';
 import IssueFormModal from '@/Components/IssueFormModal';
 import IssueTypeIcon from '@/Components/IssueTypeIcon';
 import PriorityIcon from '@/Components/PriorityIcon';
@@ -22,6 +22,7 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { UNDO_LIFETIME } from '@/undo';
 import { dropAnnouncement } from '@/board';
 import { useLiveReload, useProjectChannel } from '@/useLiveReload';
+import { Filter, FilterOptions, queryFor } from '@/filters';
 import { IssueOptions, Project, Resolution, StatusCategory } from '@/types';
 import { closestCorners, DndContext, DragOverlay } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
@@ -62,14 +63,16 @@ export default function Board({
     project,
     board,
     active_sprint: sprint,
-    filters,
+    filter,
+    filter_options,
     options,
     can,
 }: {
     project: Project;
     board: BoardData;
     active_sprint: { id: number; name: string; goal: string | null; start_date: string | null; end_date: string | null } | null;
-    filters: Filters;
+    filter: Filter;
+    filter_options: FilterOptions;
     options: IssueOptions;
     can: { contribute: boolean };
 }) {
@@ -126,16 +129,13 @@ export default function Board({
     const openCreate = useCallback(() => setCreating(true), []);
     useCreateShortcut(openCreate, can.contribute);
     const total = board.columns.reduce((n, c) => n + c.issues.length, 0);
-    const hasFilters = Object.values(filters).some(Boolean);
-    const clearFilters = () => router.get(route('projects.show', project.key), {}, { preserveState: true, replace: true });
-    const sprintOnly = !!sprint && (filters.sprint === 'active' || filters.sprint === sprint.name);
-
-    const applyFilters = (next: Filters) =>
-        router.get(
-            route('projects.show', project.key),
-            Object.fromEntries(Object.entries({ ...filters, ...next }).filter(([, v]) => v)),
-            { preserveState: true, preserveScroll: true, replace: true },
-        );
+    const hasFilters = Object.keys(filter).length > 0;
+    const visit = (next: Filter) => router.get(route('projects.show', project.key), queryFor(next), { preserveState: true, preserveScroll: true, replace: true });
+    const clearFilters = () => visit({});
+    const sprintValue = filter.sprint as string[] | undefined;
+    const sprintOnly = !!sprint && sprintValue?.length === 1 && (sprintValue[0] === 'current' || sprintValue[0] === sprint.name);
+    // Epics live in the backlog, not on the board.
+    const barOptions = useMemo(() => ({ ...filter_options, types: filter_options.types.filter((t) => t !== 'epic') }), [filter_options]);
 
     return (
         <AuthenticatedLayout
@@ -164,13 +164,7 @@ export default function Board({
             <div className="px-4 pb-4 md:px-8">
                 {sprintOnly && sprint?.goal && <p className="-mt-1 mb-3 text-muted">{sprint.goal}</p>}
                 <div className="mb-4">
-                    <IssueFilters
-                        filters={filters}
-                        options={options}
-                        types={options.types.filter((t) => t !== 'epic')}
-                        onApply={applyFilters}
-                        onClear={clearFilters}
-                    />
+                    <FilterBar filter={filter} options={barOptions} onChange={visit} onClear={clearFilters} count={total} />
                 </div>
 
                 {board.truncated && (

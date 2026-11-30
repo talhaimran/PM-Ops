@@ -567,25 +567,33 @@ class IssueService
     }
 
     /**
-     * Filtered, sorted, paginated issues in one project, or across all of the user's projects.
-     * $params: filters (see filter()), sort, per_page (max 100), page or cursor.
+     * Filtered and sorted issues in one project, or across all of the user's projects (no paging, no eager loads).
+     * $params: filters (see filter()), sort. Text search with no chosen sort ranks by relevance, then newest (4-R6).
      */
-    public function list(User $user, ?Project $project, array $params): LengthAwarePaginator
+    public function query(User $user, ?Project $project, array $params): Builder
     {
         $query = $project
             ? $project->issues()->getQuery()
             : Issue::whereIn('project_id', $user->accessibleProjects()->select('projects.id'));
 
-        [$perPage, $page] = Pagination::resolve($params['cursor'] ?? null, $params['per_page'] ?? null, $params['page'] ?? null, max: $params['max_per_page'] ?? 100);
-
         $filter = $this->filters->normalize($params, $user);
         $this->filters->apply($query, $filter, $user);
-        // 4-R6: text search with no chosen sort ranks by relevance, then newest.
         if (empty($params['sort']) && isset($filter['q'])) {
             $this->filters->orderByRelevance($query, $filter['q']);
         }
 
-        return $this->sort($query, $params['sort'] ?? null)
+        return $this->sort($query, $params['sort'] ?? null);
+    }
+
+    /**
+     * Filtered, sorted, paginated issues in one project, or across all of the user's projects.
+     * $params: filters (see filter()), sort, per_page (max 100), page or cursor.
+     */
+    public function list(User $user, ?Project $project, array $params): LengthAwarePaginator
+    {
+        [$perPage, $page] = Pagination::resolve($params['cursor'] ?? null, $params['per_page'] ?? null, $params['page'] ?? null, max: $params['max_per_page'] ?? 100);
+
+        return $this->query($user, $project, $params)
             ->withBlocked($user)
             ->with(self::DISPLAY)
             ->paginate($perPage, page: $page);

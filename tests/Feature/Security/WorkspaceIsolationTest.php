@@ -136,6 +136,7 @@ function isolationRouteCases(): array
         'POST {workspace}/notifications/read-all' => ['alpha/notifications/read-all', []],
         'POST {workspace}/notifications/{notification}/read' => ['alpha/notifications/{N}/read', []],
         'GET {workspace}/search' => ['alpha/search?q=secret', []],
+        'GET {workspace}/issues/export.csv' => ['alpha/issues/export.csv?project={P}', []],
         'GET {workspace}/issues/{key}' => ['alpha/issues/{I}', []],
         'PATCH {workspace}/issues/{key}' => ['alpha/issues/{I}', ['title' => 'x']],
         'DELETE {workspace}/issues/{key}' => ['alpha/issues/{I}', []],

@@ -13,6 +13,7 @@ use App\Http\Controllers\Web\BillingController;
 use App\Http\Controllers\Web\BoardController;
 use App\Http\Controllers\Web\InvitationController;
 use App\Http\Controllers\Web\IssueController;
+use App\Http\Controllers\Web\IssueExportController;
 use App\Http\Controllers\Web\IssueListController;
 use App\Http\Controllers\Web\LabelController;
 use App\Http\Controllers\Web\NotificationController;
@@ -124,6 +125,8 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
     Route::get('/projects', [ProjectController::class, 'index'])->name('projects.index');
     Route::post('/projects', [ProjectController::class, 'store'])->name('projects.store');
     Route::get('/search', [IssueListController::class, 'search'])->name('search');
+    // Before /issues/{key}, which would take "export.csv" for a key.
+    Route::get('/issues/export.csv', IssueExportController::class)->name('issues.export')->middleware('throttle:10,1');
     Route::get('/issues/{key}', [IssueController::class, 'show'])->name('issues.show');
     Route::patch('/issues/{key}', [IssueController::class, 'update'])->name('issues.update');
     Route::delete('/issues/{key}', [IssueController::class, 'destroy'])->name('issues.destroy');

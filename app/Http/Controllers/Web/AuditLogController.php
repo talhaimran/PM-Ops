@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Models\Workspace;
 use App\Services\AuditLogger;
 use App\Services\CurrentWorkspace;
+use App\Support\Csv;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
@@ -55,7 +56,7 @@ class AuditLogController extends Controller
             $out = fopen('php://output', 'w');
             fputcsv($out, ['When', 'Actor', 'Action', 'Target', 'Via', 'IP'], escape: '');
             foreach ($rows as $row) {
-                fputcsv($out, array_map($this->cell(...), [
+                fputcsv($out, array_map(Csv::cell(...), [
                     $row->created_at->toIso8601String(), $row->actor?->name ?? match ($row->actor_type) {
                         'system' => 'System', 'staff' => 'Staff: '.($row->metadata['staff']['name'] ?? ''), default => '',
                     },
@@ -78,11 +79,5 @@ class AuditLogController extends Controller
             ->when($filters['group'] ?? null, fn ($q, $g) => $q->where('action', 'like', "{$g}.%"))
             ->when($filters['from'] ?? null, fn ($q, $d) => $q->where('created_at', '>=', now()->parse($d)->startOfDay()))
             ->when($filters['to'] ?? null, fn ($q, $d) => $q->where('created_at', '<=', now()->parse($d)->endOfDay()));
-    }
-
-    /** Names, labels and emails are user input: a leading =, +, - or @ would run as a spreadsheet formula. */
-    private function cell(?string $value): string
-    {
-        return $value !== null && preg_match('/^[=+\-@\t\r]/', $value) ? "'{$value}" : (string) $value;
     }
 }

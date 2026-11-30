@@ -1,18 +1,36 @@
 import AskAgent from '@/Components/AskAgent';
+import EmptyState from '@/Components/EmptyState';
+import ExportCsv from '@/Components/ExportCsv';
+import FilterBar from '@/Components/FilterBar';
 import IssueTable from '@/Components/IssueTable';
 import Pagination, { Paginated } from '@/Components/Pagination';
 import IssueDrawer from '@/Components/IssueDrawer';
 import SecondaryButton from '@/Components/SecondaryButton';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
+import { Filter, FilterOptions, queryFor } from '@/filters';
 import { AskAgentData, Issue } from '@/types';
 import { Head, router } from '@inertiajs/react';
-import { Bot } from 'lucide-react';
+import { Bot, Inbox } from 'lucide-react';
 import { useState } from 'react';
 
 // B-R10: one run per issue, at most this many at once (the server checks too).
 const MAX_SELECTED = 25;
 
-export default function Search({ issues, filters, ask }: { issues: Paginated<Issue>; filters: { q?: string; sort?: string }; ask: AskAgentData | null }) {
+export default function Search({
+    issues,
+    filter,
+    sort,
+    filter_options,
+    ask,
+}: {
+    issues: Paginated<Issue>;
+    filter: Filter;
+    sort: string | null;
+    filter_options: FilterOptions;
+    ask: AskAgentData | null;
+}) {
+    const q = filter.q as string | undefined;
+    const visit = (next: Filter, nextSort = sort) => router.get(route('search'), queryFor(next, nextSort), { preserveState: true, replace: true });
     const [selected, setSelected] = useState<string[]>([]);
     const [asking, setAsking] = useState(false);
     // Said once after starting, so the person knows where the runs went.
@@ -21,12 +39,13 @@ export default function Search({ issues, filters, ask }: { issues: Paginated<Iss
     return (
         <AuthenticatedLayout
             header={
-                <h1 className="break-words text-display text-text">{filters.q ? <>Search results for “{filters.q}”</> : 'All issues'}</h1>
+                <h1 className="break-words text-display text-text">{q ? <>Search results for “{q}”</> : 'All issues'}</h1>
             }
         >
-            <Head title={filters.q ? `Search: ${filters.q}` : 'Search'} />
+            <Head title={q ? `Search: ${q}` : 'Search'} />
 
             <div className="space-y-4 px-4 pb-10 md:px-8">
+                <FilterBar filter={filter} options={filter_options} onChange={visit} onClear={() => visit({})} count={issues.meta.total} actions={<ExportCsv filter={filter} sort={sort} />} />
                 {started && selected.length === 0 && (
                     <p role="status" className="text-sm text-muted">
                         {started}
@@ -62,14 +81,20 @@ export default function Search({ issues, filters, ask }: { issues: Paginated<Iss
                         )}
                     </div>
                 )}
-                <IssueTable
-                    peek
-                    issues={issues.data}
-                    sort={filters.sort}
-                    onSort={(sort) => router.get(route('search'), { ...filters, sort }, { preserveState: true, replace: true })}
-                    selection={ask ? { keys: selected, max: MAX_SELECTED, onChange: setSelected } : undefined}
-                />
-                <Pagination page={issues} />
+                {issues.data.length === 0 ? (
+                    <EmptyState icon={Inbox} title="No issues match these filters." hint="Try removing a filter." action={{ label: 'Clear filters', onClick: () => visit({}) }} />
+                ) : (
+                    <>
+                        <IssueTable
+                            peek
+                            issues={issues.data}
+                            sort={sort ?? undefined}
+                            onSort={(next) => visit(filter, next)}
+                            selection={ask ? { keys: selected, max: MAX_SELECTED, onChange: setSelected } : undefined}
+                        />
+                        <Pagination page={issues} />
+                    </>
+                )}
             </div>
             <IssueDrawer />
         </AuthenticatedLayout>
