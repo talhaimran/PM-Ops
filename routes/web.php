@@ -19,6 +19,7 @@ use App\Http\Controllers\Web\LabelController;
 use App\Http\Controllers\Web\NotificationController;
 use App\Http\Controllers\Web\ProjectController;
 use App\Http\Controllers\Web\ProjectMemberController;
+use App\Http\Controllers\Web\SavedFilterController;
 use App\Http\Controllers\Web\SprintController;
 use App\Http\Controllers\Web\StatusController;
 use App\Http\Controllers\Web\SupportSessionController;
@@ -125,6 +126,11 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
     Route::get('/projects', [ProjectController::class, 'index'])->name('projects.index');
     Route::post('/projects', [ProjectController::class, 'store'])->name('projects.store');
     Route::get('/search', [IssueListController::class, 'search'])->name('search');
+    Route::post('/saved-filters', [SavedFilterController::class, 'store'])->name('saved-filters.store');
+    Route::patch('/saved-filters/{savedFilter}', [SavedFilterController::class, 'update'])->name('saved-filters.update')->whereNumber('savedFilter');
+    Route::delete('/saved-filters/{savedFilter}', [SavedFilterController::class, 'destroy'])->name('saved-filters.destroy')->whereNumber('savedFilter');
+    Route::post('/saved-filters/{savedFilter}/star', [SavedFilterController::class, 'star'])->name('saved-filters.star')->whereNumber('savedFilter');
+    Route::delete('/saved-filters/{savedFilter}/star', [SavedFilterController::class, 'unstar'])->name('saved-filters.unstar')->whereNumber('savedFilter');
     // Before /issues/{key}, which would take "export.csv" for a key.
     Route::get('/issues/export.csv', IssueExportController::class)->name('issues.export')->middleware('throttle:10,1');
     Route::get('/issues/{key}', [IssueController::class, 'show'])->name('issues.show');

@@ -13,7 +13,7 @@ import { transition } from '@/motion';
 import { isTyping } from '@/undo';
 import { Dialog, DialogPanel } from '@headlessui/react';
 import { Link, router, usePage } from '@inertiajs/react';
-import { FolderKanban, KeyRound, LayoutDashboard, LogOut, LucideIcon, Menu, Plus, Search, UserRound, X } from 'lucide-react';
+import { Bookmark, FolderKanban, KeyRound, LayoutDashboard, LogOut, LucideIcon, Menu, Plus, Search, UserRound, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { FormEvent, PropsWithChildren, ReactNode, useEffect, useState } from 'react';
 
@@ -60,7 +60,7 @@ function GlobalSearch({ id }: { id: string }) {
 
 /** The dark sidebar's content, shared by the fixed desktop sidebar and the sheet under 760px. */
 function Sidebar({ project, searchId, create }: { project?: { key: string; name: string }; searchId: string; create: () => void }) {
-    const { auth, workspace } = usePage().props;
+    const { auth, workspace, starredFilters } = usePage().props;
     const user = auth.user;
 
     return (
@@ -86,6 +86,17 @@ function Sidebar({ project, searchId, create }: { project?: { key: string; name:
                         </NavItem>
                         <NotificationBell row={row} rest={rest} />
                     </nav>
+
+                    {starredFilters.length > 0 && (
+                        <nav aria-label="Saved filters" className="flex flex-col gap-0.5">
+                            <div className={groupLabel}>Saved filters</div>
+                            {starredFilters.map((f) => (
+                                <NavItem key={f.id} href={f.url} icon={Bookmark} current={window.location.pathname + window.location.search === f.url}>
+                                    {f.name}
+                                </NavItem>
+                            ))}
+                        </nav>
+                    )}
 
                     {project && (
                         <nav aria-label="Project" className="flex flex-col gap-0.5">

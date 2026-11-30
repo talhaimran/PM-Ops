@@ -7,7 +7,7 @@ import Pagination, { Paginated } from '@/Components/Pagination';
 import IssueDrawer from '@/Components/IssueDrawer';
 import SecondaryButton from '@/Components/SecondaryButton';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Filter, FilterOptions, queryFor } from '@/filters';
+import { Filter, FilterOptions, queryFor, SavedFilterItem } from '@/filters';
 import { AskAgentData, Issue } from '@/types';
 import { Head, router } from '@inertiajs/react';
 import { Bot, Inbox } from 'lucide-react';
@@ -22,12 +22,16 @@ export default function Search({
     sort,
     filter_options,
     ask,
+    saved_filters,
+    save_to,
 }: {
     issues: Paginated<Issue>;
     filter: Filter;
     sort: string | null;
     filter_options: FilterOptions;
     ask: AskAgentData | null;
+    saved_filters: SavedFilterItem[];
+    save_to: string[];
 }) {
     const q = filter.q as string | undefined;
     const visit = (next: Filter, nextSort = sort) => router.get(route('search'), queryFor(next, nextSort), { preserveState: true, replace: true });
@@ -45,7 +49,7 @@ export default function Search({
             <Head title={q ? `Search: ${q}` : 'Search'} />
 
             <div className="space-y-4 px-4 pb-10 md:px-8">
-                <FilterBar filter={filter} options={filter_options} onChange={visit} onClear={() => visit({})} count={issues.meta.total} actions={<ExportCsv filter={filter} sort={sort} />} />
+                <FilterBar filter={filter} options={filter_options} onChange={visit} onClear={() => visit({})} count={issues.meta.total} saved={{ items: saved_filters, saveTo: save_to }} actions={<ExportCsv filter={filter} sort={sort} />} />
                 {started && selected.length === 0 && (
                     <p role="status" className="text-sm text-muted">
                         {started}

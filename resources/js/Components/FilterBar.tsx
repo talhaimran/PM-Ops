@@ -1,6 +1,7 @@
+import SavedFilters from '@/Components/SavedFilters';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
-import { activeFields, addable, chipValue, def, type Estimate, type FieldDef, type Filter, type FilterOptions, type FilterValue, presetRanges, type Range, withField } from '@/filters';
+import { activeFields, addable, chipValue, def, type Estimate, type FieldDef, type Filter, type FilterOptions, type FilterValue, presetRanges, type Range, type SavedFilterItem, withField } from '@/filters';
 import { Listbox, ListboxButton, ListboxOption, ListboxOptions, Menu, MenuButton, MenuItem, MenuItems, Popover, PopoverButton, PopoverPanel } from '@headlessui/react';
 import { Check, Plus, Search, X } from 'lucide-react';
 import { FormEvent, useEffect, useRef, useState } from 'react';
@@ -168,7 +169,7 @@ function Chip({ d, value, options, open, onSet, onRemove }: { d: FieldDef; value
 /**
  * The one filter bar (4-R10): a search box, a chip per filter (several values in a chip are OR, chips are AND), Add filter and Clear.
  * `filter` is what the server normalized from the URL; `onChange` gets the whole next filter and the page visits the URL with it.
- * `count` is announced politely after each change. `actions` sits on the right (Export). Saved views (Task 3) use `savedFilters` and `onSave`.
+ * `count` is announced politely after each change. `actions` sits on the right (Export). `saved` adds the Saved filters menu and Save view.
  */
 export default function FilterBar({
     filter,
@@ -177,7 +178,7 @@ export default function FilterBar({
     onClear,
     count,
     actions,
-    onSave,
+    saved,
 }: {
     filter: Filter;
     options: FilterOptions;
@@ -185,8 +186,7 @@ export default function FilterBar({
     onClear: () => void;
     count?: number;
     actions?: React.ReactNode;
-    savedFilters?: unknown;
-    onSave?: () => void;
+    saved?: { items: SavedFilterItem[]; saveTo: string[] };
 }) {
     const [search, setSearch] = useState((filter.q as string | undefined) ?? '');
     // The latest filter, so a debounced search never sends an older one.
@@ -265,10 +265,14 @@ export default function FilterBar({
                         Clear
                     </button>
                 )}
-                {onSave && (
-                    <SecondaryButton onClick={onSave} className="!h-control-h-sm">
-                        Save view
-                    </SecondaryButton>
+                {saved && (
+                    <SavedFilters
+                        filter={filter}
+                        items={saved.items}
+                        saveTo={saved.saveTo}
+                        // A shared filter picked where the Project field exists (Search) shows its project as a chip.
+                        onApply={(item) => onChange({ ...item.filter, ...(item.project && options.projects.length > 0 ? { project: [item.project] } : {}) })}
+                    />
                 )}
                 {actions}
             </span>

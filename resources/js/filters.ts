@@ -21,6 +21,18 @@ export interface FilterOptions {
     agents: { value: string; label: string }[];
 }
 
+/** A saved filter in the menu (SavedFilterResource); `project` is the key it is shared with. */
+export interface SavedFilterItem {
+    id: number;
+    name: string;
+    filter: Filter;
+    visibility: 'private' | 'project';
+    project: string | null;
+    owner: string | null;
+    starred: boolean;
+    can_edit: boolean;
+}
+
 export type Choice = { value: string; label: string };
 /** list: pick from choices; keys: type issue keys; date and estimate: ranges; bool: yes or no. */
 export type Kind = 'list' | 'keys' | 'date' | 'estimate' | 'bool';

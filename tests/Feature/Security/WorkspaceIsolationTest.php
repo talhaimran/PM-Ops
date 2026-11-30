@@ -19,6 +19,7 @@ use App\Models\Comment;
 use App\Models\Issue;
 use App\Models\Label;
 use App\Models\Project;
+use App\Models\SavedFilter;
 use App\Models\Sprint;
 use App\Models\Status;
 use App\Models\User;
@@ -54,7 +55,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 const B_MARKER = 'B-SECRET';
 
-/** Placeholders: {P} project key, {I} issue key, {C} comment id, {COL}/{COLN} column id/name, {L}/{LN} label id/name, {S}/{SN} sprint id/name, {T} token id, {INV} invitation id, {AR} approval request id, {N} notification id, {U} user id, {E} member email, {RUN}/{RCH} agent run/change id, {ROLE} custom agent role id. */
+/** Placeholders: {P} project key, {I} issue key, {C} comment id, {COL}/{COLN} column id/name, {L}/{LN} label id/name, {S}/{SN} sprint id/name, {T} token id, {INV} invitation id, {AR} approval request id, {N} notification id, {U} user id, {E} member email, {RUN}/{RCH} agent run/change id, {ROLE} custom agent role id, {SF} saved filter id. */
 function isolationRouteCases(): array
 {
     $confirm = ['confirm' => true];
@@ -64,6 +65,9 @@ function isolationRouteCases(): array
         'PATCH api/v1/comments/{comment}' => ['api/v1/comments/{C}', ['body' => 'x']],
         'DELETE api/v1/comments/{comment}' => ['api/v1/comments/{C}', $confirm],
         'GET api/v1/issues' => ['api/v1/issues?q=secret', []],
+        // ann's own private filter in B, and a shared-with-OPS one's project key: neither shows or runs from A.
+        'GET api/v1/saved-filters' => ['api/v1/saved-filters', []],
+        'GET api/v1/saved-filters/{savedFilter}/issues' => ['api/v1/saved-filters/{SF}/issues', []],
         'PATCH api/v1/issues/bulk' => ['api/v1/issues/bulk', ['updates' => [['key' => '{I}', 'title' => 'x']]]],
         'GET api/v1/issues/{key}' => ['api/v1/issues/{I}', []],
         'PATCH api/v1/issues/{key}' => ['api/v1/issues/{I}', ['title' => 'x']],
@@ -136,6 +140,11 @@ function isolationRouteCases(): array
         'POST {workspace}/notifications/read-all' => ['alpha/notifications/read-all', []],
         'POST {workspace}/notifications/{notification}/read' => ['alpha/notifications/{N}/read', []],
         'GET {workspace}/search' => ['alpha/search?q=secret', []],
+        'POST {workspace}/saved-filters' => ['alpha/saved-filters', ['name' => 'x', 'filter' => ['type' => ['bug']], 'visibility' => 'project', 'project' => '{P}']],
+        'PATCH {workspace}/saved-filters/{savedFilter}' => ['alpha/saved-filters/{SF}', ['name' => 'x']],
+        'DELETE {workspace}/saved-filters/{savedFilter}' => ['alpha/saved-filters/{SF}', []],
+        'POST {workspace}/saved-filters/{savedFilter}/star' => ['alpha/saved-filters/{SF}/star', []],
+        'DELETE {workspace}/saved-filters/{savedFilter}/star' => ['alpha/saved-filters/{SF}/star', []],
         'GET {workspace}/issues/export.csv' => ['alpha/issues/export.csv?project={P}', []],
         'GET {workspace}/issues/{key}' => ['alpha/issues/{I}', []],
         'PATCH {workspace}/issues/{key}' => ['alpha/issues/{I}', ['title' => 'x']],
@@ -324,6 +333,8 @@ function isolationToolCases(): array
         Tools\GetBacklog::class => ['project' => '{P}'],
         Tools\RankBacklog::class => ['issue' => '{I}', 'sprint' => '{SN}'],
         Tools\SearchIssues::class => ['filter' => ['linked_to' => '{I}', 'watcher' => ['{E}']]],
+        Tools\ListSavedFilters::class => [],
+        Tools\RunSavedFilter::class => ['id' => '{SF}'],
         Tools\MyIssues::class => [],
         Tools\Whoami::class => [],
         Tools\GetUpdates::class => [],
@@ -343,14 +354,14 @@ function isolationVariants($t): array
         '{L}' => (string) $t->bLabel->id, '{LN}' => 'b-secret', '{S}' => (string) $t->bSprint->id, '{SN}' => 'B-SECRET sprint',
         '{T}' => (string) $t->annB[0]->id, '{INV}' => (string) $t->bInvitation->id, '{U}' => (string) $t->bob->id, '{E}' => $t->bob->email,
         '{AR}' => (string) $t->bApproval->id, '{N}' => (string) $t->bNotification->id, '{ST}' => (string) $t->bStatus->id, '{STN}' => $t->bStatus->name,
-        '{RUN}' => (string) $t->bRun->id, '{RCH}' => (string) $t->bRunChange->id, '{ROLE}' => (string) $t->bRole->id,
+        '{RUN}' => (string) $t->bRun->id, '{RCH}' => (string) $t->bRunChange->id, '{ROLE}' => (string) $t->bRole->id, '{SF}' => (string) $t->bSavedFilter->id,
     ];
     $missing = [
         '{P}' => 'NOPE', '{I}' => 'NOPE-1', '{C}' => '999999', '{COL}' => '999998', '{COLN}' => 'No such col',
         '{L}' => '999997', '{LN}' => 'no-such', '{S}' => '999996', '{SN}' => 'No such sprint',
         '{T}' => '999995', '{INV}' => '999994', '{U}' => '999993', '{E}' => 'nobody@example.com',
         '{AR}' => '999992', '{N}' => '999990', '{ST}' => '999991', '{STN}' => 'No such status',
-        '{RUN}' => '999989', '{RCH}' => '999988', '{ROLE}' => '999987',
+        '{RUN}' => '999989', '{RCH}' => '999988', '{ROLE}' => '999987', '{SF}' => '999986',
     ];
     $inA = ['{P}' => 'WEB', '{I}' => 'WEB-1', '{RUN}' => (string) $t->aRun->id];
 
@@ -404,6 +415,8 @@ function workspaceSnapshot(Workspace $w): string
         DB::table('agent_runs')->where('workspace_id', $w->id)->orderBy('id')->get(),
         DB::table('agent_roles')->where('workspace_id', $w->id)->orderBy('id')->get(),
         DB::table('agent_run_changes')->whereIn('run_id', DB::table('agent_runs')->where('workspace_id', $w->id)->select('id'))->orderBy('id')->get(),
+        DB::table('saved_filters')->where('workspace_id', $w->id)->orderBy('id')->get(),
+        DB::table('saved_filter_stars')->whereIn('saved_filter_id', DB::table('saved_filters')->where('workspace_id', $w->id)->select('id'))->orderBy('id')->get(),
     ]));
 }
 
@@ -436,6 +449,8 @@ beforeEach(function () {
         'role_name' => 'Instruction', 'instruction' => 'B-SECRET instruction', 'status' => AgentRunStatus::Finished]);
     $this->bRunChange = AgentRunChange::create(['run_id' => $this->bRun->id, 'kind' => 'field', 'target' => 'title', 'before' => ['value' => 'B-SECRET ops issue'],
         'after' => ['value' => 'B-SECRET new title'], 'issue_version' => $opsIssue->fresh()->version, 'status' => AgentRunChangeStatus::Proposed]);
+    // ann's own private saved filter in B: only the workspace boundary hides it from A.
+    $this->bSavedFilter = SavedFilter::create(['workspace_id' => $this->b->id, 'user_id' => $this->ann->id, 'name' => 'B-SECRET filter', 'filter' => ['type' => ['bug']], 'visibility' => 'private']);
     $this->bApproval = app(ApprovalService::class)->requestDone($opsIssue->setRelation('project', $ops), $this->ann, $this->annB[0], app(StatusService::class)->resolveFor($ops, 'Done'), 'B-SECRET reason');
 
     // Workspace A: ann's current workspace.

@@ -17,6 +17,7 @@ use App\Services\DashboardService;
 use App\Services\FilterService;
 use App\Services\IssueService;
 use App\Services\ProjectService;
+use App\Services\SavedFilterService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
@@ -29,7 +30,7 @@ class IssueListController extends Controller
 {
     use PresentsIssue;
 
-    public function __construct(private ProjectService $projects, private IssueService $issues, private DashboardService $dashboard, private CurrentWorkspace $current, private FilterService $filters) {}
+    public function __construct(private ProjectService $projects, private IssueService $issues, private DashboardService $dashboard, private CurrentWorkspace $current, private FilterService $filters, private SavedFilterService $saved) {}
 
     public function index(IssueListRequest $request, Project $project): Response
     {
@@ -46,6 +47,7 @@ class IssueListController extends Controller
             'sorts' => IssueService::SORTS,
             'options' => $this->projects->issueOptions($project),
             'can' => ['contribute' => $request->user()->can('contribute', $project)],
+            ...$this->saved->forPage($request->user(), $project),
         ]);
     }
 
@@ -69,6 +71,7 @@ class IssueListController extends Controller
             'filter' => (object) $this->filters->normalize($params, $request->user()),
             'sort' => $params['sort'] ?? null,
             'filter_options' => $this->filters->options($request->user()),
+            ...$this->saved->forPage($request->user()),
             // B-R10: the selection can start runs when a provider and Mode C are on; each project's own switch is checked at start.
             'ask' => $this->canAsk() ? $this->askAgent($request->user(), $this->current->id()) : null,
         ]);

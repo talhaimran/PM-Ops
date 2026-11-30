@@ -10,6 +10,7 @@ use App\Http\Controllers\Api\V1\LabelController;
 use App\Http\Controllers\Api\V1\MeController;
 use App\Http\Controllers\Api\V1\ProjectController;
 use App\Http\Controllers\Api\V1\ProjectMemberController;
+use App\Http\Controllers\Api\V1\SavedFilterController;
 use App\Http\Controllers\Api\V1\SprintController;
 use App\Http\Middleware\EnsureWorkspaceWritable;
 use App\Http\Middleware\Idempotent;
@@ -51,6 +52,8 @@ Route::prefix('v1')->middleware(['auth:sanctum', ResolveTokenWorkspace::class, '
     Route::get('projects/{key}/issues', [IssueListController::class, 'index']);
     Route::get('projects/{key}/summary', [IssueListController::class, 'summary']);
     Route::get('issues', [IssueListController::class, 'search']);
+    Route::get('saved-filters', [SavedFilterController::class, 'index']);
+    Route::get('saved-filters/{savedFilter}/issues', [SavedFilterController::class, 'issues'])->whereNumber('savedFilter');
     Route::get('me', [MeController::class, 'show']);
     Route::get('me/updates', [MeController::class, 'updates']);
     Route::get('me/issues', [IssueListController::class, 'mine']);
