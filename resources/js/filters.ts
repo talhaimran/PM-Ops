@@ -30,7 +30,8 @@ export interface SavedFilterItem {
     project: string | null;
     owner: string | null;
     starred: boolean;
-    can_edit: boolean;
+    /** The owner, or an Admin of the project it is shared with. */
+    can_manage: boolean;
 }
 
 export type Choice = { value: string; label: string };

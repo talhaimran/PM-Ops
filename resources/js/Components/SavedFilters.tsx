@@ -1,3 +1,4 @@
+import Checkbox from '@/Components/Checkbox';
 import InputError from '@/Components/InputError';
 import { selectClass } from '@/Components/IssueFormModal';
 import Modal from '@/Components/Modal';
@@ -8,31 +9,34 @@ import { useWarningConfirm } from '@/Components/WarningConfirm';
 import { activeFields, type Filter, type SavedFilterItem } from '@/filters';
 import { Popover, PopoverButton, PopoverPanel } from '@headlessui/react';
 import { router } from '@inertiajs/react';
-import { Bookmark, Star, Trash2 } from 'lucide-react';
+import { Bookmark, Pencil, Star, Trash2 } from 'lucide-react';
 import { FormEvent, useState } from 'react';
 
 const panel = 'z-30 rounded-ctl border border-line bg-card shadow-pop [--anchor-gap:4px]';
 const iconButton = 'flex h-control-h-sm w-control-h-sm shrink-0 items-center justify-center rounded-ctl text-muted hover:bg-card-2 hover:text-text';
 
 /** "Save view": names the current filter and keeps it private or shares it with one project (4-R11). */
-function SaveModal({ show, filter, saveTo, onClose }: { show: boolean; filter: Filter; saveTo: string[]; onClose: () => void }) {
-    const [name, setName] = useState('');
-    const [share, setShare] = useState(false);
-    const [project, setProject] = useState(saveTo[0] ?? '');
+function SaveModal({ show, filter, saveTo, editing, onClose }: { show: boolean; filter: Filter; saveTo: string[]; editing: SavedFilterItem | null; onClose: () => void }) {
+    const [name, setName] = useState(editing?.name ?? '');
+    const [share, setShare] = useState(editing?.visibility === 'project');
+    const [project, setProject] = useState(editing?.project ?? saveTo[0] ?? '');
+    const [replace, setReplace] = useState(false);
+    const projects = [...new Set([...(editing?.project ? [editing.project] : []), ...saveTo])];
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [busy, setBusy] = useState(false);
     const submit = (e: FormEvent) => {
         e.preventDefault();
-        router.post(
-            route('saved-filters.store'),
-            { name, filter, visibility: share ? 'project' : 'private', project: share ? project : null },
+        const data = { name, visibility: share ? 'project' : 'private', project: share ? project : null };
+        router[editing ? 'patch' : 'post'](
+            editing ? route('saved-filters.update', editing.id) : route('saved-filters.store'),
+            editing ? { ...data, ...(replace ? { filter } : {}) } : { ...data, filter },
             {
                 preserveState: true,
                 preserveScroll: true,
                 onStart: () => setBusy(true),
                 onFinish: () => setBusy(false),
                 onSuccess: () => {
-                    setName('');
+                    if (!editing) setName('');
                     onClose();
                 },
                 // The plan-limit dialog takes over from here.
@@ -44,7 +48,7 @@ function SaveModal({ show, filter, saveTo, onClose }: { show: boolean; filter: F
     return (
         <Modal show={show} onClose={onClose} maxWidth="md">
             <form onSubmit={submit} className="space-y-4 p-6">
-                <h2 className="text-heading-xl text-text">Save view</h2>
+                <h2 className="text-heading-xl text-text">{editing ? 'Edit saved filter' : 'Save view'}</h2>
                 <div>
                     <label htmlFor="saved-filter-name" className="block text-xs text-muted">
                         Name
@@ -52,7 +56,7 @@ function SaveModal({ show, filter, saveTo, onClose }: { show: boolean; filter: F
                     <TextInput id="saved-filter-name" className="mt-1 w-full" value={name} maxLength={60} isFocused required onChange={(e) => setName(e.target.value)} />
                     <InputError className="mt-1" message={errors.name ?? errors.filter} />
                 </div>
-                {saveTo.length > 0 && (
+                {projects.length > 0 && (
                     <fieldset className="space-y-2">
                         <legend className="text-xs text-muted">Who can use it</legend>
                         <label className="flex items-center gap-2 text-md text-text">
@@ -63,7 +67,7 @@ function SaveModal({ show, filter, saveTo, onClose }: { show: boolean; filter: F
                             <input type="radio" name="visibility" className="h-4 w-4 border-line-2 bg-card text-primary focus:ring-0 focus:ring-offset-0" checked={share} onChange={() => setShare(true)} />
                             Everyone in
                             <select aria-label="Project to share with" className={`${selectClass} w-32`} value={project} disabled={!share} onChange={(e) => setProject(e.target.value)}>
-                                {saveTo.map((key) => (
+                                {projects.map((key) => (
                                     <option key={key} value={key}>
                                         {key}
                                     </option>
@@ -72,6 +76,12 @@ function SaveModal({ show, filter, saveTo, onClose }: { show: boolean; filter: F
                         </label>
                         <InputError className="mt-1" message={errors.project} />
                     </fieldset>
+                )}
+                {editing && (
+                    <label className="flex items-center gap-2 text-md text-text">
+                        <Checkbox checked={replace} onChange={(e) => setReplace(e.target.checked)} />
+                        Replace its filters with the current ones
+                    </label>
                 )}
                 <div className="flex justify-end gap-2">
                     <SecondaryButton onClick={onClose}>Cancel</SecondaryButton>
@@ -85,6 +95,7 @@ function SaveModal({ show, filter, saveTo, onClose }: { show: boolean; filter: F
 /** The "Saved filters" menu (own private filters, shared ones; star and delete) and "Save view". `onApply` replaces the chips. */
 export default function SavedFilters({ filter, items, saveTo, onApply }: { filter: Filter; items: SavedFilterItem[]; saveTo: string[]; onApply: (item: SavedFilterItem) => void }) {
     const [saving, setSaving] = useState(false);
+    const [editing, setEditing] = useState<SavedFilterItem | null>(null);
     const [ask, dialog] = useWarningConfirm();
     const visit = (method: 'post' | 'delete', name: string, id: number) => router[method](route(name, id), {}, { preserveState: true, preserveScroll: true });
 
@@ -123,7 +134,19 @@ export default function SavedFilters({ filter, items, saveTo, onApply }: { filte
                                         >
                                             <Star className={`h-4 w-4 ${item.starred ? 'fill-current text-t-warn' : ''}`} aria-hidden="true" />
                                         </button>
-                                        {item.can_edit && (
+                                        {item.can_manage && (
+                                            <>
+                                            <button
+                                                type="button"
+                                                aria-label={`Edit ${item.name}`}
+                                                className={iconButton}
+                                                onClick={() => {
+                                                    close();
+                                                    setEditing(item);
+                                                }}
+                                            >
+                                                <Pencil className="h-4 w-4" aria-hidden="true" />
+                                            </button>
                                             <button
                                                 type="button"
                                                 aria-label={`Delete ${item.name}`}
@@ -140,6 +163,7 @@ export default function SavedFilters({ filter, items, saveTo, onApply }: { filte
                                             >
                                                 <Trash2 className="h-4 w-4" aria-hidden="true" />
                                             </button>
+                                            </>
                                         )}
                                     </li>
                                 ))}
@@ -151,7 +175,7 @@ export default function SavedFilters({ filter, items, saveTo, onApply }: { filte
             <SecondaryButton onClick={() => setSaving(true)} disabled={activeFields(filter).length === 0 && !filter.q} className="!h-control-h-sm">
                 Save view
             </SecondaryButton>
-            <SaveModal show={saving} filter={filter} saveTo={saveTo} onClose={() => setSaving(false)} />
+            <SaveModal key={editing?.id ?? 'new'} show={saving || editing !== null} filter={filter} saveTo={saveTo} editing={editing} onClose={() => (setSaving(false), setEditing(null))} />
             {dialog}
         </>
     );

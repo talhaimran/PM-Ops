@@ -225,7 +225,7 @@ test('the pages get the saved filters menu: own private ones, and shared ones (t
     $this->actingAs($this->member)->get(w('/projects/WEB'))->assertInertia(fn (Assert $page) => expect($names($page))->toBe(['Mine', 'Web shared']));
     $this->actingAs($this->member)->get(w('/projects/WEB/issues'))->assertInertia(fn (Assert $page) => expect($names($page))->toBe(['Mine', 'Web shared']));
     $this->actingAs($this->member)->get(w('/search'))->assertInertia(fn (Assert $page) => $page
-        ->where('saved_filters.0.can_edit', true)->where('saved_filters.1.can_edit', false)->etc());
+        ->where('saved_filters.0.can_manage', true)->where('saved_filters.1.can_manage', false)->etc());
 });
 
 test('REST: list and run show the owner\'s private filters and the shared ones in the token\'s projects (4-R14)', function () {
@@ -282,6 +282,21 @@ test('an owner who lost the project can still delete their shared filter, so it 
 
     expect(SavedFilter::visibleTo($this->member)->count())->toBe(0);
     $this->actingAs($this->member)->post(w("/saved-filters/{$id}/star"))->assertSessionHasErrors('saved_filter');
+    $this->actingAs($this->member)->patch(w("/saved-filters/{$id}"), ['name' => 'Renamed'])->assertSessionHasErrors('saved_filter');
+    expect(SavedFilter::sole()->name)->toBe('Bugs');
     $this->actingAs($this->member)->delete(w("/saved-filters/{$id}"))->assertSessionHasNoErrors();
     expect(SavedFilter::count())->toBe(0);
+});
+
+test('partial edits: rename only keeps the filter, replacing the filter keeps the name', function () {
+    saveFilter($this->member, ['visibility' => 'project', 'project' => 'WEB']);
+    $id = SavedFilter::sole()->id;
+
+    $this->actingAs($this->member)->patch(w("/saved-filters/{$id}"), ['name' => 'Renamed', 'visibility' => 'project', 'project' => 'WEB'])->assertSessionHasNoErrors();
+    expect(SavedFilter::sole())->name->toBe('Renamed')->filter->toEqual(['type' => ['bug']])->project_id->toBe($this->web->id);
+
+    $this->actingAs($this->webAdmin)->patch(w("/saved-filters/{$id}"), ['filter' => ['priority' => ['high']]])->assertSessionHasNoErrors();
+    expect(SavedFilter::sole())->name->toBe('Renamed')->filter->toEqual(['priority' => ['high']]);
+
+    $this->actingAs($this->viewer)->patch(w("/saved-filters/{$id}"), ['name' => 'x'])->assertForbidden();
 });

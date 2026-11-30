@@ -23,7 +23,7 @@ class SavedFilterResource extends JsonResource
             'owner' => $this->user?->name,
             'starred' => (bool) ($this->starred ?? false),
             // Web only: an agent never edits (4-R14).
-            'can_edit' => $user && ! $user->viaToken() && Gate::forUser($user)->allows('update', $this->resource),
+            'can_manage' => $user && ! $user->viaToken() && Gate::forUser($user)->allows('update', $this->resource),
         ];
     }
 }

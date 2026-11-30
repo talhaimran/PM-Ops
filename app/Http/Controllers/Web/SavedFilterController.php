@@ -22,7 +22,7 @@ class SavedFilterController extends Controller
 
     public function update(SaveFilterRequest $request, int $savedFilter): RedirectResponse
     {
-        $this->saved->update($this->saved->find($request->user(), $savedFilter, manage: true), $request->user(), $request->validated());
+        $this->saved->update($this->saved->find($request->user(), $savedFilter), $request->user(), $request->validated());
 
         return back();
     }
