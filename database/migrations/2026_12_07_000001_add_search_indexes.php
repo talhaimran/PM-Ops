@@ -4,7 +4,10 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
-/** Step 4 (4-R6, 4-R8): full-text search on issues and comments, and indexes for the filter model's date and agent fields. */
+/**
+ * Step 4 (4-R6, 4-R8): full-text search on issues and comments, and indexes for the filter model's date and agent fields.
+ * The first FULLTEXT index on a table makes InnoDB rebuild it (adding FTS_DOC_ID): on big issues/comments tables run this in a quiet window.
+ */
 return new class extends Migration
 {
     /** [table, index name, columns, fulltext] */

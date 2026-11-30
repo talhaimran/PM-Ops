@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\ProjectRole;
 use App\Mcp\Servers\PmServer;
 use App\Mcp\Tools\CreateColumn;
 use App\Mcp\Tools\DeleteColumn;
@@ -76,4 +77,26 @@ test('board page includes the active sprint with stats, or null', function () {
         ->where('active_sprint.state', 'active')
         ->where('active_sprint.issue_count', 1)
         ->where('active_sprint.points_total', 3));
+});
+
+test('the board takes the filter model on the web page, REST and get_board alike (4-R1)', function () {
+    $me = $this->admin;
+    addMember($this->project, User::factory()->create(['email' => 'bob@example.com']), ProjectRole::Member);
+    $this->travelTo(now()->subDays(10));
+    makeIssue($this->project, $me, ['title' => 'Old mine', 'assignee' => $me->email]);
+    $this->travelBack();
+    makeIssue($this->project, $me, ['title' => 'New mine', 'assignee' => $me->email]);
+    makeIssue($this->project, $me, ['title' => 'New nobody']);
+    makeIssue($this->project, $me, ['title' => 'New bob', 'assignee' => 'bob@example.com']);
+    $filter = ['assignee' => ['me', 'unassigned'], 'created' => ['from' => '-7d']];
+    $keys = fn (array $columns) => collect($columns)->flatMap(fn ($c) => collect($c['issues'])->pluck('key'))->sort()->values()->all();
+
+    $web = $this->actingAs($me)->get(w('/projects/WEB?'.http_build_query($filter)))->assertOk()->viewData('page')['props']['board']['columns'];
+    apiAs($me);
+    $rest = $this->getJson('/api/v1/projects/WEB/board?'.http_build_query($filter))->assertOk()->json('data.columns');
+    $mcp = PmServer::tool(GetBoard::class, ['project' => 'WEB', ...$filter])->assertOk()->assertDontSee(['WEB-1', 'WEB-4']);
+
+    expect($keys($web))->toBe(['WEB-2', 'WEB-3'])
+        ->and($keys($rest))->toBe(['WEB-2', 'WEB-3']);
+    $mcp->assertSee(['WEB-2', 'WEB-3']);
 });
