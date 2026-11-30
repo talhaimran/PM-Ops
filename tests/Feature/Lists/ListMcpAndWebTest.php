@@ -34,7 +34,7 @@ test('list page renders with filters and sort', function () {
             ->component('Projects/Issues')
             ->has('issues.data', 1)
             ->where('issues.data.0.key', 'WEB-1')
-            ->where('filters.sort', 'title')
+            ->where('sort', 'title')
             ->has('sorts'));
 });
 

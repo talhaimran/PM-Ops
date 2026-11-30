@@ -1,4 +1,6 @@
-import IssueFilters, { Filters } from '@/Components/IssueFilters';
+import ExportCsv from '@/Components/ExportCsv';
+import FilterBar from '@/Components/FilterBar';
+import EmptyState from '@/Components/EmptyState';
 import IssueFormModal from '@/Components/IssueFormModal';
 import IssueTable from '@/Components/IssueTable';
 import Pagination, { Paginated } from '@/Components/Pagination';
@@ -7,21 +9,27 @@ import { ProjectHeader } from '@/Components/ProjectNav';
 import { useCreateShortcut } from '@/Components/useCreateShortcut';
 import IssueDrawer from '@/Components/IssueDrawer';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
+import { Filter, FilterOptions, queryFor } from '@/filters';
 import { Issue, IssueOptions, Project } from '@/types';
 import { useLiveReload, useProjectChannel } from '@/useLiveReload';
 import { Head, router } from '@inertiajs/react';
+import { Inbox } from 'lucide-react';
 import { useCallback, useState } from 'react';
 
 export default function Issues({
     project,
     issues,
-    filters,
+    filter,
+    sort,
+    filter_options,
     options,
     can,
 }: {
     project: Project;
     issues: Paginated<Issue>;
-    filters: Filters;
+    filter: Filter;
+    sort: string | null;
+    filter_options: FilterOptions;
     options: IssueOptions;
     can: { contribute: boolean };
 }) {
@@ -32,12 +40,10 @@ export default function Issues({
     useLiveReload(useProjectChannel(project.id), ['issues', 'peek']);
 
     // Changing filters or sort always returns to page 1.
-    const apply = (next: Filters) =>
-        router.get(
-            route('projects.issues.index', project.key),
-            Object.fromEntries(Object.entries({ ...filters, ...next }).filter(([, v]) => v)),
-            { preserveState: true, preserveScroll: true, replace: true },
-        );
+    const visit = (next: Filter, nextSort = sort) =>
+        router.get(route('projects.issues.index', project.key), queryFor(next, nextSort), { preserveState: true, preserveScroll: true, replace: true });
+    const clear = () => visit({});
+    const filtered = Object.keys(filter).length > 0;
 
     return (
         <AuthenticatedLayout
@@ -51,14 +57,26 @@ export default function Issues({
             <Head title={`${project.key} issues`} />
 
             <div className="space-y-4 px-4 pb-10 md:px-8">
-                <IssueFilters
-                    filters={filters}
-                    options={options}
-                    onApply={apply}
-                    onClear={() => router.get(route('projects.issues.index', project.key), filters.sort ? { sort: filters.sort } : {}, { replace: true })}
+                <FilterBar
+                    filter={filter}
+                    options={filter_options}
+                    onChange={visit}
+                    onClear={clear}
+                    count={issues.meta.total}
+                    actions={<ExportCsv filter={filter} sort={sort} project={project.key} />}
                 />
-                <IssueTable peek issues={issues.data} sort={filters.sort} onSort={(sort) => apply({ sort })} />
-                <Pagination page={issues} />
+                {issues.data.length === 0 ? (
+                    filtered ? (
+                        <EmptyState icon={Inbox} title="No issues match these filters." hint="Try removing a filter." action={{ label: 'Clear filters', onClick: clear }} />
+                    ) : (
+                        <EmptyState icon={Inbox} title="No issues yet." hint={can.contribute ? 'Create your first issue.' : undefined} action={can.contribute ? { label: 'Create issue', onClick: openCreate, shortcut: 'C' } : undefined} />
+                    )
+                ) : (
+                    <>
+                        <IssueTable peek issues={issues.data} sort={sort ?? undefined} onSort={(next) => visit(filter, next)} />
+                        <Pagination page={issues} />
+                    </>
+                )}
             </div>
 
             {can.contribute && <IssueFormModal show={creating} onClose={() => setCreating(false)} projectKey={project.key} options={options} />}

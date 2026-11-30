@@ -10,6 +10,10 @@ class BoardFilterRequest extends FormRequest
 {
     public function rules(): array
     {
-        return FilterService::rules();
+        return [
+            ...FilterService::rules(),
+            // Spec 7.10: true = issues you watch (the model's watcher=me, 4-R3), false = the rest.
+            'watching' => ['nullable', fn (string $attribute, mixed $value, \Closure $fail) => ($error = FilterService::error('watching', $value)) && $fail($error)],
+        ];
     }
 }

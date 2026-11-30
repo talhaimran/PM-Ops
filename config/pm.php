@@ -32,6 +32,9 @@ return [
     // Most issues one due date change may reach through precedes links (LinkService); more is refused, nothing saved.
     'shift_limit' => (int) env('PM_SHIFT_LIMIT', 500),
     // At most this many sub-tasks, and separately this many links, are copied by one clone (spec 7.9).
+    // 4-R19: rows in a CSV export of issues.
+    'export_limit' => (int) env('PM_EXPORT_LIMIT', 10_000),
+
     'clone_limit' => (int) env('PM_CLONE_LIMIT', 100),
 
     // 3-R6: quick changes by one person to one issue join the recipient's newest unread notification for this many minutes.

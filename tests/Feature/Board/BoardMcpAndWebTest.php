@@ -52,7 +52,7 @@ test('project page is the board and accepts filters', function () {
             ->has('board.columns', 4)
             ->has('board.columns.0.issues', 1)
             ->where('board.columns.0.issues.0.key', 'WEB-1')
-            ->where('filters.type', 'bug'));
+            ->where('filter.type', ['bug']));
 });
 
 test('web move endpoint and column management', function () {

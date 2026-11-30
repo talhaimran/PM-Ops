@@ -14,6 +14,7 @@ use App\Services\AiSettingsService;
 use App\Services\ApprovalService;
 use App\Services\CurrentWorkspace;
 use App\Services\DashboardService;
+use App\Services\FilterService;
 use App\Services\IssueService;
 use App\Services\ProjectService;
 use Illuminate\Http\RedirectResponse;
@@ -28,7 +29,7 @@ class IssueListController extends Controller
 {
     use PresentsIssue;
 
-    public function __construct(private ProjectService $projects, private IssueService $issues, private DashboardService $dashboard, private CurrentWorkspace $current) {}
+    public function __construct(private ProjectService $projects, private IssueService $issues, private DashboardService $dashboard, private CurrentWorkspace $current, private FilterService $filters) {}
 
     public function index(IssueListRequest $request, Project $project): Response
     {
@@ -39,7 +40,9 @@ class IssueListController extends Controller
             'peek' => $this->peek($request),
             'project' => (new ProjectResource($project))->resolve(),
             'issues' => IssueResource::collection($this->issues->list($request->user(), $project, $params))->response()->getData(true),
-            'filters' => (object) $params,
+            'filter' => (object) $this->filters->normalize($params, $request->user()),
+            'sort' => $params['sort'] ?? null,
+            'filter_options' => $this->filters->options($request->user(), $project),
             'sorts' => IssueService::SORTS,
             'options' => $this->projects->issueOptions($project),
             'can' => ['contribute' => $request->user()->can('contribute', $project)],
@@ -63,7 +66,9 @@ class IssueListController extends Controller
         return Inertia::render('Search', [
             'peek' => $this->peek($request),
             'issues' => IssueResource::collection($this->issues->list($request->user(), null, $params))->response()->getData(true),
-            'filters' => (object) $params,
+            'filter' => (object) $this->filters->normalize($params, $request->user()),
+            'sort' => $params['sort'] ?? null,
+            'filter_options' => $this->filters->options($request->user()),
             // B-R10: the selection can start runs when a provider and Mode C are on; each project's own switch is checked at start.
             'ask' => $this->canAsk() ? $this->askAgent($request->user(), $this->current->id()) : null,
         ]);
