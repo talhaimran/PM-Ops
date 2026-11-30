@@ -323,7 +323,7 @@ test('M3: Undo counts items and restores together against the cap', function () 
     $service = app(BulkEditService::class);
     $edit = $service->apply($this->ann, [['key' => 'WEB-1', 'version' => 1], ['key' => 'WEB-2', 'version' => 1]], ['priority' => 'high'], false)['undo'];
     $payload = decrypt($edit);
-    $token = encrypt([...$payload, 'restore' => [['key' => 'WEB-3', 'deleted_at' => now()->format('Y-m-d H:i:s')]]]);
+    $token = encrypt([...$payload, 'restore' => [['key' => 'WEB-3', 'activity_id' => 1]]]);
 
     expect(fn () => $service->undo($this->ann, $token))->toThrow(ValidationException::class, BulkEditService::tooMany());
 });
@@ -375,14 +375,14 @@ test('the 11th bulk apply or undo in a minute is refused, apart from the export 
     $this->actingAs($this->ann)->get(w('/issues/export.csv'))->assertOk();
 });
 
-test('PR 61: a delete Undo restores only the deletion it made, not a later one', function () {
+test('PR 61: a delete Undo restores only the deletion it made, not a later one in the same second', function () {
     makeIssue($this->web, $this->ann, ['title' => 'One']);
     $service = app(BulkEditService::class);
     $issues = app(IssueService::class);
+    $this->freezeSecond();
     $token = $service->apply($this->ann, [['key' => 'WEB-1', 'version' => 1]], ['delete' => true], false)['undo'];
     expect($service->undo($this->ann, $token)['applied'])->toBe(['WEB-1']);
-    // Deleted again later (a different second, so deleted_at differs).
-    $this->travel(5)->seconds();
+    // Deleted again within the same (frozen) second, so deleted_at alone can't tell the two deletions apart.
     $issues->delete($issues->resolve($this->ann, 'WEB-1'), $this->bob);
 
     $replay = $service->undo($this->ann, $token);

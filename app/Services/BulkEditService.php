@@ -157,17 +157,17 @@ class BulkEditService
         }
         $applied = $skipped = [];
         ProjectChanged::batched(function () use ($user, $undo, &$applied, &$skipped) {
-            foreach (array_reverse($undo['restore'] ?? []) as ['key' => $key, 'deleted_at' => $at]) {
+            foreach (array_reverse($undo['restore'] ?? []) as ['key' => $key, 'activity_id' => $deletion]) {
                 $stale = "{$key} changed since, so it wasn't undone.";
-                $reason = $this->attempt(function () use ($user, $key, $at, $stale) {
+                $reason = $this->attempt(function () use ($user, $key, $deletion, $stale) {
                     try {
                         $issue = $this->issues->resolveDeleted($user, $key);
                     } catch (ValidationException) {
                         // Back already (restored with its parent, or by someone else) is done; purged or hidden now reads as changed.
                         return $this->issues->peek($user, $key) ? null : $stale;
                     }
-                    if ($issue->deleted_at->format('Y-m-d H:i:s') !== $at) {
-                        // Deleted again since: that later deletion isn't this batch's to undo.
+                    if ((int) $issue->activities()->where('action', 'deleted')->max('id') !== (int) $deletion) {
+                        // Deleted again since (even in the same second): that later deletion isn't this batch's to undo.
                         return $stale;
                     }
                     if ($user->cannot('delete', $issue)) {
@@ -255,9 +255,8 @@ class BulkEditService
             if ($current === null || (int) $current !== $version) {
                 return "{$issue->key} changed since you selected it.";
             }
-            $this->issues->delete($issue, $user);
-            // Bound to this deletion, so a replayed token can't restore a later one.
-            $undo['restore'][] = ['key' => $issue->key, 'deleted_at' => $issue->deleted_at->format('Y-m-d H:i:s')];
+            // Bound to this deletion's activity row, so a replayed token can't restore a later one.
+            $undo['restore'][] = ['key' => $issue->key, 'activity_id' => $this->issues->delete($issue, $user)->id];
 
             return null;
         });
