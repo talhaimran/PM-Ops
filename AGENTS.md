@@ -76,7 +76,7 @@ Permissions: **Admins** manage settings, members, columns and the project itself
 | `update_comment` | Edit your own comment; send its `version` (from `get_issue`), a stale one saves nothing | comment_id, body, version | |
 | `delete_comment` | Delete your comment (admins: any). Soft, like issues | comment_id | |
 | `list_labels` / `create_label` / `update_label` / `delete_label` | Manage labels (by name) | project (+ name or label) | color, name |
-| `get_board` | Columns with their statuses and issue cards in rank order (epics hidden); cards carry `category`, `resolution`, `resolved_at` | project | assignee, type, priority, label, category, resolution, q, sprint |
+| `get_board` | Columns with their statuses and issue cards in rank order (epics hidden); cards carry `category`, `resolution`, `resolved_at` | project | filter (the filter model, below; wins over a flat param), assignee, type, priority, label, category, resolution, q, sprint |
 | `move_issue` | Change status and/or position on the board. Moving to a Done-category status waits for a person's approval; `resolution` says how it ended (default `done`). A blocked issue (or one whose predecessor isn't resolved) needs `confirm: true` to enter In Progress, as for `update_issue` | issue | status, resolution, duplicate_of, position, after, reason, confirm |
 | `list_columns` | Columns with their statuses (name, category) and issue counts | project | |
 | `create_column` / `update_column` / `delete_column` | People only (as above) | project (+ name or column) | position, name, status, category, move_issues_to |
@@ -88,13 +88,29 @@ Permissions: **Admins** manage settings, members, columns and the project itself
 | `complete_sprint` | Close the active sprint and move unfinished issues | project, sprint, move_open_issues_to, confirm | |
 | `get_backlog` | Open sprints and backlog in rank order | project | |
 | `rank_backlog` | Reorder within, or move between, backlog and sprints | issue | sprint, position, after |
-| `search_issues` | Filter and sort issues across projects; each issue carries `blocked`. `blocked: true` = has an unresolved blocker, `blocked_by: "WEB-12"` = the issues WEB-12 blocks, `watching: true` = the issues your owner watches | | q, project, assignee, type, priority, label, category, resolution, sprint, blocked, blocked_by, watching, sort, page, per_page, cursor, fields |
+| `search_issues` | Filter and sort issues across projects with the filter model (below); each issue carries `blocked`. Returns `filter`: the normalized filter it used | | filter, q, project, assignee, type, priority, label, category, resolution, sprint, blocked, blocked_by, watching, sort, page, per_page, cursor, fields |
 | `my_issues` | Your assigned issues that aren't done (pass `category` or `resolution` to see others), by priority then due date. Each row has `focus`: `waiting_on_you` (an approval request from your agents), `blocking_others`, `urgent_or_overdue`, `due_soon` (next 3 days), `in_progress`, `to_do`; null for done ones. REST `GET /me/issues` has it too. | | limit, category, resolution, fields |
 | `project_summary` | Counts per column and type, open (not done)/overdue, sprint progress | project | |
 | `bulk_create_issues` | Up to 50 creates, all or nothing | project, issues[] | |
 | `bulk_update_issues` | Up to 50 updates by key, each with the `version` you read; all or nothing, so one stale item saves nothing and the error names every stale key (Done waits for approval, as above); likewise every item that needs `confirm` (blocked, as above) is named and nothing is saved | updates[] | |
 
-**Filters:** `assignee` is an email or `"unassigned"`, and `sprint` is a name, `"active"` or `"backlog"`. `q` matches title text or an exact key. **Sort** (`search_issues`) takes one of `key, title, type, priority, status, assignee, story_points, due_date, created, updated`; prefix with `-` for descending (default `-key`, newest first).
+**Filters:** `search_issues` takes `filter`, a flat JSON object with one key per field: several values in a field match any of them (OR), separate fields must all match (AND). List fields take a string or a list of up to 20; unknown names (a label or sprint that doesn't exist) match nothing, while a bad enum value or format is a 422 naming the field and the forms it takes. `filter` wins over a flat param of the same name; the flat params (`assignee: "x@y.z"`, `watching: true` = `watcher: ["me"]`, `sprint: "active"` = `"current"`) still work, and REST `GET /issues` and `GET /projects/{key}/issues` take the same keys as query params (`assignee[]=me&created[from]=-7d`) and return `meta.filter`.
+
+| Field | Takes |
+|---|---|
+| `project`, `type`, `status` (name), `category`, `resolution`, `priority`, `label` | values (enums as listed in the schema) |
+| `assignee`, `reporter`, `watcher`, `mentioned` | email or `me`; `assignee` also `unassigned` |
+| `created`, `updated`, `resolved`, `due`, `start` | `{from, to}`, each `YYYY-MM-DD` or relative `today`, `-7d`, `+3d`, `-2w` (UTC days, inclusive) |
+| `overdue` | true: open and due before today |
+| `sprint` | `current` (active), `open` (planned or active), `backlog`, or a name |
+| `parent`, `epic` | issue keys |
+| `estimate` | `{min, max}` story points |
+| `blocked`, `predecessors_open` | true/false: an unresolved blocker / predecessor you can see |
+| `blocked_by`, `linked_to` | issue keys: issues they block / linked either way, any type |
+| `q` | text in the title, description or comments (words of 3+ letters match as prefixes), or a key; without `sort` results rank by relevance |
+| `changed_by_agent`, `via` (`web`, `api`, `mcp`, `agent_run`), `by_agent` (agent name) | from the activity log |
+
+Example: `search_issues {filter: {assignee: ["me", "unassigned"], category: ["to_do", "in_progress"], blocked: false, predecessors_open: false}}` is "what's ready for me". Linked, parent and epic issues count only if you can see them. **Sort** (`search_issues`) takes one of `key, title, type, priority, status, assignee, story_points, due_date, created, updated`; prefix with `-` for descending (default `-key`, newest first).
 
 **Resolution:** every issue in a Done-category status has a `resolution`: `done`, `wont_do`, `duplicate` or `cannot_reproduce` (responses also carry `resolved_at`; both are `null` while the issue is open). Moving into a Done-category status without one resolves it as `done`. `resolution` only goes with a Done status, or on an issue that is already Done (changing it needs no approval); sent alone on an open issue it is a 422 listing the Done statuses. `duplicate` needs `duplicate_of` with the original's key (an issue you can open, else the same "not found" error). A waiting approval request carries the resolution, and the person approving applies status and resolution together. Only `done` counts as completed in sprint points. `category` (`to_do`, `in_progress`, `done`) and `resolution` filter `search_issues`, `get_board`, `my_issues` and the REST lists.
 
@@ -140,7 +156,7 @@ Permissions: **Admins** manage settings, members, columns and the project itself
 
 **Triage:** `search_issues {project: "WEB", assignee: "unassigned", sort: "-priority"}`, then `bulk_update_issues` to set assignees and priorities in one call.
 
-**Find something:** `search_issues {q: "checkout"}` searches all your projects. `search_issues {q: "WEB-12"}` matches the key exactly.
+**Find something:** `search_issues {q: "checkout"}` searches titles, descriptions and comments in all your projects, best match first. `search_issues {q: "WEB-12"}` matches the key.
 
 ## Example calls
 

@@ -3,6 +3,7 @@
 use App\Enums\AgentLevel;
 use App\Models\Activity;
 use App\Models\User;
+use App\Services\FilterService;
 
 beforeEach(function () {
     $this->me = User::factory()->create();
@@ -97,5 +98,18 @@ test('every paged tool declares page, per_page and cursor, so clients can send w
     foreach ($paged as $tool) {
         expect(array_keys($tool['inputSchema']['properties']))->toContain('per_page', 'cursor');
         expect($tool['inputSchema']['properties']['per_page']['maximum'])->toBe(50);
+    }
+});
+
+test('get_board and search_issues publish the filter model as a `filter` object (4-R9)', function () {
+    $tools = collect(rpc(makeAgent($this->me, AgentLevel::Read, name: 'agent')[1], 'tools/list')->assertOk()->json('result.tools'));
+
+    foreach (['get_board', 'search_issues'] as $name) {
+        $filter = $tools->firstWhere('name', $name)['inputSchema']['properties']['filter'];
+        expect($filter['type'])->toBe('object')
+            ->and(array_keys($filter['properties']))->toEqual(FilterService::FIELDS)
+            ->and($filter['properties']['created']['type'])->toBe('object')
+            ->and(array_keys($filter['properties']['created']['properties']))->toBe(['from', 'to'])
+            ->and(collect($filter['properties']['assignee']['anyOf'])->pluck('type')->all())->toContain('string', 'array');
     }
 });

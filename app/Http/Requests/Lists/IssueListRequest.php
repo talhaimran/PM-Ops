@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Lists;
 
 use App\Http\Requests\Board\BoardFilterRequest;
+use App\Services\FilterService;
 use App\Services\IssueService;
 use Illuminate\Validation\Rule;
 
@@ -17,9 +18,8 @@ class IssueListRequest extends BoardFilterRequest
             'page' => ['nullable', 'integer', 'min:1', 'max:10000'],
             'cursor' => ['nullable', 'string', 'max:100'],
             'fields' => ['nullable', 'string', 'max:500'],
-            'project' => ['nullable', 'string', 'max:10'],
-            // Spec 7.10: true = issues you watch, false = the rest.
-            'watching' => ['nullable', fn (string $attribute, mixed $value, \Closure $fail) => is_bool($value) || in_array($value, [0, 1, '0', '1', 'true', 'false'], true) || $fail('The watching filter must be true or false.')],
+            // Spec 7.10: true = issues you watch (the model's watcher=me, 4-R3), false = the rest.
+            'watching' => ['nullable', fn (string $attribute, mixed $value, \Closure $fail) => ($error = FilterService::error('watching', $value)) && $fail($error)],
         ];
     }
 

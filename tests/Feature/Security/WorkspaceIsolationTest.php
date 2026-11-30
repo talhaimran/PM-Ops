@@ -322,7 +322,7 @@ function isolationToolCases(): array
         Tools\CompleteSprint::class => ['project' => '{P}', 'sprint' => '{SN}', 'move_open_issues_to' => 'backlog', ...$confirm],
         Tools\GetBacklog::class => ['project' => '{P}'],
         Tools\RankBacklog::class => ['issue' => '{I}', 'sprint' => '{SN}'],
-        Tools\SearchIssues::class => ['q' => 'secret'],
+        Tools\SearchIssues::class => ['filter' => ['linked_to' => '{I}', 'watcher' => ['{E}']]],
         Tools\MyIssues::class => [],
         Tools\Whoami::class => [],
         Tools\GetUpdates::class => [],
