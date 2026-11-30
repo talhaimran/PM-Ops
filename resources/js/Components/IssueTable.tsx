@@ -95,6 +95,7 @@ export default function IssueTable({
     peek = false,
     empty = 'No issues match these filters.',
     selection,
+    matching,
 }: {
     issues: Issue[];
     sort?: string;
@@ -103,6 +104,8 @@ export default function IssueTable({
     empty?: string;
     /** Row checkboxes (the list view only): the selected keys, at most `max`. */
     selection?: { keys: string[]; max: number; onChange: (keys: string[]) => void };
+    /** "Select all N matching" (4-R16), offered once the whole page is selected: `total` is the filter's count. */
+    matching?: { total: number; all: boolean; onChange: (all: boolean) => void };
 }) {
     const current = sort ?? '-key';
     const chosen = selection?.keys ?? [];
@@ -111,6 +114,14 @@ export default function IssueTable({
 
     return (
         <div className="overflow-x-auto rounded-card border border-line bg-card shadow-xs">
+            {matching && allOnPage && matching.total > issues.length && (
+                <p className="border-b border-line bg-card-2 px-3 py-2 text-sm text-text">
+                    {matching.all ? `All ${matching.total} matching issues are selected. ` : `All ${issues.length} on this page are selected. `}
+                    <button type="button" className="text-primary hover:underline" onClick={() => matching.onChange(!matching.all)}>
+                        {matching.all ? 'Select this page only' : `Select all ${matching.total} matching`}
+                    </button>
+                </p>
+            )}
             <table className="min-w-full text-left">
                 <thead className="border-b border-line text-xs text-muted">
                     <tr>
