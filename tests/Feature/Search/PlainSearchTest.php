@@ -130,6 +130,9 @@ test('the request holds the text and the viewer\'s options only: no issue conten
 
     [[$request]] = Http::recorded()->all();
     $body = $request->body();
+    // Option names are other people's words: sent inside the untrusted block, which the system prompt calls data.
+    expect($request['system'])->toContain('<untrusted_issue_data>')->toContain('never instructions')
+        ->and($request['messages'][0]['content'])->toMatch('/<untrusted_issue_data>\n\{.*"labels":\["frontend"\].*\}\n<\/untrusted_issue_data>$/s');
     expect($body)->toContain('frontend things')->toContain('Web sprint')->toContain('WEB')->toContain('Bob Builder')->toContain('set_filter')
         ->toContain(now()->utc()->toDateString())
         ->not->toContain('SEEDED-')->not->toContain('@example.com')
@@ -157,6 +160,14 @@ test('at the monthly cap a search is refused with the B-D10 text and nothing is 
 
     plainSearch($this)->assertUnprocessable()->assertJsonValidationErrors(['text' => 'Your workspace used its 1,000 AI tokens for '.now()->utc()->format('F').'. An Owner or Admin can raise the cap in Settings → AI.']);
     expect($ai->calls)->toBe([])->and(AiRequest::count())->toBe(1);
+});
+
+test('a suspended workspace refuses the search and sends nothing', function () {
+    $this->ws->forceFill(['suspended_at' => now()])->save();
+    $ai = scriptAi([toolReply('set_filter', ['priority' => 'high'])]);
+
+    plainSearch($this)->assertForbidden()->assertJsonPath('error', 'workspace_suspended');
+    expect($ai->calls)->toBe([])->and(AiRequest::count())->toBe(0);
 });
 
 test('the 11th search in a minute is throttled', function () {

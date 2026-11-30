@@ -195,7 +195,7 @@ function PlainSearch({ options, onApply }: { options: FilterOptions; onApply: (n
             });
             const body = await response.json().catch(() => ({}));
             if (response.ok) setProposal({ filter: body.filter ?? {}, dropped: body.dropped ?? [] });
-            else setError(response.status === 429 ? 'Too many searches. Wait a minute and try again.' : (body.errors?.text?.[0] ?? 'Plain-English search didn’t answer. Try again.'));
+            else setError(response.status === 429 ? 'Too many searches. Wait a minute and try again.' : (body.errors?.text?.[0] ?? body.message ?? 'Plain-English search didn’t answer. Try again.'));
         } catch {
             setError('Plain-English search didn’t answer. Try again.');
         } finally {
@@ -231,7 +231,9 @@ function PlainSearch({ options, onApply }: { options: FilterOptions; onApply: (n
             )}
             {proposal && (
                 <section aria-label="Proposed filter" className="basis-full space-y-2 rounded-ctl border border-line bg-card-2 p-3">
-                    <p className="text-sm text-muted">Built from your words. Check the filters, then apply.</p>
+                    <p role="status" className="text-sm text-muted">
+                        Built from your words. Check the filters, then apply.
+                    </p>
                     <div className="flex flex-wrap items-center gap-2">
                         {q && (
                             <span className="inline-flex h-control-h-sm max-w-full items-stretch overflow-hidden rounded-sm border border-line-2 bg-card text-sm font-semibold">

@@ -43,6 +43,9 @@ class PlainSearchService
             throw new AuthorizationException('Plain-English search is for people in PmOps, not tokens.');
         }
         $this->settings->for($workspace) ?? throw ValidationException::withMessages(['text' => 'Set up an AI provider in Settings → AI first.'])->status(404);
+        // shortcut: the cap is checked without a lock, so concurrent searches can pass it by their in-flight tokens (as runs do,
+        // bounded by the throttle), and a 200 reply the adapter can't read spends tokens with no ai_requests row; lock the
+        // workspace row and record on read failure if the overshoot starts to matter.
         if ($stop = $this->settings->capReached($workspace)) {
             throw ValidationException::withMessages(['text' => $stop]);
         }
