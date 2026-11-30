@@ -32,9 +32,16 @@ test('a chip lists up to two values by name, then counts them', () => {
 });
 
 test('dates, estimates and yes/no read as words', () => {
-    assert.equal(chip('created', { from: '-7d' }), 'from -7d');
+    assert.equal(chip('created', { from: '-7d' }), 'from 7 days ago');
     assert.equal(chip('due', { to: '2026-12-01' }), 'until 2026-12-01');
     assert.equal(chip('updated', { from: '2026-11-01', to: 'today' }), '2026-11-01 to today');
+    assert.equal(chip('created', { from: '-7d', to: 'today' }), 'Last 7 days');
+    assert.equal(chip('created', { from: '-30d', to: 'today' }), 'Last 30 days');
+    assert.equal(chip('due', { from: 'today', to: 'today' }), 'Today');
+    assert.equal(chip('due', { from: 'today', to: '+7d' }), 'Next 7 days');
+    assert.equal(chip('due', { from: '-2w', to: '+3d' }), '2 weeks ago to in 3 days');
+    assert.equal(chip('due', { to: '+1d' }), 'until in 1 day');
+    assert.equal(chip('due', { from: '-1w' }), 'from 1 week ago');
     assert.equal(chip('estimate', { min: 3, max: 8 }), '3 to 8');
     assert.equal(chip('estimate', { min: 3 }), 'at least 3');
     assert.equal(chip('estimate', { max: 8 }), 'at most 8');

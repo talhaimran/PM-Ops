@@ -95,12 +95,30 @@ export function withField(filter: Filter, name: string, value: FilterValue | und
 /** The query string's data: the filter and the sort (Inertia writes nested values as `created[from]=-7d`). */
 export const queryFor = (filter: Filter, sort?: string | null) => ({ ...filter, ...(sort ? { sort } : {}) });
 
+export const presetRanges: { label: string; value: Range }[] = [
+    { label: 'Today', value: { from: 'today', to: 'today' } },
+    { label: 'Last 7 days', value: { from: '-7d', to: 'today' } },
+    { label: 'Last 30 days', value: { from: '-30d', to: 'today' } },
+    { label: 'Next 7 days', value: { from: 'today', to: '+7d' } },
+];
+
+/** "-7d" as "7 days ago"; today and YYYY-MM-DD stay. */
+function dateText(token: string): string {
+    const m = /^([+-])(\d+)([dw])$/.exec(token);
+    if (!m) return token;
+    const n = Number(m[2]);
+    const unit = `${m[3] === 'w' ? 'week' : 'day'}${n === 1 ? '' : 's'}`;
+    return m[1] === '-' ? `${n} ${unit} ago` : `in ${n} ${unit}`;
+}
+
 /** A chip's value: up to two names, then a count ("3 assignees"). */
 export function chipValue(d: FieldDef, value: FilterValue, options: FilterOptions): string {
     if (d.kind === 'bool') return value ? 'Yes' : 'No';
     if (d.kind === 'date') {
         const { from, to } = value as Range;
-        return from && to ? `${from} to ${to}` : from ? `from ${from}` : `until ${to}`;
+        const preset = presetRanges.find((p) => p.value.from === from && p.value.to === to);
+        if (preset) return preset.label;
+        return from && to ? `${dateText(from)} to ${dateText(to)}` : from ? `from ${dateText(from)}` : `until ${dateText(to!)}`;
     }
     if (d.kind === 'estimate') {
         const { min, max } = value as Estimate;

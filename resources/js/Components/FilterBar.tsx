@@ -1,19 +1,12 @@
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
-import { activeFields, addable, chipValue, def, type Estimate, type FieldDef, type Filter, type FilterOptions, type FilterValue, type Range, withField } from '@/filters';
+import { activeFields, addable, chipValue, def, type Estimate, type FieldDef, type Filter, type FilterOptions, type FilterValue, presetRanges, type Range, withField } from '@/filters';
 import { Listbox, ListboxButton, ListboxOption, ListboxOptions, Menu, MenuButton, MenuItem, MenuItems, Popover, PopoverButton, PopoverPanel } from '@headlessui/react';
 import { Check, Plus, Search, X } from 'lucide-react';
 import { FormEvent, useEffect, useRef, useState } from 'react';
 
 const panel = 'z-30 rounded-ctl border border-line bg-card shadow-pop [--anchor-gap:4px]';
-const valueButton = 'flex min-w-0 max-w-48 items-center border-s border-line px-2 hover:bg-well sm:max-w-64';
-
-const presets: { label: string; value: Range }[] = [
-    { label: 'Today', value: { from: 'today', to: 'today' } },
-    { label: 'Last 7 days', value: { from: '-7d', to: 'today' } },
-    { label: 'Last 30 days', value: { from: '-30d', to: 'today' } },
-    { label: 'Next 7 days', value: { from: 'today', to: '+7d' } },
-];
+const valueButton = 'flex h-full min-w-0 max-w-48 items-center border-s border-line px-2 hover:bg-well sm:max-w-64';
 
 /** What a field's inputs hold as text, and what they send back. */
 const forms = {
@@ -104,7 +97,7 @@ function FormValue({ d, value, text, open, onSet }: { d: FieldDef; value: Filter
         close();
     };
     return (
-        <Popover>
+        <Popover className="flex">
             <PopoverButton ref={button} aria-label={`${d.label}: ${text}`} className={valueButton}>
                 <span className="truncate">{text}</span>
             </PopoverButton>
@@ -113,7 +106,7 @@ function FormValue({ d, value, text, open, onSet }: { d: FieldDef; value: Filter
                     <form onSubmit={(e) => submit(e, close)} className="space-y-3">
                         {d.kind === 'date' && (
                             <div className="flex flex-wrap gap-1.5">
-                                {presets.map((p) => (
+                                {presetRanges.map((p) => (
                                     <button
                                         key={p.label}
                                         type="button"
