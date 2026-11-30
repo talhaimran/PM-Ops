@@ -140,6 +140,8 @@ function isolationRouteCases(): array
         'POST {workspace}/notifications/read-all' => ['alpha/notifications/read-all', []],
         'POST {workspace}/notifications/{notification}/read' => ['alpha/notifications/{N}/read', []],
         'GET {workspace}/search' => ['alpha/search?q=secret', []],
+        // 4-R20: A has no provider (B's is never borrowed), so B's names and a missing name answer alike; the options test is below.
+        'POST {workspace}/search/ai' => ['alpha/search/ai', ['text' => 'issues in {P} labelled {LN} for {E} in {SN}']],
         'POST {workspace}/saved-filters' => ['alpha/saved-filters', ['name' => 'x', 'filter' => ['type' => ['bug']], 'visibility' => 'project', 'project' => '{P}']],
         'PATCH {workspace}/saved-filters/{savedFilter}' => ['alpha/saved-filters/{SF}', ['name' => 'x']],
         'DELETE {workspace}/saved-filters/{savedFilter}' => ['alpha/saved-filters/{SF}', []],
@@ -557,6 +559,18 @@ test('acting in A, an MCP tool never shows or changes B and answers B like somet
     }
     expect(workspaceSnapshot($this->b))->toBe($this->bBefore);
 })->with(fn () => array_keys(isolationToolCases()));
+
+test('plain-English search in A sends nothing of B to the provider', function () {
+    aiReady($this->a);
+    $ai = scriptAi([toolReply('set_filter', ['project' => ['OPS', 'WEB'], 'label' => 'b-secret', 'sprint' => 'B-SECRET sprint', 'assignee' => 'bob'])]);
+
+    $json = $this->actingAs($this->ann)->postJson('/alpha/search/ai', ['text' => 'ops issues'])->assertOk()->json();
+
+    expect(json_encode($ai->calls))->not->toContain(B_MARKER)->not->toContain('b-secret')->not->toContain('OPS')->not->toContain('bob')
+        ->and($json['filter'])->toEqual(['project' => ['WEB']])
+        ->and(collect($json['dropped'])->pluck('field')->all())->toEqual(['project', 'label', 'assignee', 'sprint']);
+    expect(workspaceSnapshot($this->b))->toBe($this->bBefore);
+});
 
 test('the same issue key means the current workspace\'s issue', function () {
     $this->withToken($this->annA[1])->getJson('/api/v1/issues/WEB-1')->assertOk()->assertJsonPath('data.title', 'Alpha issue');

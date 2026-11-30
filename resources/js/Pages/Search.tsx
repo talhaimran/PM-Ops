@@ -10,7 +10,7 @@ import SecondaryButton from '@/Components/SecondaryButton';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Filter, FilterOptions, queryFor, SavedFilterItem } from '@/filters';
 import { AskAgentData, Issue } from '@/types';
-import { Head, router } from '@inertiajs/react';
+import { Head, router, usePage } from '@inertiajs/react';
 import { Bot, Inbox } from 'lucide-react';
 import { useState } from 'react';
 
@@ -35,6 +35,8 @@ export default function Search({
     save_to: string[];
 }) {
     const q = filter.q as string | undefined;
+    // Spec 7.12: plain-English search is hidden without an AI provider.
+    const ai = usePage().props.ai.enabled;
     const [selected, setSelected] = useState<string[]>([]);
     // "All N matching" the current filter (4-R16).
     const [all, setAll] = useState(false);
@@ -57,7 +59,7 @@ export default function Search({
             <Head title={q ? `Search: ${q}` : 'Search'} />
 
             <div className="space-y-4 px-4 pb-10 md:px-8">
-                <FilterBar filter={filter} options={filter_options} onChange={visit} onClear={() => visit({})} count={issues.meta.total} saved={{ items: saved_filters, saveTo: save_to }} actions={<ExportCsv filter={filter} sort={sort} />} />
+                <FilterBar filter={filter} options={filter_options} onChange={visit} onClear={() => visit({})} count={issues.meta.total} saved={{ items: saved_filters, saveTo: save_to }} ai={ai} actions={<ExportCsv filter={filter} sort={sort} />} />
                 {started && selected.length === 0 && (
                     <p role="status" className="text-sm text-muted">
                         {started}

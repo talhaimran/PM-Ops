@@ -300,11 +300,7 @@ class AgentRunService
      */
     private function overCap(Workspace $workspace): ?string
     {
-        ['cap' => $cap, 'used' => $used] = $this->ai->usage($workspace);
-
-        return $cap !== null && $used >= $cap
-            ? 'Your workspace used its '.number_format($cap).' AI tokens for '.now()->utc()->format('F').'. An Owner or Admin can raise the cap in Settings → AI.'
-            : null;
+        return $this->ai->capReached($workspace);
     }
 
     /**

@@ -18,6 +18,7 @@ use App\Http\Controllers\Web\IssueExportController;
 use App\Http\Controllers\Web\IssueListController;
 use App\Http\Controllers\Web\LabelController;
 use App\Http\Controllers\Web\NotificationController;
+use App\Http\Controllers\Web\PlainSearchController;
 use App\Http\Controllers\Web\ProjectController;
 use App\Http\Controllers\Web\ProjectMemberController;
 use App\Http\Controllers\Web\SavedFilterController;
@@ -127,6 +128,8 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
     Route::get('/projects', [ProjectController::class, 'index'])->name('projects.index');
     Route::post('/projects', [ProjectController::class, 'store'])->name('projects.store');
     Route::get('/search', [IssueListController::class, 'search'])->name('search');
+    // 4-R20: plain-English search, people only (session), one bucket per person.
+    Route::post('/search/ai', PlainSearchController::class)->name('search.ai')->middleware('throttle:10,1,plain-search');
     Route::post('/saved-filters', [SavedFilterController::class, 'store'])->name('saved-filters.store');
     Route::patch('/saved-filters/{savedFilter}', [SavedFilterController::class, 'update'])->name('saved-filters.update')->whereNumber('savedFilter');
     Route::delete('/saved-filters/{savedFilter}', [SavedFilterController::class, 'destroy'])->name('saved-filters.destroy')->whereNumber('savedFilter');
