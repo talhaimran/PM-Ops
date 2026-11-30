@@ -32,7 +32,7 @@ trait RespondsWithJson
     }
 
     /** Paginated list with a summary that tells the agent how to fetch more. */
-    protected function paginated(string $noun, LengthAwarePaginator $page, string $resource, ?string $fields = null): Response
+    protected function paginated(string $noun, LengthAwarePaginator $page, string $resource, ?string $fields = null, array $extra = []): Response
     {
         $next = Pagination::next($page);
         $more = $next ? ' Pass page='.($page->currentPage() + 1)." (or cursor={$next}) for more." : '';
@@ -42,6 +42,7 @@ trait RespondsWithJson
             [
                 'data' => ($fields === null ? $resource::collection($page->getCollection()) : $resource::collectionWith($page->getCollection(), $fields))->resolve(),
                 'meta' => ['page' => $page->currentPage(), 'per_page' => $page->perPage(), 'total' => $page->total(), 'has_more' => $page->hasMorePages(), 'next_cursor' => $next],
+                ...$extra,
             ],
         );
     }

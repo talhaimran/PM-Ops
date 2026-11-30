@@ -1,0 +1,386 @@
+<?php
+
+namespace App\Services;
+
+use App\Enums\IssuePriority;
+use App\Enums\IssueType;
+use App\Enums\LinkType;
+use App\Enums\Resolution;
+use App\Enums\SprintState;
+use App\Enums\StatusCategory;
+use App\Models\Activity;
+use App\Models\Agent;
+use App\Models\Comment;
+use App\Models\Issue;
+use App\Models\IssueLink;
+use App\Models\IssueWatcher;
+use App\Models\Mention;
+use App\Models\Project;
+use App\Models\Sprint;
+use App\Models\Status;
+use App\Models\User;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Spec 7.12, 4-R1..R6: the one filter model for the board, the lists, REST, MCP and (later) saved filters and plain-English
+ * search. A flat object: several values in a field are OR, separate fields are AND.
+ */
+class FilterService
+{
+    /** Every field, in canonical order (4-R2). */
+    public const FIELDS = [
+        'project', 'type', 'status', 'category', 'resolution', 'priority', 'label',
+        'assignee', 'reporter', 'watcher', 'mentioned',
+        'created', 'updated', 'resolved', 'due', 'start', 'overdue',
+        'sprint', 'parent', 'epic', 'estimate',
+        'blocked', 'blocked_by', 'predecessors_open', 'linked_to',
+        'q', 'changed_by_agent', 'via', 'by_agent',
+    ];
+
+    /** Activity `via` values (ActivityLogger::via). */
+    public const VIA = ['web', 'api', 'mcp', 'agent_run'];
+
+    public const MAX_VALUES = 20;
+
+    /** Date field => column; "today" is UTC (4-R5). shortcut: UTC days, switch to the viewer's timezone when users get one. */
+    private const DATES = ['created' => 'created_at', 'updated' => 'updated_at', 'resolved' => 'resolved_at', 'due' => 'due_date', 'start' => 'start_date'];
+
+    private const BOOLEANS = ['overdue', 'blocked', 'predecessors_open', 'changed_by_agent'];
+
+    private const KEY = '/^([A-Za-z][A-Za-z0-9]{1,9})-(\d+)$/';
+
+    /**
+     * InnoDB's default stopwords of 3+ letters: a required one ("+the*") makes MATCH find nothing, so they're left out.
+     * shortcut: the built-in list, read innodb_ft_server_stopword_table if an install sets its own.
+     */
+    private const STOPWORDS = ['about', 'are', 'com', 'for', 'from', 'how', 'that', 'the', 'this', 'was', 'what', 'when', 'where', 'who', 'will', 'with', 'und', 'www'];
+
+    /** Form Request rules for the flat (query string) form; `q` keeps its old rule. */
+    public static function rules(): array
+    {
+        return collect(self::FIELDS)->mapWithKeys(fn (string $field) => [$field => $field === 'q'
+            ? ['nullable', 'string', 'max:100']
+            : ['nullable', fn (string $attribute, mixed $value, \Closure $fail) => ($error = self::error($field, $value)) && $fail($error)],
+        ])->all();
+    }
+
+    /**
+     * The canonical filter: only set fields, in FIELDS order; lists as lists, keys and keywords in one case, booleans as
+     * booleans; relative dates and `me` stay as written (resolved when applied). Unknown names are kept (4-R4). Ignores
+     * keys that aren't fields (sort, page…). 4-R3: `watching=true` is `watcher: [me]`; `watching=false` stays as is.
+     *
+     * @throws ValidationException naming the field and the forms it takes
+     */
+    public function normalize(array $input, User $viewer): array
+    {
+        $errors = [];
+        $filter = [];
+        $watching = isset($input['watching']) && $input['watching'] !== '' ? self::bool($input['watching']) : null;
+        if (isset($input['watching']) && $input['watching'] !== '' && $watching === null) {
+            $errors['watching'] = self::error('watching', $input['watching']);
+        }
+
+        foreach (self::FIELDS as $field) {
+            $value = $input[$field] ?? null;
+            if ($error = self::error($field, $value)) {
+                $errors[$field] = $error;
+
+                continue;
+            }
+            $value = $this->canonical($field, $value);
+            if ($field === 'watcher' && $watching) {
+                $value = array_values(array_unique([...($value ?? []), 'me']));
+            }
+            if ($value !== null && $value !== []) {
+                $filter[$field] = $value;
+            }
+        }
+
+        if ($errors) {
+            throw ValidationException::withMessages($errors);
+        }
+
+        return $watching === false ? [...$filter, 'watching' => false] : $filter;
+    }
+
+    /** Narrow $query (issues) to $filter (normalize()'s shape). Linked, parent and epic issues count only when $viewer can see them. */
+    public function apply(Builder $query, array $filter, User $viewer): Builder
+    {
+        $f = $filter;
+        $ids = fn (array $users) => $this->userIds($users, $viewer);
+        $activity = fn () => Activity::visibleTo($viewer)->select('issue_id');
+
+        $query
+            ->when($f['project'] ?? null, fn ($q, $v) => $q->whereIn('issues.project_id', Project::whereIn('key', $v)->select('id')))
+            ->when($f['type'] ?? null, fn ($q, $v) => $q->whereIn('issues.type', $v))
+            ->when($f['status'] ?? null, fn ($q, $v) => $q->whereIn('issues.status_id', Status::whereIn('name', $v)->select('id')))
+            ->when($f['category'] ?? null, fn ($q, $v) => $q->whereIn('issues.status_id', Status::whereIn('category', $v)->select('id')))
+            ->when($f['resolution'] ?? null, fn ($q, $v) => $q->whereIn('issues.resolution', $v))
+            ->when($f['priority'] ?? null, fn ($q, $v) => $q->whereIn('issues.priority', $v))
+            ->when($f['label'] ?? null, fn ($q, $v) => $q->whereHas('labels', fn ($l) => $l->whereIn('name', $v)))
+            ->when($f['assignee'] ?? null, fn ($q, $v) => $q->where(fn ($w) => $w->whereIn('issues.assignee_id', $ids($v))
+                ->when(in_array('unassigned', $v, true), fn ($w) => $w->orWhereNull('issues.assignee_id'))))
+            ->when($f['reporter'] ?? null, fn ($q, $v) => $q->whereIn('issues.reporter_id', $ids($v)))
+            ->when($f['watcher'] ?? null, fn ($q, $v) => $q->whereIn('issues.id', IssueWatcher::whereIn('user_id', $ids($v))->select('issue_id')))
+            ->when(($f['watching'] ?? null) === false, fn ($q) => $q->whereNotIn('issues.id', IssueWatcher::where('user_id', $viewer->id)->select('issue_id')))
+            // A mention in a deleted comment doesn't count.
+            ->when($f['mentioned'] ?? null, fn ($q, $v) => $q->whereIn('issues.id', Mention::whereIn('mentioned_user_id', $ids($v))
+                ->where(fn ($m) => $m->whereNull('comment_id')->orWhereIn('comment_id', Comment::select('id')))->select('issue_id')));
+
+        foreach (self::DATES as $field => $column) {
+            $query->when($f[$field] ?? null, fn ($q, $range) => $q
+                ->when($range['from'] ?? null, fn ($q, $from) => $q->where("issues.{$column}", '>=', self::date($from)->toDateString()))
+                ->when($range['to'] ?? null, fn ($q, $to) => $q->where("issues.{$column}", '<', self::date($to)->addDay()->toDateString())));
+        }
+
+        $today = today()->toDateString();
+
+        return $query
+            ->when(isset($f['overdue']), fn ($q) => $f['overdue']
+                ? $q->open()->where('issues.due_date', '<', $today)
+                : $q->where(fn ($w) => $w->whereNull('issues.due_date')->orWhere('issues.due_date', '>=', $today)
+                    ->orWhereIn('issues.status_id', Status::where('category', StatusCategory::Done)->select('id'))))
+            ->when($f['sprint'] ?? null, fn ($q, $v) => $q->where(fn ($w) => $w
+                ->when(in_array('current', $v, true), fn ($w) => $w->orWhereIn('issues.sprint_id', Sprint::where('state', SprintState::Active)->select('id')))
+                ->when(in_array('open', $v, true), fn ($w) => $w->orWhereIn('issues.sprint_id', Sprint::where('state', '!=', SprintState::Completed)->select('id')))
+                ->when(in_array('backlog', $v, true), fn ($w) => $w->orWhereNull('issues.sprint_id'))
+                ->when(array_diff($v, ['current', 'open', 'backlog']), fn ($w, $names) => $w->orWhereIn('issues.sprint_id', Sprint::whereIn('name', $names)->select('id')))))
+            ->when($f['parent'] ?? null, fn ($q, $v) => $q->whereIn('issues.parent_id', $this->keyed($v, $viewer)))
+            ->when($f['epic'] ?? null, fn ($q, $v) => $q->whereIn('issues.epic_id', $this->keyed($v, $viewer)))
+            ->when(isset($f['estimate']['min']), fn ($q) => $q->where('issues.story_points', '>=', $f['estimate']['min']))
+            ->when(isset($f['estimate']['max']), fn ($q) => $q->where('issues.story_points', '<=', $f['estimate']['max']))
+            ->when(isset($f['blocked']), fn ($q) => $f['blocked']
+                ? $q->whereHas('blockers', fn ($b) => $b->visibleTo($viewer)->open())
+                : $q->whereDoesntHave('blockers', fn ($b) => $b->visibleTo($viewer)->open()))
+            ->when($f['blocked_by'] ?? null, fn ($q, $v) => $q->whereIn('issues.id', IssueLink::where('type', LinkType::Blocks)->whereIn('source_issue_id', $this->keyed($v, $viewer))->select('target_issue_id')))
+            ->when(isset($f['predecessors_open']), fn ($q) => $f['predecessors_open']
+                ? $q->whereHas('predecessors', fn ($p) => $p->visibleTo($viewer)->open())
+                : $q->whereDoesntHave('predecessors', fn ($p) => $p->visibleTo($viewer)->open()))
+            ->when($f['linked_to'] ?? null, fn ($q, $v) => $q->where(fn ($w) => $w
+                ->whereIn('issues.id', IssueLink::whereIn('source_issue_id', $this->keyed($v, $viewer))->select('target_issue_id'))
+                ->orWhereIn('issues.id', IssueLink::whereIn('target_issue_id', $this->keyed($v, $viewer))->select('source_issue_id'))))
+            ->when($f['q'] ?? null, fn ($q, $text) => $this->search($q, $text))
+            ->when(isset($f['changed_by_agent']), fn ($q) => $f['changed_by_agent']
+                ? $q->whereIn('issues.id', $activity()->whereNotNull('agent_id'))
+                : $q->whereNotIn('issues.id', $activity()->whereNotNull('agent_id')))
+            ->when($f['via'] ?? null, fn ($q, $v) => $q->whereIn('issues.id', $activity()->whereIn('via', $v)))
+            ->when($f['by_agent'] ?? null, fn ($q, $v) => $q->whereIn('issues.id', $activity()->whereIn('agent_id', Agent::whereIn('name', $v)->select('id'))));
+    }
+
+    /** 4-R6: with `q` and no explicit sort, best match first (issue score plus its best live comment's score). */
+    public function orderByRelevance(Builder $query, string $text): Builder
+    {
+        $terms = self::terms($text);
+
+        return $terms === '' ? $query : $query->orderByRaw(
+            'MATCH(issues.title, issues.description) AGAINST (? IN BOOLEAN MODE) + COALESCE((SELECT MAX(MATCH(comments.body) AGAINST (? IN BOOLEAN MODE)) FROM comments WHERE comments.issue_id = issues.id AND comments.deleted_at IS NULL), 0) DESC',
+            [$terms, $terms],
+        );
+    }
+
+    /** The model as JSON Schema (MCP's `filter` parameter; the plain-English search tool). */
+    public static function schema(): array
+    {
+        $list = fn (string $description, ?array $enum = null) => [
+            'description' => $description.' One value or a list of up to '.self::MAX_VALUES.' (any of them).',
+            'anyOf' => [$one = ['type' => 'string', ...($enum ? ['enum' => $enum] : [])], ['type' => 'array', 'items' => $one, 'maxItems' => self::MAX_VALUES]],
+        ];
+        $range = fn (string $description) => [
+            'type' => 'object', 'additionalProperties' => false,
+            'description' => $description.' {from, to}, each YYYY-MM-DD or relative: today, -7d, +3d, -2w (UTC).',
+            'properties' => ['from' => ['type' => 'string'], 'to' => ['type' => 'string']],
+        ];
+        $bool = fn (string $description) => ['type' => 'boolean', 'description' => $description];
+
+        return [
+            'type' => 'object',
+            'additionalProperties' => false,
+            'properties' => [
+                'project' => $list('Project key.'),
+                'type' => $list('Issue type.', IssueType::values()),
+                'status' => $list('Status name.'),
+                'category' => $list('Status category.', StatusCategory::values()),
+                'resolution' => $list('Resolution.', Resolution::values()),
+                'priority' => $list('Priority.', IssuePriority::values()),
+                'label' => $list('Label name.'),
+                'assignee' => $list('Member email, "me" or "unassigned".'),
+                'reporter' => $list('Member email or "me".'),
+                'watcher' => $list('Member email or "me".'),
+                'mentioned' => $list('Member email or "me": mentioned in the description or a comment.'),
+                'created' => $range('Created between.'),
+                'updated' => $range('Last updated between.'),
+                'resolved' => $range('Resolved between.'),
+                'due' => $range('Due between.'),
+                'start' => $range('Starts between.'),
+                'overdue' => $bool('true: open and due before today; false: the rest.'),
+                'sprint' => $list('"current" (the active sprint), "open" (planned or active), "backlog", or a sprint name.'),
+                'parent' => $list('Parent issue key: its subtasks.'),
+                'epic' => $list('Epic key: its issues.'),
+                'estimate' => [
+                    'type' => 'object', 'additionalProperties' => false, 'description' => 'Story points {min, max}, inclusive.',
+                    'properties' => ['min' => ['type' => 'number', 'minimum' => 0], 'max' => ['type' => 'number', 'minimum' => 0]],
+                ],
+                'blocked' => $bool('true: has an unresolved blocker you can see; false: hasn\'t.'),
+                'blocked_by' => $list('Issue key: the issues it blocks.'),
+                'predecessors_open' => $bool('true: follows an issue you can see that isn\'t resolved; false: doesn\'t.'),
+                'linked_to' => $list('Issue key: issues linked to it either way, any link type.'),
+                'q' => ['type' => 'string', 'maxLength' => 100, 'description' => 'Text in the title, description or comments (words match as prefixes), or an issue key like WEB-12.'],
+                'changed_by_agent' => $bool('true: an agent changed it at least once; false: never.'),
+                'via' => $list('Changed at least once via.', self::VIA),
+                'by_agent' => $list('Agent name: changed at least once by that agent.'),
+            ],
+        ];
+    }
+
+    /** List fields => the forms they take (for the 422 message), or their allowed values. */
+    private static function lists(): array
+    {
+        $person = 'an email or me';
+        $key = 'an issue key like WEB-12';
+
+        return [
+            'project' => 'a project key', 'type' => IssueType::values(), 'status' => 'a status name', 'category' => StatusCategory::values(),
+            'resolution' => Resolution::values(), 'priority' => IssuePriority::values(), 'label' => 'a label name',
+            'assignee' => 'an email, me or unassigned', 'reporter' => $person, 'watcher' => $person, 'mentioned' => $person,
+            'sprint' => 'current, open, backlog or a sprint name', 'parent' => $key, 'epic' => $key, 'blocked_by' => $key, 'linked_to' => $key,
+            'via' => self::VIA, 'by_agent' => 'an agent name',
+        ];
+    }
+
+    /** Review Focus 3: why $value isn't a valid $field filter (naming the forms it takes), or null. */
+    public static function error(string $field, mixed $value): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+        if ($forms = self::lists()[$field] ?? null) {
+            $values = is_array($value) ? $value : [$value];
+            $shaped = array_is_list($values) && count($values) <= self::MAX_VALUES
+                && collect($values)->every(fn ($v) => $v === null || (is_string($v) && mb_strlen($v) <= 255));
+            if (is_array($forms)) {
+                return $shaped && collect($values)->every(fn ($v) => $v === null || $v === '' || in_array($v, $forms, true))
+                    ? null : "The {$field} filter must be one of: ".implode(', ', $forms).'.';
+            }
+
+            return $shaped ? null : "The {$field} filter takes {$forms}, or a list of up to ".self::MAX_VALUES.' of them.';
+        }
+        if (isset(self::DATES[$field])) {
+            return self::bounds($value, ['from', 'to'], fn ($v) => is_string($v) && self::date($v) !== null)
+                ? null : "The {$field} filter takes {from, to} with dates as YYYY-MM-DD or relative days like today, -7d, +3d or -2w.";
+        }
+        if ($field === 'estimate') {
+            return self::bounds($value, ['min', 'max'], fn ($v) => is_numeric($v) && $v >= 0)
+                ? null : 'The estimate filter takes {min, max} with numbers of 0 or more.';
+        }
+        if (in_array($field, [...self::BOOLEANS, 'watching'], true)) {
+            return self::bool($value) === null ? "The {$field} filter must be true or false." : null;
+        }
+        if ($field === 'q') {
+            return is_string($value) && mb_strlen($value) <= 100 ? null : 'The q filter takes text of up to 100 characters.';
+        }
+
+        return null;
+    }
+
+    /** {a?, b?} with only those keys, each empty or passing $valid. */
+    private static function bounds(mixed $value, array $keys, \Closure $valid): bool
+    {
+        return is_array($value) && ! array_diff_key($value, array_flip($keys))
+            && collect($value)->every(fn ($v) => $v === null || $v === '' || $valid($v));
+    }
+
+    private function canonical(string $field, mixed $value): mixed
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+        if (isset(self::lists()[$field])) {
+            $values = collect(is_array($value) ? $value : [$value])->map(fn ($v) => trim((string) $v))->filter(fn ($v) => $v !== '')
+                ->map(fn ($v) => match (true) {
+                    in_array($field, ['project', 'parent', 'epic', 'blocked_by', 'linked_to'], true) => strtoupper($v),
+                    in_array(strtolower($v), ['me', 'unassigned'], true) && in_array($field, ['assignee', 'reporter', 'watcher', 'mentioned'], true) => strtolower($v),
+                    $field === 'sprint' && in_array(strtolower($v), ['current', 'open', 'backlog', 'active'], true) => strtolower($v) === 'active' ? 'current' : strtolower($v),
+                    default => $v,
+                });
+
+            return $values->unique()->values()->all();
+        }
+        if (isset(self::DATES[$field]) || $field === 'estimate') {
+            $keys = $field === 'estimate' ? ['min', 'max'] : ['from', 'to'];
+
+            return collect($keys)->mapWithKeys(fn ($k) => [$k => $value[$k] ?? null])->filter(fn ($v) => $v !== null && $v !== '')
+                ->map(fn ($v) => $field === 'estimate' ? $v + 0 : strtolower($v))->all();
+        }
+        if ($field === 'q') {
+            return ($text = trim($value)) === '' ? null : $text;
+        }
+
+        return self::bool($value);
+    }
+
+    private static function bool(mixed $value): ?bool
+    {
+        return match (true) {
+            in_array($value, [true, 1, '1', 'true'], true) => true,
+            in_array($value, [false, 0, '0', 'false'], true) => false,
+            default => null,
+        };
+    }
+
+    /** "2026-11-01", "today", "-7d", "+3d", "-2w" as a UTC day; null when it's none of those. */
+    private static function date(string $value): ?CarbonImmutable
+    {
+        $value = strtolower(trim($value));
+        if ($value === 'today') {
+            return CarbonImmutable::today();
+        }
+        if (preg_match('/^([+-])(\d{1,4})([dw])$/', $value, $m)) {
+            return CarbonImmutable::today()->addDays(($m[1] === '-' ? -1 : 1) * (int) $m[2] * ($m[3] === 'w' ? 7 : 1));
+        }
+        if (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $value, $m) && checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
+            return CarbonImmutable::createFromFormat('!Y-m-d', $value);
+        }
+
+        return null;
+    }
+
+    /** Ids of the users named by email, plus $viewer for "me". */
+    private function userIds(array $values, User $viewer): Builder
+    {
+        return User::select('id')->where(fn ($u) => $u->whereIn('email', $values)
+            ->when(in_array('me', $values, true), fn ($u) => $u->orWhere('id', $viewer->id)));
+    }
+
+    /** Ids of the live issues with these keys that $viewer can see; unknown and hidden keys match nothing. */
+    private function keyed(array $keys, User $viewer): Builder
+    {
+        $parsed = collect($keys)->map(fn ($k) => preg_match(self::KEY, $k, $m) ? [strtoupper($m[1]), (int) $m[2]] : null)->filter();
+
+        return Issue::visibleTo($viewer)->select('issues.id')->where(fn ($w) => $parsed->isEmpty()
+            ? $w->whereRaw('1 = 0')
+            : $parsed->each(fn ($k) => $w->orWhere(fn ($o) => $o->where('issues.number', $k[1])->whereIn('issues.project_id', Project::where('key', $k[0])->select('id')))));
+    }
+
+    /** 4-R6: the key, OR the title contains the text, OR full-text in title/description, OR full-text in a live comment. */
+    private function search(Builder $query, string $text): Builder
+    {
+        $terms = self::terms($text);
+
+        return $query->where(fn ($w) => $w
+            ->when(preg_match(self::KEY, $text, $m), fn ($w) => $w->orWhere(fn ($k) => $k->where('issues.number', $m[2])->whereIn('issues.project_id', Project::where('key', strtoupper($m[1]))->select('id'))))
+            ->orWhere('issues.title', 'like', '%'.addcslashes($text, '%_\\').'%')
+            ->when($terms !== '', fn ($w) => $w
+                ->orWhereRaw('MATCH(issues.title, issues.description) AGAINST (? IN BOOLEAN MODE)', [$terms])
+                ->orWhereIn('issues.id', Comment::whereRaw('MATCH(body) AGAINST (? IN BOOLEAN MODE)', [$terms])->select('issue_id'))));
+    }
+
+    /** BOOLEAN MODE terms: operators stripped, then every word of 3+ characters (stopwords aside) required as a prefix ("+word*"). */
+    private static function terms(string $text): string
+    {
+        $words = preg_split('/\s+/u', preg_replace('/[+\-<>()~*"@]+/', ' ', $text), -1, PREG_SPLIT_NO_EMPTY);
+
+        return collect($words)->filter(fn ($w) => mb_strlen($w) >= 3 && ! in_array(mb_strtolower($w), self::STOPWORDS, true))->map(fn ($w) => "+{$w}*")->implode(' ');
+    }
+}

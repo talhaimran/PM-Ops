@@ -14,7 +14,6 @@ use App\Models\Activity;
 use App\Models\Column;
 use App\Models\Issue;
 use App\Models\IssueLink;
-use App\Models\IssueWatcher;
 use App\Models\Project;
 use App\Models\Status;
 use App\Models\User;
@@ -41,6 +40,7 @@ class IssueService
         private LinkService $links,
         private WatcherService $watchers,
         private MentionService $mentions,
+        private FilterService $filters,
     ) {}
 
     /**
@@ -560,41 +560,10 @@ class IssueService
     /** Sort keys accepted by sort(); prefix with "-" for descending. */
     public const SORTS = ['key', 'title', 'type', 'priority', 'status', 'assignee', 'story_points', 'due_date', 'created', 'updated'];
 
-    /**
-     * Apply board/list/search filters: assignee (email or "unassigned"), type, priority, label (name),
-     * sprint (name, "active" or "backlog"), category (to_do, in_progress, done), resolution, q (title text, or an issue key such as WEB-12),
-     * watching (true: issues $viewer watches; false: the rest), blocked (true: an unresolved blocker; false: none) and blocked_by (an issue key: the issues it blocks). Blockers
-     * count only when $viewer can see them (2-D2).
-     */
+    /** Apply the filter model (FilterService; old flat params too, 4-R3) to $query for $viewer. */
     public function filter(Builder $query, array $filters, User $viewer): Builder
     {
-        $blocker = fn ($q) => $q->visibleTo($viewer);
-        $watched = fn () => IssueWatcher::where('user_id', $viewer->id)->select('issue_id');
-
-        return $query
-            ->when(isset($filters['blocked']) && $filters['blocked'] !== '', fn ($q) => filter_var($filters['blocked'], FILTER_VALIDATE_BOOL)
-                ? $q->whereHas('blockers', fn ($b) => $blocker($b)->open())
-                : $q->whereDoesntHave('blockers', fn ($b) => $blocker($b)->open()))
-            ->when(isset($filters['watching']) && $filters['watching'] !== '', fn ($q) => filter_var($filters['watching'], FILTER_VALIDATE_BOOL) ? $q->whereIn('issues.id', $watched()) : $q->whereNotIn('issues.id', $watched()))
-            ->when($filters['blocked_by'] ?? null, fn ($q, $key) => preg_match('/^([A-Za-z][A-Za-z0-9]{1,9})-(\d+)$/', trim($key), $m)
-                ? $q->whereHas('blockers', fn ($b) => $blocker($b)->where($b->qualifyColumn('number'), $m[2])->whereHas('project', fn ($p) => $p->where('key', strtoupper($m[1]))))
-                : $q->whereRaw('1 = 0'))
-            ->when($filters['assignee'] ?? null, fn ($q, $assignee) => strtolower($assignee) === 'unassigned'
-                ? $q->whereNull('assignee_id')
-                : $q->whereHas('assignee', fn ($u) => $u->where('email', $assignee)))
-            ->when($filters['type'] ?? null, fn ($q, $type) => $q->where('type', $type))
-            ->when($filters['priority'] ?? null, fn ($q, $priority) => $q->where('priority', $priority))
-            ->when($filters['category'] ?? null, fn ($q, $category) => $q->whereHas('status', fn ($s) => $s->where('category', $category)))
-            ->when($filters['resolution'] ?? null, fn ($q, $resolution) => $q->where('resolution', $resolution))
-            ->when($filters['sprint'] ?? null, fn ($q, $sprint) => match (strtolower($sprint)) {
-                'backlog' => $q->whereNull('sprint_id'),
-                'active' => $q->whereHas('sprint', fn ($s) => $s->where('state', SprintState::Active->value)),
-                default => $q->whereHas('sprint', fn ($s) => $s->where('name', $sprint)),
-            })
-            ->when($filters['label'] ?? null, fn ($q, $label) => $q->whereHas('labels', fn ($l) => $l->where('name', $label)))
-            ->when(trim($filters['q'] ?? ''), fn ($q, $search) => preg_match('/^([A-Za-z][A-Za-z0-9]{1,9})-(\d+)$/', $search, $m)
-                ? $q->where('number', $m[2])->whereHas('project', fn ($p) => $p->where('key', $m[1]))
-                : $q->where('title', 'like', '%'.addcslashes($search, '%_\\').'%'));
+        return $this->filters->apply($query, $this->filters->normalize($filters, $viewer), $viewer);
     }
 
     /**
@@ -609,7 +578,14 @@ class IssueService
 
         [$perPage, $page] = Pagination::resolve($params['cursor'] ?? null, $params['per_page'] ?? null, $params['page'] ?? null, max: $params['max_per_page'] ?? 100);
 
-        return $this->sort($this->filter($query, $params, $user), $params['sort'] ?? null)
+        $filter = $this->filters->normalize($params, $user);
+        $this->filters->apply($query, $filter, $user);
+        // 4-R6: text search with no chosen sort ranks by relevance, then newest.
+        if (empty($params['sort']) && isset($filter['q'])) {
+            $this->filters->orderByRelevance($query, $filter['q']);
+        }
+
+        return $this->sort($query, $params['sort'] ?? null)
             ->withBlocked($user)
             ->with(self::DISPLAY)
             ->paginate($perPage, page: $page);

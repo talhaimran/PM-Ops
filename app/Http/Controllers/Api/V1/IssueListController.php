@@ -7,6 +7,7 @@ use App\Http\Requests\Board\BoardFilterRequest;
 use App\Http\Requests\Lists\IssueListRequest;
 use App\Http\Resources\IssueResource;
 use App\Services\DashboardService;
+use App\Services\FilterService;
 use App\Services\IssueService;
 use App\Services\Pagination;
 use App\Services\ProjectService;
@@ -18,13 +19,14 @@ use Illuminate\Support\Arr;
 
 class IssueListController extends Controller
 {
-    public function __construct(private ProjectService $projects, private IssueService $issues, private DashboardService $dashboard) {}
+    public function __construct(private ProjectService $projects, private IssueService $issues, private DashboardService $dashboard, private FilterService $filters) {}
 
     /**
      * List a project's issues (epics included), paginated.
      *
-     * Filters: assignee (email or "unassigned"), type, priority, label, sprint (name, "active" or "backlog"), category (`to_do`, `in_progress`, `done`), resolution, q,
-     * `blocked` (true: has an unresolved blocker you can see; false: hasn't), `blocked_by` (an issue key: the issues it blocks). Each issue carries `blocked`.
+     * Filters (spec 7.12): the filter model's fields as query params, e.g. `assignee[]=me&assignee[]=unassigned`, `created[from]=-7d`,
+     * `sprint=current`, `blocked=true`, `linked_to=WEB-4`, `q` (title, description and comments; ranked by relevance without a `sort`).
+     * Several values in a field are OR, fields are AND; `meta.filter` is the normalized filter used. Each issue carries `blocked`.
      * Pass `cursor` (the previous `meta.next_cursor`) instead of `page` to walk the list; `fields` (comma-separated keys) trims each issue, `key` stays.
      * `sort`: key, title, type, priority, status, assignee, story_points, due_date, created, updated; prefix "-" for descending (default -key).
      */
@@ -38,7 +40,9 @@ class IssueListController extends Controller
     /** Search issues across all your projects (or one, with `project`). Same filters and sorts as the project list; `q` also matches keys like WEB-12. */
     public function search(IssueListRequest $request): AnonymousResourceCollection
     {
-        $project = $request->validated('project') ? $this->projects->resolve($request->user(), $request->validated('project')) : null;
+        // One project key scopes the search as before (404 if unknown); a list of keys is a filter.
+        $key = $request->validated('project');
+        $project = is_string($key) ? $this->projects->resolve($request->user(), $key) : null;
 
         return $this->listed($request, $this->issues->list($request->user(), $project, $request->validated()));
     }
@@ -56,6 +60,7 @@ class IssueListController extends Controller
     {
         $collection = Pagination::collection(IssueResource::class, $page);
         $collection->collection->each->fields($request->validated('fields'));
+        $collection->additional['meta']['filter'] = (object) $this->filters->normalize($request->validated(), $request->user());
 
         return $collection;
     }

@@ -103,9 +103,11 @@ test('an issue\'s links, Blocked flag, filters, warnings and activity never show
     $this->getJson('/api/v1/issues/WEB-1')->assertJsonPath('data.blocked', true);
 
     apiAs($this->member);
-    foreach ([[GetIssue::class, ['issue' => 'WEB-1']], [GetIssue::class, ['issue' => 'WEB-2']], [GetIssueActivity::class, ['issue' => 'WEB-1']], [SearchIssues::class, ['blocked_by' => 'OPS-1']]] as [$tool, $args]) {
+    foreach ([[GetIssue::class, ['issue' => 'WEB-1']], [GetIssue::class, ['issue' => 'WEB-2']], [GetIssueActivity::class, ['issue' => 'WEB-1']]] as [$tool, $args]) {
         PmServer::tool($tool, $args)->assertOk()->assertDontSee('OPS-1')->assertDontSee('Hidden ops work');
     }
+    // 4-R9: the filter used echoes the caller's own key; nothing matches.
+    PmServer::tool(SearchIssues::class, ['blocked_by' => 'OPS-1'])->assertOk()->assertSee(['Showing 0 of 0', '"data":[]', '"filter":{"blocked_by":["OPS-1"]}'])->assertDontSee('Hidden ops work');
 
     foreach (['/issues/WEB-1', '/issues/WEB-2', '/projects/WEB/issues', '/projects/WEB', '/dashboard', '/projects/WEB/issues?issue=WEB-2'] as $path) {
         $props = json_encode($this->actingAs($this->member)->get(w($path))->assertOk()->viewData('page')['props']);
