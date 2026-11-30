@@ -19,7 +19,7 @@ class IssueExportController extends Controller
     {
         $user = $request->user();
         $cap = max(1, (int) config('pm.export_limit'));
-        $query = $this->issues->query($user, null, array_filter($request->validated()));
+        $query = $this->issues->query($user, null, array_filter($request->validated(), fn ($v) => $v !== null && $v !== ''));
         $total = (clone $query)->reorder()->count();
 
         return response()->streamDownload(function () use ($query, $cap) {

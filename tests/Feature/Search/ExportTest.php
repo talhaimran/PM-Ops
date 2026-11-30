@@ -4,6 +4,7 @@ use App\Enums\ProjectRole;
 use App\Models\Issue;
 use App\Models\User;
 use App\Services\IssueService;
+use App\Services\LinkService;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 // 4-R19, Review Focus 4: GET /{workspace}/issues/export.csv, the lists' columns for the current filter and sort.
@@ -90,3 +91,47 @@ test('a formula in an assignee name is quoted too', function () {
 test('guests are sent to sign in', function () {
     $this->get(w('/issues/export.csv'))->assertRedirect();
 });
+
+test('line feeds and full-width formula characters are quoted too', function () {
+    foreach (["\n=1+1", '＝1+1', '＋1', '－1', '＠SUM(1)'] as $title) {
+        makeIssue($this->web, $this->admin, ['title' => $title]);
+    }
+
+    $csv = $this->actingAs($this->me)->get(w('/issues/export.csv?sort=key'))->streamedContent();
+    $rows = array_map(fn ($r) => $r[1], array_slice(str_getcsv_all($csv), 1));
+
+    expect($rows)->toBe(["'\n=1+1", "'＝1+1", "'＋1", "'－1", "'＠SUM(1)"]);
+});
+
+function str_getcsv_all(string $csv): array
+{
+    $h = fopen('php://memory', 'w+');
+    fwrite($h, $csv);
+    rewind($h);
+    $rows = [];
+    while (($row = fgetcsv($h, escape: '')) !== false) {
+        $rows[] = $row;
+    }
+
+    return $rows;
+}
+
+test('the 11th export in a minute is refused', function () {
+    foreach (range(1, 10) as $i) {
+        $this->actingAs($this->me)->get(w('/issues/export.csv'))->assertOk();
+    }
+
+    $this->actingAs($this->me)->get(w('/issues/export.csv'))->assertStatus(429);
+});
+
+test('blocked=0 and overdue=0 filter the list and the export alike', function (string $param) {
+    $blocker = makeIssue($this->web, $this->admin, ['title' => 'Blocker', 'due_date' => '2020-01-01']);
+    $blocked = makeIssue($this->web, $this->admin, ['title' => 'Blocked']);
+    app(LinkService::class)->link($blocker->load('project'), 'blocks', $blocked->load('project'), $this->admin);
+
+    $list = collect($this->actingAs($this->me)->get(w("/projects/WEB/issues?{$param}=0"))->viewData('page')['props']['issues']['data'])->pluck('key')->sort()->values()->all();
+    $export = collect(($this->export)("?project=WEB&{$param}=0")[1])->skip(1)->pluck(0)->sort()->values()->all();
+    $all = collect(($this->export)('?project=WEB')[1])->skip(1)->pluck(0)->sort()->values()->all();
+
+    expect($list)->toBe($export)->and($list)->not->toBe($all);
+})->with(['blocked', 'overdue']);

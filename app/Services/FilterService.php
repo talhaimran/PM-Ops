@@ -47,7 +47,7 @@ class FilterService
 
     public const MAX_VALUES = 20;
 
-    /** The most values of one kind `options()` lists. */
+    /** The most values of one kind `options()` lists. shortcut: the filter bar lists at most 200 values per field, add type-to-search choices when a workspace outgrows it */
     public const OPTION_LIMIT = 200;
 
     /** Date field => column; "today" is UTC (4-R5). shortcut: UTC days, switch to the viewer's timezone when users get one. */

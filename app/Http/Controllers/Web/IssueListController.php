@@ -34,7 +34,7 @@ class IssueListController extends Controller
     public function index(IssueListRequest $request, Project $project): Response
     {
         Gate::authorize('view', $project);
-        $params = array_filter($request->validated());
+        $params = array_filter($request->validated(), fn ($v) => $v !== null && $v !== '');
 
         return Inertia::render('Projects/Issues', [
             'peek' => $this->peek($request),
@@ -51,7 +51,7 @@ class IssueListController extends Controller
 
     public function search(IssueListRequest $request): Response|RedirectResponse
     {
-        $params = array_filter($request->validated());
+        $params = array_filter($request->validated(), fn ($v) => $v !== null && $v !== '');
         $q = trim($params['q'] ?? '');
 
         // An exact key the user can see goes straight to the issue.
