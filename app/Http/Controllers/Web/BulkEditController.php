@@ -30,13 +30,13 @@ class BulkEditController extends Controller
             'message' => $this->message($changes, count($result['applied'])),
             'method' => 'post',
             'url' => route('bulk-edit.undo'),
-            'data' => $result['undo'],
+            'data' => ['token' => $result['undo']],
         ]) : $back;
     }
 
     public function undo(BulkEditRequest $request): RedirectResponse
     {
-        $result = $this->bulk->undo($request->user(), $request->validated());
+        $result = $this->bulk->undo($request->user(), $request->validated('token'));
         if (! $result['skipped']) {
             return back();
         }

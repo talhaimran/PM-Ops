@@ -65,11 +65,18 @@ export default function Search({
                 )}
                 <BulkEditBar selected={selected} all={all} total={issues.meta.total} filter={filter} options={filter_options} onClear={clear}>
                     {/* "Ask agent" still needs a provider and Mode C (B-R10); selecting doesn't. */}
-                    {ask && !all && !asking && selected.length <= MAX_ASK && (
-                        <SecondaryButton onClick={() => setAsking(true)} className="!h-control-h-sm">
-                            <Bot className="mr-1.5 h-4 w-4" aria-hidden="true" />
-                            Ask agent
-                        </SecondaryButton>
+                    {ask && !asking && (
+                        <>
+                            <SecondaryButton onClick={() => setAsking(true)} disabled={all || selected.length > MAX_ASK} aria-describedby="ask-limit" className="!h-control-h-sm">
+                                <Bot className="mr-1.5 h-4 w-4" aria-hidden="true" />
+                                Ask agent
+                            </SecondaryButton>
+                            {(all || selected.length > MAX_ASK) && (
+                                <span id="ask-limit" className="text-sm text-muted">
+                                    Ask agent works on up to {MAX_ASK} issues
+                                </span>
+                            )}
+                        </>
                     )}
                 </BulkEditBar>
                 {ask && asking && selected.length > 0 && (

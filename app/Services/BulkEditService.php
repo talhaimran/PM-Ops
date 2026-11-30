@@ -9,8 +9,10 @@ use App\Models\Issue;
 use App\Models\Project;
 use App\Models\Status;
 use App\Models\User;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -25,7 +27,7 @@ class BulkEditService
     /** Change => the issue field it writes (UndoService::forUpdate's names). */
     private const FIELDS = ['assignee' => 'assignee', 'status' => 'status', 'priority' => 'priority', 'labels_add' => 'labels', 'labels_remove' => 'labels', 'sprint' => 'sprint', 'estimate' => 'story_points'];
 
-    public function __construct(private IssueService $issues, private UndoService $undo, private LinkService $links, private StatusService $statuses) {}
+    public function __construct(private IssueService $issues, private UndoService $undo, private LinkService $links, private StatusService $statuses, private CurrentWorkspace $current) {}
 
     /** 4-D2: the most issues one bulk edit takes. */
     public static function limit(): int
@@ -70,10 +72,11 @@ class BulkEditService
 
     /**
      * The keys and versions preview() gave (the filter is never run again). Without $confirm, any 2-D4 warning names every
-     * warned issue and nothing is saved. A stale issue is skipped. `undo` is the batch's Undo data (empty when nothing changed).
+     * warned issue and nothing is saved. A stale issue is skipped. `undo` is the batch's Undo as an encrypted token bound to
+     * $user and the workspace (null when nothing changed), so the Undo route can't be used as a general bulk update.
      *
      * @param  list<array{key: string, version: int}>  $items
-     * @return array{applied: list<string>, skipped: list<array{key: string, reason: string}>, undo: array}
+     * @return array{applied: list<string>, skipped: list<array{key: string, reason: string}>, undo: ?string}
      */
     public function apply(User $user, array $items, array $changes, bool $confirm): array
     {
@@ -83,8 +86,15 @@ class BulkEditService
         $found = $this->keyed($user, array_column($items, 'key'))->with(['project', 'status', 'labels'])->get()->keyBy(fn (Issue $i) => $i->key);
         $check = $this->checker($user, $changes);
 
+        if (! empty($changes['delete'])) {
+            // Sub-tasks first, so each gets its own delete (and restore) rather than going with its parent.
+            usort($items, fn ($a, $b) => (int) ! ($found[strtoupper($a['key'])]->parent_id ?? null) <=> (int) ! ($found[strtoupper($b['key'])]->parent_id ?? null));
+        }
         if (! $confirm && isset($changes['status'])) {
-            $warned = $found->map(fn (Issue $issue) => ($c = $check($issue)) && ! $c[0] && $c[1] ? $this->links->warnings($issue, $c[1], $user) : [])->flatten();
+            // Only issues still at their previewed version: a stale one is skipped below, not named.
+            $versions = collect($items)->mapWithKeys(fn ($i) => [strtoupper($i['key']) => (int) $i['version']]);
+            $warned = $found->filter(fn (Issue $issue, string $key) => $issue->version === $versions[$key])
+                ->map(fn (Issue $issue) => ($c = $check($issue)) && ! $c[0] && $c[1] ? $this->links->warnings($issue, $c[1], $user) : [])->flatten();
             if ($warned->isNotEmpty()) {
                 throw ValidationException::withMessages(['confirm' => $warned->implode(' ')]);
             }
@@ -108,28 +118,41 @@ class BulkEditService
             }
         });
 
-        return ['applied' => $applied, 'skipped' => $skipped, 'undo' => $undo['items'] || $undo['restore'] ? $undo : []];
+        $token = $undo['items'] || $undo['restore'] ? Crypt::encrypt(['user_id' => $user->id, 'workspace_id' => $this->current->id(), ...$undo]) : null;
+
+        return ['applied' => $applied, 'skipped' => $skipped, 'undo' => $token];
     }
 
     /**
      * 4-R17: in reverse, each issue back to its data (as an Undo: no 2-D4 confirm, no date shift), and deleted ones restored.
      * An issue changed since is skipped.
      *
-     * @param  array{items?: list<array{key: string, version: int, data: array}>, restore?: list<string>}  $undo
+     * @param  string  $token  apply()'s `undo`; refused unless made for $user in this workspace
      * @return array{applied: list<string>, skipped: list<array{key: string, reason: string}>}
      */
-    public function undo(User $user, array $undo): array
+    public function undo(User $user, string $token): array
     {
+        try {
+            $undo = Crypt::decrypt($token);
+        } catch (DecryptException) {
+            $undo = null;
+        }
+        if (! is_array($undo) || ($undo['user_id'] ?? null) !== $user->id || ($undo['workspace_id'] ?? null) !== $this->current->id()) {
+            throw ValidationException::withMessages(['undo' => "This Undo can't be used any more."]);
+        }
+        if (count($undo['items'] ?? []) + count($undo['restore'] ?? []) > self::limit()) {
+            throw ValidationException::withMessages(['undo' => self::tooMany()]);
+        }
         $applied = $skipped = [];
         ProjectChanged::batched(function () use ($user, $undo, &$applied, &$skipped) {
             foreach (array_reverse($undo['restore'] ?? []) as $key) {
                 $stale = "{$key} changed since, so it wasn't undone.";
                 $reason = $this->attempt(function () use ($user, $key, $stale) {
-                    // Restored or purged meanwhile (or hidden now): the same answer.
                     try {
                         $issue = $this->issues->resolveDeleted($user, $key);
                     } catch (ValidationException) {
-                        return $stale;
+                        // Back already (restored with its parent, or by someone else) is done; purged or hidden now reads as changed.
+                        return $this->issues->peek($user, $key) ? null : $stale;
                     }
                     if ($user->cannot('delete', $issue)) {
                         return "You can't restore {$issue->key}.";
@@ -168,6 +191,10 @@ class BulkEditService
             $remove = array_map(Str::lower(...), $changes['labels_remove'] ?? []);
             $data['labels'] = $issue->labels->pluck('name')->reject(fn ($n) => in_array(Str::lower($n), $remove, true))->merge($changes['labels_add'] ?? [])
                 ->unique(fn ($n) => Str::lower($n))->values()->all();
+            if (count($data['labels']) > 20) {
+                // The issue rules' cap (StoreIssueRequest), which the batch Undo would also hit.
+                return "{$issue->key} would have more than 20 labels.";
+            }
         }
         $before = $this->undo->forUpdate($issue, array_values(array_unique(array_intersect_key(self::FIELDS, $changes))), $user);
 

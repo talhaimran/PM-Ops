@@ -13,6 +13,7 @@ use App\Services\IssueService;
 use App\Services\LinkService;
 use App\Services\SprintService;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Validation\ValidationException;
 
 // 4-R15 to 4-R18, Review Focus 1: web bulk edit, previewed, applied per issue, undone as one batch.
 
@@ -172,7 +173,9 @@ test('delete is soft and Undo restores it', function () {
         ->and(Issue::count())->toBe(0)
         ->and(Issue::onlyTrashed()->count())->toBe(2);
     $undo = session('undo');
-    expect($undo['message'])->toBe('Deleted 2 issues')->and($undo['data']['restore'])->toEqualCanonicalizing(['WEB-1', 'WEB-2']);
+    // I2: an opaque token, not the keys and data.
+    expect($undo['message'])->toBe('Deleted 2 issues')->and(array_keys($undo['data']))->toBe(['token'])
+        ->and($undo['data']['token'])->not->toContain('WEB-');
 
     $this->flushSession();
     $this->actingAs($this->ann)->post($undo['url'], $undo['data'])->assertSessionHasNoErrors()->assertSessionMissing('warning');
@@ -232,7 +235,7 @@ test('a Viewer-only selection previews as all skipped and applies nothing', func
 
     // Nor delete, nor undo data sent by hand.
     bulk('apply', ['items' => [['key' => 'DOC-1', 'version' => 1]], 'changes' => ['delete' => true]], $this->ann);
-    $this->actingAs($this->ann)->post(w('/bulk-edit/undo'), ['items' => [['key' => 'DOC-1', 'version' => 1, 'data' => ['priority' => 'high']]]]);
+    $this->actingAs($this->ann)->post(w('/bulk-edit/undo'), ['token' => 'not-a-token']);
     expect(Issue::count())->toBe(2)->and(Issue::where('priority', 'high')->count())->toBe(0);
 });
 
@@ -243,4 +246,120 @@ test('changes are validated: one field at least, delete alone, known priorities'
     bulk('preview', ['keys' => ['WEB-1'], 'changes' => ['delete' => true, 'priority' => 'high']], $this->ann)[0]->assertSessionHasErrors('changes.delete');
     bulk('preview', ['keys' => ['WEB-1'], 'changes' => ['priority' => 'nope']], $this->ann)[0]->assertSessionHasErrors('changes.priority');
     bulk('preview', ['keys' => ['WEB-1'], 'changes' => ['title' => 'x']], $this->ann)[0]->assertSessionHasErrors('changes');
+});
+
+test('I2: Undo takes only the token apply made, for the person and workspace it was made for', function () {
+    makeIssue($this->web, $this->ann, ['title' => 'One']);
+    $service = app(BulkEditService::class);
+    $token = $service->apply($this->ann, [['key' => 'WEB-1', 'version' => 1]], ['priority' => 'high'], false)['undo'];
+
+    // A hand-made payload is not a token.
+    $this->actingAs($this->ann)->from(w('/search'))->post(w('/bulk-edit/undo'), ['items' => [['key' => 'WEB-1', 'version' => 2, 'data' => ['priority' => 'lowest']]]])
+        ->assertSessionHasErrors('token');
+    $this->actingAs($this->ann)->from(w('/search'))->post(w('/bulk-edit/undo'), ['token' => 'forged'])
+        ->assertSessionHasErrors(['undo' => "This Undo can't be used any more."]);
+    // A token made for another workspace.
+    $this->actingAs($this->ann)->from(w('/search'))->post(w('/bulk-edit/undo'), ['token' => encrypt([...decrypt($token), 'workspace_id' => 999999])])
+        ->assertSessionHasErrors(['undo' => "This Undo can't be used any more."]);
+    // Another person's token.
+    $this->actingAs($this->bob)->from(w('/search'))->post(w('/bulk-edit/undo'), ['token' => $token])
+        ->assertSessionHasErrors(['undo' => "This Undo can't be used any more."]);
+    expect(($this->issue)('WEB-1')->priority->value)->toBe('high');
+
+    $this->actingAs($this->ann)->from(w('/search'))->post(w('/bulk-edit/undo'), ['token' => $token])->assertSessionHasNoErrors();
+    expect(($this->issue)('WEB-1')->priority->value)->not->toBe('high');
+});
+
+test('I1 and M1: deleting a parent with its sub-task (parent first) gives each its own entry, and Undo brings both back cleanly', function () {
+    makeIssue($this->web, $this->ann, ['title' => 'Parent']);
+    makeIssue($this->web, $this->ann, ['title' => 'Child', 'parent' => 'WEB-1']);
+    $service = app(BulkEditService::class);
+
+    $result = $service->apply($this->ann, [['key' => 'WEB-1', 'version' => 1], ['key' => 'WEB-2', 'version' => 1]], ['delete' => true], false);
+    expect($result['applied'])->toEqualCanonicalizing(['WEB-1', 'WEB-2'])->and($result['skipped'])->toBe([])
+        ->and(Issue::count())->toBe(0);
+
+    expect($service->undo($this->ann, $result['undo']))->toEqual(['applied' => ['WEB-1', 'WEB-2'], 'skipped' => []])
+        ->and(Issue::count())->toBe(2);
+});
+
+test('I1: a restore that finds its issue live counts as done, and a hidden one still reads as changed', function () {
+    $mia = addMember($this->web, User::factory()->create(['email' => 'mia@example.com']), ProjectRole::Member);
+    addMember($this->ops, $mia, ProjectRole::Member);
+    asWorkspaceMember($mia);
+    makeIssue($this->web, $this->ann, ['title' => 'Parent']);
+    makeIssue($this->web, $this->ann, ['title' => 'Child', 'parent' => 'WEB-1']);
+    makeIssue($this->ops, $this->ann, ['title' => 'Ops']);
+    $service = app(BulkEditService::class);
+    $token = $service->apply($mia, [['key' => 'WEB-1', 'version' => 1], ['key' => 'WEB-2', 'version' => 1], ['key' => 'OPS-1', 'version' => 1]], ['delete' => true], false)['undo'];
+    // Someone restored the parent meanwhile, and OPS went out of mia's sight.
+    app(IssueService::class)->restore(app(IssueService::class)->resolveDeleted($this->ann, 'WEB-1'), $this->ann);
+    $this->ops->members()->detach($mia->id);
+
+    $undo = $service->undo($mia->fresh(), $token);
+
+    expect($undo['applied'])->toEqualCanonicalizing(['WEB-1', 'WEB-2'])
+        ->and($undo['skipped'])->toEqual([['key' => 'OPS-1', 'reason' => "OPS-1 changed since, so it wasn't undone."]])
+        ->and(Issue::where('project_id', $this->web->id)->count())->toBe(2);
+});
+
+test('M2: adding a label past 20 skips that issue', function () {
+    $names = collect(range(1, 21))->map(fn ($i) => "l{$i}");
+    $names->each(fn ($n) => Label::create(['project_id' => $this->web->id, 'name' => $n, 'color' => '#000000']));
+    makeIssue($this->web, $this->ann, ['labels' => $names->take(20)->all()]);
+    makeIssue($this->web, $this->ann);
+
+    $result = app(BulkEditService::class)->apply($this->ann, [['key' => 'WEB-1', 'version' => 1], ['key' => 'WEB-2', 'version' => 1]], ['labels_add' => ['l21']], false);
+
+    expect($result['applied'])->toBe(['WEB-2'])
+        ->and($result['skipped'])->toEqual([['key' => 'WEB-1', 'reason' => 'WEB-1 would have more than 20 labels.']]);
+});
+
+test('M3: Undo counts items and restores together against the cap', function () {
+    config(['pm.bulk_limit' => 2]);
+    foreach (['One', 'Two', 'Three'] as $title) {
+        makeIssue($this->web, $this->ann, ['title' => $title]);
+    }
+    $service = app(BulkEditService::class);
+    $edit = $service->apply($this->ann, [['key' => 'WEB-1', 'version' => 1], ['key' => 'WEB-2', 'version' => 1]], ['priority' => 'high'], false)['undo'];
+    $payload = decrypt($edit);
+    $token = encrypt([...$payload, 'restore' => ['WEB-3']]);
+
+    expect(fn () => $service->undo($this->ann, $token))->toThrow(ValidationException::class, BulkEditService::tooMany());
+});
+
+test('M6: a hidden key and a missing key read the same, in apply and in Undo', function () {
+    $mia = addMember($this->web, User::factory()->create(['email' => 'mia@example.com']), ProjectRole::Member);
+    addMember($this->ops, $mia, ProjectRole::Member);
+    asWorkspaceMember($mia);
+    makeIssue($this->web, $this->ann);
+    makeIssue($this->web, $this->ann);
+    makeIssue($this->ops, $this->ann);
+    $service = app(BulkEditService::class);
+    $same = fn (array $r) => collect($r['skipped'])->map(fn ($s) => str_replace($s['key'], 'KEY', $s['reason']))->all();
+
+    // Undo first: mia edits WEB-2 and OPS-1, then OPS goes out of sight and WEB-2 is deleted.
+    $token = $service->apply($mia, [['key' => 'WEB-2', 'version' => 1], ['key' => 'OPS-1', 'version' => 1]], ['priority' => 'high'], false)['undo'];
+    $this->ops->members()->detach($mia->id);
+    app(IssueService::class)->delete(($this->issue)('WEB-2'), $this->ann);
+    $undo = $service->undo($mia->fresh(), $token);
+    expect($undo['applied'])->toBe([])->and($same($undo))->toBe(['KEY changed since, so it wasn\'t undone.', 'KEY changed since, so it wasn\'t undone.']);
+
+    $hidden = $service->apply($mia->fresh(), [['key' => 'WEB-1', 'version' => 1], ['key' => 'OPS-1', 'version' => 2]], ['priority' => 'high'], false);
+    $missing = $service->apply($mia->fresh(), [['key' => 'WEB-1', 'version' => 2], ['key' => 'OPS-9', 'version' => 2]], ['priority' => 'low'], false);
+    expect(count($hidden['applied']))->toBe(count($missing['applied']))
+        ->and($same($hidden))->toBe($same($missing))
+        ->and($same($hidden))->toBe(['KEY was not found.']);
+});
+
+test('M7: without confirm, the 2-D4 check names only issues still at their previewed version', function () {
+    makeIssue($this->web, $this->ann, ['title' => 'Blocked, stale']);
+    makeIssue($this->web, $this->ann, ['title' => 'Blocker']);
+    app(LinkService::class)->link(($this->issue)('WEB-2'), 'blocks', ($this->issue)('WEB-1'), $this->ann);
+    $version = ($this->issue)('WEB-1')->version;
+    app(IssueService::class)->update(($this->issue)('WEB-1'), $this->bob, ['title' => 'Edited']);
+
+    $result = app(BulkEditService::class)->apply($this->ann, [['key' => 'WEB-1', 'version' => $version]], ['status' => 'Review'], false);
+
+    expect($result['skipped'])->toEqual([['key' => 'WEB-1', 'reason' => 'WEB-1 changed since you selected it.']]);
 });

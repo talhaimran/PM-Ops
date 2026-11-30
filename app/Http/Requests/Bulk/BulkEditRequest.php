@@ -3,42 +3,29 @@
 namespace App\Http\Requests\Bulk;
 
 use App\Enums\IssuePriority;
-use App\Http\Requests\Issues\StoreIssueRequest;
 use App\Services\BulkEditService;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
 /**
  * 4-R15 to 4-R17, one request for the three bulk routes: preview takes `keys` or `all` + `filter`; apply takes the
- * previewed `items` (key, version) and `confirm`; both take `changes`. Undo takes the data apply flashed.
+ * previewed `items` (key, version) and `confirm`; both take `changes`. Undo takes the token apply flashed.
  */
 class BulkEditRequest extends FormRequest
 {
-    /** The issue fields an Undo may put back (UndoService::forUpdate for the changes below). */
-    private const UNDO_FIELDS = ['assignee', 'status', 'resolution', 'duplicate_of', 'priority', 'labels', 'sprint', 'story_points'];
-
     public function rules(): array
     {
+        if ($this->routeIs('bulk-edit.undo')) {
+            // apply()'s opaque token (BulkEditService::undo decrypts and checks it).
+            return ['token' => ['required', 'string', 'max:2000000']];
+        }
+
         $max = 'max:'.BulkEditService::limit();
         $items = [
             'items.*' => ['array'],
             'items.*.key' => ['required', 'string', 'max:30'],
             'items.*.version' => ['required', 'integer', 'min:1'],
         ];
-
-        if ($this->routeIs('bulk-edit.undo')) {
-            $issue = (new StoreIssueRequest)->rules();
-
-            return [
-                'items' => ['sometimes', 'array', $max],
-                ...$items,
-                'items.*.data' => ['required', 'array:'.implode(',', self::UNDO_FIELDS)],
-                ...collect(self::UNDO_FIELDS)->mapWithKeys(fn ($f) => ["items.*.data.{$f}" => $issue[$f]])->all(),
-                'items.*.data.labels.*' => $issue['labels.*'],
-                'restore' => ['sometimes', 'array', $max],
-                'restore.*' => ['string', 'max:30'],
-            ];
-        }
 
         $selection = $this->routeIs('bulk-edit.apply')
             ? ['items' => ['required', 'array', 'min:1', $max], ...$items, 'confirm' => ['sometimes', 'boolean']]
@@ -71,7 +58,6 @@ class BulkEditRequest extends FormRequest
         return [
             'keys.max' => $tooMany,
             'items.max' => $tooMany,
-            'restore.max' => $tooMany,
             'changes.required' => 'Choose at least one change.',
             'changes.array' => 'Changes can be: assignee, status, priority, labels_add, labels_remove, sprint, estimate or delete.',
             'changes.delete.prohibits' => 'Delete goes on its own, without other changes.',

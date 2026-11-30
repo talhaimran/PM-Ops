@@ -22,9 +22,6 @@ class ProjectChanged implements ShouldBroadcast, ShouldDispatchAfterCommit
     /** Run $work (a bulk edit or its Undo), then broadcast once per project it touched (kind `bulk`, no key). */
     public static function batched(\Closure $work): mixed
     {
-        if (self::$held !== null) {
-            return $work();
-        }
         self::$held = [];
         try {
             return $work();
