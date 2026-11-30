@@ -206,6 +206,18 @@ test('hidden issues never match through blocked_by or linked_to; deleted issues 
     expect(app(IssueService::class)->list($this->admin, null, ['blocked_by' => 'OPS-1'])->total())->toBe(1);
 });
 
+test('parent and epic naming an issue in a project the viewer can\'t see match nothing', function () {
+    makeIssue($this->ops, $this->admin, ['title' => 'Hidden epic', 'type' => 'epic']);
+    makeIssue($this->ops, $this->admin, ['title' => 'Hidden parent']);
+    makeIssue($this->web, $this->admin, ['title' => 'Child']);
+    // The services keep epics and parents in the issue's own project; set them directly to prove the filter checks visibility itself.
+    ($this->issue)('WEB-1')->forceFill(['epic_id' => ($this->issue)('OPS-1')->id, 'parent_id' => ($this->issue)('OPS-2')->id])->saveQuietly();
+
+    expect(($this->find)(['epic' => 'OPS-1']))->toBe([])
+        ->and(($this->find)(['parent' => ['OPS-2']]))->toBe([])
+        ->and(app(IssueService::class)->list($this->admin, null, ['epic' => 'OPS-1', 'parent' => 'OPS-2'])->total())->toBe(1);
+});
+
 test('Review Focus 3: bad filters are a 422 naming the field and the accepted forms', function () {
     apiAs($this->me);
     $error = fn (string $query, string $field) => $this->getJson('/api/v1/issues?'.$query)->assertUnprocessable()->json("errors.{$field}.0");
@@ -228,7 +240,7 @@ test('normalize: canonical shape, relative tokens kept, unknown names kept (4-R4
     $filters = app(FilterService::class);
 
     expect($filters->normalize([
-        'assignee' => 'me', 'label' => ['ui', '', 'ui', 'Nope'], 'created' => ['from' => '-7D'], 'blocked' => '1', 'watching' => 'true',
+        'assignee' => 'me', 'label' => ['ui', '', 'ui', 'Nope'], 'created' => ['from' => ' -7D '], 'blocked' => '1', 'watching' => 'true',
         'estimate' => ['max' => '5'], 'sprint' => 'Active', 'q' => '  login ', 'sort' => 'title', 'page' => 2,
     ], $this->me))->toBe([
         'label' => ['ui', 'Nope'], 'assignee' => ['me'], 'watcher' => ['me'], 'created' => ['from' => '-7d'], 'sprint' => ['current'],

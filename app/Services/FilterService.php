@@ -169,7 +169,10 @@ class FilterService
             ->when($f['by_agent'] ?? null, fn ($q, $v) => $q->whereIn('issues.id', $activity()->whereIn('agent_id', Agent::whereIn('name', $v)->select('id'))));
     }
 
-    /** 4-R6: with `q` and no explicit sort, best match first (issue score plus its best live comment's score). */
+    /**
+     * 4-R6: with `q` and no explicit sort, best match first (issue score plus its best live comment's score).
+     * shortcut: every match is scored by a correlated MATCH per row, cap or precompute the score if q matches 10k+ issues.
+     */
     public function orderByRelevance(Builder $query, string $text): Builder
     {
         $terms = self::terms($text);
@@ -301,6 +304,7 @@ class FilterService
                 ->map(fn ($v) => match (true) {
                     in_array($field, ['project', 'parent', 'epic', 'blocked_by', 'linked_to'], true) => strtoupper($v),
                     in_array(strtolower($v), ['me', 'unassigned'], true) && in_array($field, ['assignee', 'reporter', 'watcher', 'mentioned'], true) => strtolower($v),
+                    // shortcut: a sprint literally named open, current or backlog can't be picked by name, add a by-id form if one turns up.
                     $field === 'sprint' && in_array(strtolower($v), ['current', 'open', 'backlog', 'active'], true) => strtolower($v) === 'active' ? 'current' : strtolower($v),
                     default => $v,
                 });
@@ -311,7 +315,7 @@ class FilterService
             $keys = $field === 'estimate' ? ['min', 'max'] : ['from', 'to'];
 
             return collect($keys)->mapWithKeys(fn ($k) => [$k => $value[$k] ?? null])->filter(fn ($v) => $v !== null && $v !== '')
-                ->map(fn ($v) => $field === 'estimate' ? $v + 0 : strtolower($v))->all();
+                ->map(fn ($v) => $field === 'estimate' ? $v + 0 : strtolower(trim($v)))->all();
         }
         if ($field === 'q') {
             return ($text = trim($value)) === '' ? null : $text;
@@ -363,22 +367,27 @@ class FilterService
             : $parsed->each(fn ($k) => $w->orWhere(fn ($o) => $o->where('issues.number', $k[1])->whereIn('issues.project_id', Project::where('key', $k[0])->select('id')))));
     }
 
-    /** 4-R6: the key, OR the title contains the text, OR full-text in title/description, OR full-text in a live comment. */
+    /** 4-R6: an issue key matches that issue only (as before step 4); other text: title LIKE, OR full-text in title/description or a live comment. */
     private function search(Builder $query, string $text): Builder
     {
+        if (preg_match(self::KEY, $text, $m)) {
+            return $query->where('issues.number', $m[2])->whereIn('issues.project_id', Project::where('key', strtoupper($m[1]))->select('id'));
+        }
         $terms = self::terms($text);
 
         return $query->where(fn ($w) => $w
-            ->when(preg_match(self::KEY, $text, $m), fn ($w) => $w->orWhere(fn ($k) => $k->where('issues.number', $m[2])->whereIn('issues.project_id', Project::where('key', strtoupper($m[1]))->select('id'))))
             ->orWhere('issues.title', 'like', '%'.addcslashes($text, '%_\\').'%')
             ->when($terms !== '', fn ($w) => $w
                 ->orWhereRaw('MATCH(issues.title, issues.description) AGAINST (? IN BOOLEAN MODE)', [$terms])
                 ->orWhereIn('issues.id', Comment::whereRaw('MATCH(body) AGAINST (? IN BOOLEAN MODE)', [$terms])->select('issue_id'))));
     }
 
-    /** BOOLEAN MODE terms: operators stripped, then every word of 3+ characters (stopwords aside) required as a prefix ("+word*"). */
+    /** BOOLEAN MODE terms: operators stripped, then every word of 3+ characters (stopwords aside) required as a prefix ("+word*"). None for a key. */
     private static function terms(string $text): string
     {
+        if (preg_match(self::KEY, $text)) {
+            return '';
+        }
         $words = preg_split('/\s+/u', preg_replace('/[+\-<>()~*"@]+/', ' ', $text), -1, PREG_SPLIT_NO_EMPTY);
 
         return collect($words)->filter(fn ($w) => mb_strlen($w) >= 3 && ! in_array(mb_strtolower($w), self::STOPWORDS, true))->map(fn ($w) => "+{$w}*")->implode(' ');

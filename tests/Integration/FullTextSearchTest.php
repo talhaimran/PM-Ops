@@ -21,6 +21,14 @@ beforeEach(function () {
     $comments->add(Issue::where('number', 4)->sole(), $this->me, 'Still a crash for me.');
     makeIssue($this->web, $this->me, ['title' => 'Email digest', 'description' => 'Digest mentions a crash when empty.']);
     makeIssue($this->web, $this->me, ['title' => 'To do list cleanup']);
+    makeIssue($this->web, $this->me, ['title' => 'Web form', 'description' => 'The web signup form.']);
+    $comments->add(Issue::where('number', 1)->sole(), $this->me, 'Seen on the website too.');
+});
+
+test('an issue key finds that issue only, not text with words like the project key', function () {
+    expect(($this->search)(['q' => 'WEB-2']))->toBe(['WEB-2'])
+        ->and(($this->search)(['q' => 'web-7']))->toBe(['WEB-7'])
+        ->and(($this->search)(['q' => 'web']))->toBe(['WEB-7', 'WEB-1']);
 });
 
 test('a word only in the description or only in a live comment matches; a deleted comment does not', function () {
