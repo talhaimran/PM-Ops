@@ -363,3 +363,14 @@ test('M7: without confirm, the 2-D4 check names only issues still at their previ
 
     expect($result['skipped'])->toEqual([['key' => 'WEB-1', 'reason' => 'WEB-1 changed since you selected it.']]);
 });
+
+test('the 11th bulk apply or undo in a minute is refused, apart from the export limit', function () {
+    foreach (range(1, 5) as $i) {
+        $this->actingAs($this->ann)->post(w('/bulk-edit/apply'))->assertRedirect();
+        $this->actingAs($this->ann)->post(w('/bulk-edit/undo'))->assertRedirect();
+    }
+
+    $this->actingAs($this->ann)->post(w('/bulk-edit/apply'))->assertStatus(429);
+    $this->actingAs($this->ann)->post(w('/bulk-edit/undo'))->assertStatus(429);
+    $this->actingAs($this->ann)->get(w('/issues/export.csv'))->assertOk();
+});

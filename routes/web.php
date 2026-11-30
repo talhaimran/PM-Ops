@@ -132,10 +132,10 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
     Route::delete('/saved-filters/{savedFilter}', [SavedFilterController::class, 'destroy'])->name('saved-filters.destroy')->whereNumber('savedFilter');
     Route::post('/saved-filters/{savedFilter}/star', [SavedFilterController::class, 'star'])->name('saved-filters.star')->whereNumber('savedFilter');
     Route::delete('/saved-filters/{savedFilter}/star', [SavedFilterController::class, 'unstar'])->name('saved-filters.unstar')->whereNumber('savedFilter');
-    // 4-R16, 4-R17: web bulk edit (Search and the project list).
+    // 4-R16, 4-R17: web bulk edit (Search and the project list). Apply and Undo share one bucket (up to 500 updates each).
     Route::post('/bulk-edit/preview', [BulkEditController::class, 'preview'])->name('bulk-edit.preview');
-    Route::post('/bulk-edit/apply', [BulkEditController::class, 'apply'])->name('bulk-edit.apply');
-    Route::post('/bulk-edit/undo', [BulkEditController::class, 'undo'])->name('bulk-edit.undo');
+    Route::post('/bulk-edit/apply', [BulkEditController::class, 'apply'])->name('bulk-edit.apply')->middleware('throttle:10,1,bulk');
+    Route::post('/bulk-edit/undo', [BulkEditController::class, 'undo'])->name('bulk-edit.undo')->middleware('throttle:10,1,bulk');
     // Before /issues/{key}, which would take "export.csv" for a key.
     Route::get('/issues/export.csv', IssueExportController::class)->name('issues.export')->middleware('throttle:10,1');
     Route::get('/issues/{key}', [IssueController::class, 'show'])->name('issues.show');
