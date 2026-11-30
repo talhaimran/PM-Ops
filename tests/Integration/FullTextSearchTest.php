@@ -77,6 +77,7 @@ function rebuildFullTextIndexes(): void
 
 test('stopwords come from the database settings: a custom stopword table, or stopwords turned off', function () {
     app(CommentService::class)->add(Issue::where('number', 6)->sole(), $this->me, 'The payment receipt never arrives.');
+    DB::statement('DROP TABLE IF EXISTS ft_stopwords'); // a killed earlier run may have left it
     DB::statement('CREATE TABLE ft_stopwords (value VARCHAR(30)) ENGINE=InnoDB');
     DB::table('ft_stopwords')->insert(['value' => 'payment']);
     try {
@@ -98,5 +99,20 @@ test('stopwords come from the database settings: a custom stopword table, or sto
         DB::statement('SET SESSION innodb_ft_enable_stopword = 1');
         rebuildFullTextIndexes();
         DB::statement('DROP TABLE IF EXISTS ft_stopwords');
+    }
+});
+
+test('a configured stopword table that is gone falls back to the built-in list instead of failing every search', function () {
+    DB::statement('DROP TABLE IF EXISTS ft_gone');
+    DB::statement('CREATE TABLE ft_gone (value VARCHAR(30)) ENGINE=InnoDB');
+    try {
+        DB::statement("SET SESSION innodb_ft_user_stopword_table = '".DB::getDatabaseName()."/ft_gone'");
+        DB::statement('DROP TABLE ft_gone');
+        (new ReflectionProperty(FilterService::class, 'fullText'))->setValue(null, null);
+        expect(($this->search)(['q' => 'the payment widget']))->toBe(['WEB-1']);
+    } finally {
+        DB::statement('SET SESSION innodb_ft_user_stopword_table = NULL');
+        DB::statement('DROP TABLE IF EXISTS ft_gone');
+        (new ReflectionProperty(FilterService::class, 'fullText'))->setValue(null, null);
     }
 });

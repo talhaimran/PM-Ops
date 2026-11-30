@@ -21,6 +21,7 @@ use App\Models\Status;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -180,7 +181,8 @@ class FilterService
         $terms = self::terms($text);
 
         return $terms === '' ? $query : $query->orderByRaw(
-            'MATCH(issues.title, issues.description) AGAINST (? IN BOOLEAN MODE) + COALESCE((SELECT MAX(MATCH(comments.body) AGAINST (? IN BOOLEAN MODE)) FROM comments WHERE comments.issue_id = issues.id AND comments.deleted_at IS NULL), 0) DESC',
+            // LEAST caps each score: an infinite MATCH score (seen after an index rebuild) would make the sum MySQL error 1690.
+            'LEAST(MATCH(issues.title, issues.description) AGAINST (? IN BOOLEAN MODE), 1e9) + LEAST(COALESCE((SELECT MAX(MATCH(comments.body) AGAINST (? IN BOOLEAN MODE)) FROM comments WHERE comments.issue_id = issues.id AND comments.deleted_at IS NULL), 0), 1e9) DESC',
             [$terms, $terms],
         );
     }
@@ -404,7 +406,14 @@ class FilterService
             $config = DB::selectOne('SELECT @@innodb_ft_enable_stopword AS enabled, @@innodb_ft_user_stopword_table AS user_table,
                 @@innodb_ft_server_stopword_table AS server_table, @@innodb_ft_min_token_size AS min, @@innodb_ft_max_token_size AS max');
             $table = $config->user_table ?: $config->server_table;
-            $words = ! $config->enabled ? collect() : DB::table($table ? str_replace('/', '.', $table) : 'information_schema.INNODB_FT_DEFAULT_STOPWORD')->pluck('value');
+            $default = fn () => DB::table('information_schema.INNODB_FT_DEFAULT_STOPWORD')->pluck('value');
+            try {
+                $words = ! $config->enabled ? collect() : ($table ? DB::table(str_replace('/', '.', $table))->pluck('value') : $default());
+            } catch (QueryException $e) {
+                // A configured table that's gone or unreadable must not fail every search.
+                report($e);
+                $words = $default();
+            }
             self::$fullText = [$words->mapWithKeys(fn ($w) => [mb_strtolower($w) => true])->all(), (int) $config->min, (int) $config->max];
         }
 
