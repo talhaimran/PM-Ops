@@ -23,9 +23,31 @@ class Project extends Model
             ->first();
     }
 
+    protected function casts(): array
+    {
+        return ['archived_at' => 'datetime'];
+    }
+
+    /** 5-R2: an archived project is read-only; policies and services that write into one refuse it. */
+    public function isWritable(): bool
+    {
+        return $this->archived_at === null;
+    }
+
+    /** 5-R3: the projects lists and pickers leave archived ones out. */
+    public function scopeActive(Builder $query): void
+    {
+        $query->whereNull($query->qualifyColumn('archived_at'));
+    }
+
     public function workspace(): BelongsTo
     {
         return $this->belongsTo(Workspace::class);
+    }
+
+    public function category(): BelongsTo
+    {
+        return $this->belongsTo(ProjectCategory::class, 'category_id');
     }
 
     public function agentSettings(): HasOne

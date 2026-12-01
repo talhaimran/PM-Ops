@@ -31,7 +31,7 @@ class TokenController extends Controller
                 'expires_at' => $agent['expires_at'],
                 'created_at' => $agent['created_at'],
             ])->all(),
-            'projects' => $request->user()->accessibleProjects()->orderBy('key')->get(['projects.id', 'key', 'name'])
+            'projects' => $request->user()->accessibleProjects()->active()->orderBy('key')->get(['projects.id', 'key', 'name'])
                 ->map(fn ($p) => ['key' => $p->key, 'name' => $p->name])->all(),
             'endpoints' => ['api' => url('/api/v1'), 'docs' => url('/docs/api'), 'mcp' => url('/mcp')],
         ]);

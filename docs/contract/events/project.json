@@ -1,11 +1,11 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "project.created, project.deleted",
+  "title": "project.created, project.archived, project.deleted",
   "type": "object",
   "required": ["id", "type", "occurred_at", "workspace_id", "usage", "project"],
   "properties": {
     "id": {"type": "string", "format": "uuid"},
-    "type": {"enum": ["project.created", "project.deleted"]},
+    "type": {"enum": ["project.created", "project.archived", "project.deleted"]},
     "occurred_at": {"type": "string", "format": "date-time"},
     "workspace_id": {"type": "integer"},
     "usage": {"$ref": "usage.json"},

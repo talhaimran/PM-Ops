@@ -287,6 +287,7 @@ class AgentRunService
 
         return $this->tools->unusable($run->agent)
             ?? $this->readOnly($workspace)
+            ?? ($issue->project->isWritable() ? null : "{$issue->key} was archived")
             ?? (! $this->ai->modeCEnabled($issue->project) ? self::MODE_C_OFF : null)
             ?? (Issue::visibleTo($run->user)->whereKey($run->issue_id)->exists() ? null : $this->gone($run))
             ?? ($step > $maxSteps ? "Stopped: reached the {$maxSteps}-step limit" : null)

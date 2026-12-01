@@ -19,6 +19,10 @@ class ProjectResource extends JsonResource
             'key' => $this->key,
             'name' => $this->name,
             'description' => $this->description,
+            // 5-R3: set when archived (read-only, hidden from lists).
+            'archived_at' => $this->archived_at,
+            // The banner's Restore button (web only): Admin of an archived project, as people.
+            'can_archive' => $this->when($this->archived_at && auth()->user() && ! auth()->user()->viaToken(), fn () => ($this->resource->getAttributes()['my_role'] ?? $this->roleFor(auth()->user())?->value) === 'admin'),
             // accessibleProjects() rows carry my_role (null where not joined); otherwise look it up.
             // auth() rather than $request: MCP calls don't run through the HTTP request.
             'my_role' => array_key_exists('my_role', $this->resource->getAttributes())

@@ -1,4 +1,4 @@
-import { Trash2, X } from 'lucide-react';
+import { Archive, Trash2, X } from 'lucide-react';
 import ColumnStatusAdder from '@/Components/ColumnStatusAdder';
 import Checkbox from '@/Components/Checkbox';
 import DangerButton from '@/Components/DangerButton';
@@ -36,10 +36,11 @@ export default function Settings({
     library: { id: number; name: string; category: StatusCategory; color: string | null }[];
     deletedIssues: { key: string; title: string; deleted_at: string; deleted_by: string | null }[];
     modeC: { project: boolean; workspace: boolean; provider: boolean };
-    can: { manage: boolean; contribute: boolean };
+    can: { manage: boolean; contribute: boolean; archive: boolean };
 }) {
     const { errors: pageErrors } = usePage().props as { errors: Record<string, string> };
     const [confirmingDelete, setConfirmingDelete] = useState(false);
+    const [confirmingArchive, setConfirmingArchive] = useState(false);
     const [ask, confirmDialog] = useWarningConfirm();
 
     const details = useForm({
@@ -503,7 +504,20 @@ export default function Settings({
                     </section>
                 )}
 
-                {can.manage && (
+                {can.archive && !project.archived_at && (
+                    <section className={card}>
+                        <h3 className={heading}>Archive project</h3>
+                        <p className="mt-1 text-sm text-muted">
+                            {project.key} becomes read-only and leaves lists and pickers, but stays readable and can be restored. Its waiting approval requests are closed.
+                        </p>
+                        <SecondaryButton className="mt-4" onClick={() => setConfirmingArchive(true)}>
+                            <Archive className="h-4 w-4" aria-hidden="true" />
+                            Archive project
+                        </SecondaryButton>
+                    </section>
+                )}
+
+                {can.archive && (
                     <section className={card}>
                         <h3 className="text-lg text-t-bad">Delete project</h3>
                         <p className="mt-1 text-sm text-muted">
@@ -523,6 +537,14 @@ export default function Settings({
                 confirmLabel="Delete project"
                 onCancel={() => setConfirmingDelete(false)}
                 onConfirm={() => router.delete(route('projects.destroy', project.key), { data: { confirm: true } })}
+            />
+            <WarningConfirm
+                open={confirmingArchive}
+                title={`Archive ${project.key}?`}
+                warnings={[{ text: `${project.name} becomes read-only.`, reason: 'Nobody can change it until it is restored. Waiting approval requests on it are closed.' }]}
+                confirmLabel="Archive project"
+                onCancel={() => setConfirmingArchive(false)}
+                onConfirm={() => router.post(route('projects.archive', project.key))}
             />
             {confirmDialog}
         </AuthenticatedLayout>

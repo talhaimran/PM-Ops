@@ -19,6 +19,7 @@ use App\Models\Comment;
 use App\Models\Issue;
 use App\Models\Label;
 use App\Models\Project;
+use App\Models\ProjectCategory;
 use App\Models\SavedFilter;
 use App\Models\Sprint;
 use App\Models\Status;
@@ -55,7 +56,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 const B_MARKER = 'B-SECRET';
 
-/** Placeholders: {P} project key, {I} issue key, {C} comment id, {COL}/{COLN} column id/name, {L}/{LN} label id/name, {S}/{SN} sprint id/name, {T} token id, {INV} invitation id, {AR} approval request id, {N} notification id, {U} user id, {E} member email, {RUN}/{RCH} agent run/change id, {ROLE} custom agent role id, {SF} saved filter id. */
+/** Placeholders: {P} project key, {I} issue key, {C} comment id, {COL}/{COLN} column id/name, {L}/{LN} label id/name, {S}/{SN} sprint id/name, {T} token id, {INV} invitation id, {AR} approval request id, {N} notification id, {U} user id, {E} member email, {RUN}/{RCH} agent run/change id, {ROLE} custom agent role id, {SF} saved filter id, {CAT} project category id. */
 function isolationRouteCases(): array
 {
     $confirm = ['confirm' => true];
@@ -221,6 +222,15 @@ function isolationRouteCases(): array
         'DELETE {workspace}/settings/general' => ['alpha/settings/general', ['confirm_slug' => '{P}']],
         'GET {workspace}/settings/members' => ['alpha/settings/members', []],
         // Filtering A's log by a user of B shows nothing of B.
+        // Spec 7.15: archiving and categories. B's project and category answer like missing ones.
+        'POST {workspace}/projects/{project}/archive' => ['alpha/projects/{P}/archive', []],
+        'POST {workspace}/projects/{project}/restore' => ['alpha/projects/{P}/restore', []],
+        'GET {workspace}/settings/projects' => ['alpha/settings/projects', []],
+        'POST {workspace}/settings/categories' => ['alpha/settings/categories', ['name' => 'x'], false],
+        'PATCH {workspace}/settings/categories/{category}' => ['alpha/settings/categories/{CAT}', ['name' => 'x']],
+        'POST {workspace}/settings/categories/{category}/move' => ['alpha/settings/categories/{CAT}/move', ['direction' => 'up']],
+        'DELETE {workspace}/settings/categories/{category}' => ['alpha/settings/categories/{CAT}', []],
+        'PATCH {workspace}/settings/projects/{project}/category' => ['alpha/settings/projects/{P}/category', ['category_id' => '{CAT}']],
         'GET {workspace}/settings/statuses' => ['alpha/settings/statuses', []],
         'PATCH {workspace}/settings/statuses/{status}' => ['alpha/settings/statuses/{ST}', ['name' => 'x']],
         'POST {workspace}/settings/statuses/{status}/merge' => ['alpha/settings/statuses/{ST}/merge', ['into' => '{STN}']],
@@ -350,7 +360,7 @@ function isolationToolCases(): array
     ];
 }
 
-const CHILD_PLACEHOLDERS = ['{C}', '{COL}', '{COLN}', '{L}', '{LN}', '{S}', '{SN}', '{T}', '{INV}', '{ST}', '{STN}', '{RCH}'];
+const CHILD_PLACEHOLDERS = ['{C}', '{COL}', '{COLN}', '{L}', '{LN}', '{S}', '{SN}', '{T}', '{INV}', '{ST}', '{STN}', '{RCH}', '{CAT}'];
 
 /** @return array<string, array<string, string>> variant name => placeholder values; paired variants must answer alike. */
 function isolationVariants($t): array
@@ -360,14 +370,14 @@ function isolationVariants($t): array
         '{L}' => (string) $t->bLabel->id, '{LN}' => 'b-secret', '{S}' => (string) $t->bSprint->id, '{SN}' => 'B-SECRET sprint',
         '{T}' => (string) $t->annB[0]->id, '{INV}' => (string) $t->bInvitation->id, '{U}' => (string) $t->bob->id, '{E}' => $t->bob->email,
         '{AR}' => (string) $t->bApproval->id, '{N}' => (string) $t->bNotification->id, '{ST}' => (string) $t->bStatus->id, '{STN}' => $t->bStatus->name,
-        '{RUN}' => (string) $t->bRun->id, '{RCH}' => (string) $t->bRunChange->id, '{ROLE}' => (string) $t->bRole->id, '{SF}' => (string) $t->bSavedFilter->id,
+        '{RUN}' => (string) $t->bRun->id, '{RCH}' => (string) $t->bRunChange->id, '{ROLE}' => (string) $t->bRole->id, '{SF}' => (string) $t->bSavedFilter->id, '{CAT}' => (string) $t->bCategory->id,
     ];
     $missing = [
         '{P}' => 'NOPE', '{I}' => 'NOPE-1', '{C}' => '999999', '{COL}' => '999998', '{COLN}' => 'No such col',
         '{L}' => '999997', '{LN}' => 'no-such', '{S}' => '999996', '{SN}' => 'No such sprint',
         '{T}' => '999995', '{INV}' => '999994', '{U}' => '999993', '{E}' => 'nobody@example.com',
         '{AR}' => '999992', '{N}' => '999990', '{ST}' => '999991', '{STN}' => 'No such status',
-        '{RUN}' => '999989', '{RCH}' => '999988', '{ROLE}' => '999987', '{SF}' => '999986',
+        '{RUN}' => '999989', '{RCH}' => '999988', '{ROLE}' => '999987', '{SF}' => '999986', '{CAT}' => '999985',
     ];
     $inA = ['{P}' => 'WEB', '{I}' => 'WEB-1', '{RUN}' => (string) $t->aRun->id];
 
@@ -422,6 +432,7 @@ function workspaceSnapshot(Workspace $w): string
         DB::table('agent_roles')->where('workspace_id', $w->id)->orderBy('id')->get(),
         DB::table('agent_run_changes')->whereIn('run_id', DB::table('agent_runs')->where('workspace_id', $w->id)->select('id'))->orderBy('id')->get(),
         DB::table('saved_filters')->where('workspace_id', $w->id)->orderBy('id')->get(),
+        DB::table('project_categories')->where('workspace_id', $w->id)->orderBy('id')->get(),
         DB::table('saved_filter_stars')->whereIn('saved_filter_id', DB::table('saved_filters')->where('workspace_id', $w->id)->select('id'))->orderBy('id')->get(),
     ]));
 }
@@ -455,6 +466,7 @@ beforeEach(function () {
         'role_name' => 'Instruction', 'instruction' => 'B-SECRET instruction', 'status' => AgentRunStatus::Finished]);
     $this->bRunChange = AgentRunChange::create(['run_id' => $this->bRun->id, 'kind' => 'field', 'target' => 'title', 'before' => ['value' => 'B-SECRET ops issue'],
         'after' => ['value' => 'B-SECRET new title'], 'issue_version' => $opsIssue->fresh()->version, 'status' => AgentRunChangeStatus::Proposed]);
+    $this->bCategory = ProjectCategory::forceCreate(['workspace_id' => $this->b->id, 'name' => 'B-SECRET category', 'position' => 1]);
     // ann's own private saved filter in B: only the workspace boundary hides it from A.
     $this->bSavedFilter = SavedFilter::create(['workspace_id' => $this->b->id, 'user_id' => $this->ann->id, 'name' => 'B-SECRET filter', 'filter' => ['type' => ['bug']], 'visibility' => 'private']);
     $this->bApproval = app(ApprovalService::class)->requestDone($opsIssue->setRelation('project', $ops), $this->ann, $this->annB[0], app(StatusService::class)->resolveFor($ops, 'Done'), 'B-SECRET reason');

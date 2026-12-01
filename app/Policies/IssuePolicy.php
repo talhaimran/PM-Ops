@@ -39,6 +39,9 @@ class IssuePolicy
         if ($denied = $this->projects->writable($user)) {
             return $denied;
         }
+        if (! $issue->project->isWritable()) {
+            return Response::deny(ProjectPolicy::archived($issue->project));
+        }
         if ($target->is($user)) {
             return Response::allow();
         }
@@ -49,7 +52,9 @@ class IssuePolicy
     /** 3-R3: anyone removes themselves; removing another person needs project admin. */
     public function unwatch(User $user, Issue $issue, User $target): Response
     {
-        return $target->is($user) ? ($this->projects->writable($user) ?? Response::allow()) : $this->projects->manage($user, $issue->project);
+        return $target->is($user)
+            ? ($this->projects->writable($user) ?? ($issue->project->isWritable() ? Response::allow() : Response::deny(ProjectPolicy::archived($issue->project))))
+            : $this->projects->manage($user, $issue->project);
     }
 
     /** Checked before an email naming someone else is looked up, so the "not a member" answer (which lists members) only reaches who may add them. */

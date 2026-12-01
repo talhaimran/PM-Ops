@@ -252,7 +252,7 @@ class FilterService
      */
     public function options(User $viewer, ?Project $project = null): array
     {
-        $ids = $project ? [$project->id] : $viewer->accessibleProjects()->select('projects.id');
+        $ids = $project ? [$project->id] : $viewer->accessibleProjects()->active()->select('projects.id');
         $limit = self::OPTION_LIMIT;
         $agents = Agent::whereIn('id', Activity::whereIn('issue_id', Issue::whereIn('project_id', $ids)->select('id'))->whereNotNull('agent_id')->select('agent_id'))
             ->with('owner:id,name')->orderBy('name')->limit($limit)->get();

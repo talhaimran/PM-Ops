@@ -35,7 +35,9 @@ class ProjectController extends Controller
         $user = $request->user();
 
         return Inertia::render('Projects/Index', [
-            'projects' => ProjectResource::collection($user->accessibleProjects()->orderBy('key')->get())->resolve(),
+            'projects' => ProjectResource::collection($user->accessibleProjects()->active()->orderBy('key')->get())->resolve(),
+            // 5-R3: the Archived tab. Read-only, with Restore for whoever may.
+            'archived' => ProjectResource::collection($user->accessibleProjects()->whereNotNull('projects.archived_at')->orderBy('key')->get())->resolve(),
             'invitations' => ProjectInvitationResource::collection(
                 // Only to a verified address: anyone can type an email they don't own.
                 $user->hasVerifiedEmail() ? WorkspaceInvitation::with('project')->where('email', strtolower($user->email))->latest()->get() : []
@@ -98,7 +100,7 @@ class ProjectController extends Controller
             'library' => $canManage ? $workspace->statuses()->orderBy('name')->get()->map(fn ($s) => ['id' => $s->id, ...(new StatusResource($s))->resolve()])->all() : [],
             // Admin-only (spec 5.1): restore from here until issues:purge removes them after 30 days.
             'deletedIssues' => $canManage ? app(IssueService::class)->deleted($project) : [],
-            'can' => ['manage' => $canManage, 'contribute' => $request->user()->can('contribute', $project)],
+            'can' => ['manage' => $canManage, 'contribute' => $request->user()->can('contribute', $project), 'archive' => $request->user()->can('archive', $project)],
         ]);
     }
 

@@ -14,6 +14,20 @@ class ProjectPolicy
     /** Decision A-D2: project settings, columns, members and invitations are never available to agents. */
     public const PEOPLE_ONLY = 'Only people can change project settings. Do this in the web app.';
 
+    /** 5-R2: what every write into an archived project is refused with (the key goes in). */
+    public const ARCHIVED = '%s is archived. Restore it to make changes.';
+
+    public static function archived(Project $project): string
+    {
+        return sprintf(self::ARCHIVED, $project->key);
+    }
+
+    /** For services that write across projects without a policy check (5-R2). */
+    public static function ensureWritable(Project $project): void
+    {
+        $project->isWritable() || Response::deny(self::archived($project))->authorize();
+    }
+
     public function view(User $user, Project $project): Response
     {
         return $project->roleFor($user) || $this->seesAll($user, $project)
@@ -47,6 +61,9 @@ class ProjectPolicy
         if ($denied = $this->writable($user)) {
             return $denied;
         }
+        if (! $project->isWritable()) {
+            return Response::deny(self::archived($project));
+        }
 
         $role = $project->roleFor($user);
 
@@ -59,6 +76,14 @@ class ProjectPolicy
 
     /** Edit settings and columns, manage members and invitations: project admins, and only people (A-D2). */
     public function manage(User $user, Project $project): Response
+    {
+        $allowed = $this->adminOf($user, $project);
+
+        return $allowed->allowed() && ! $project->isWritable() ? Response::deny(self::archived($project)) : $allowed;
+    }
+
+    /** The role check behind manage, delete and archive: no archived check. */
+    private function adminOf(User $user, Project $project): Response
     {
         $role = $project->roleFor($user);
 
@@ -74,9 +99,15 @@ class ProjectPolicy
         return $this->manage($user, $project);
     }
 
+    /** 5-R1: whoever may delete the project archives and restores it, archived or not (web only). */
+    public function archive(User $user, Project $project): Response
+    {
+        return $this->deletable($user, $this->adminOf($user, $project));
+    }
+
     public function delete(User $user, Project $project): Response
     {
-        return $this->deletable($user, $this->manage($user, $project));
+        return $this->archive($user, $project);
     }
 
     /** Delete issues, comments, labels and sprints: contribute, and an agent needs the Delete level. */

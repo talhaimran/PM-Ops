@@ -44,7 +44,7 @@ class SavedFilterService
     {
         return [
             'saved_filters' => SavedFilterResource::collection($this->menu($user, $project))->resolve(),
-            'save_to' => $user->accessibleProjects()->when($project, fn ($q) => $q->whereKey($project->id))
+            'save_to' => $user->accessibleProjects()->active()->when($project, fn ($q) => $q->whereKey($project->id))
                 ->whereHas('members', fn ($m) => $m->whereKey($user->id)->whereIn('project_user.role', [ProjectRole::Admin->value, ProjectRole::Member->value]))
                 ->orderBy('key')->limit(50)->pluck('key')->all(),
         ];

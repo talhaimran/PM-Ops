@@ -8,6 +8,7 @@ use App\Models\Issue;
 use App\Models\IssueLink;
 use App\Models\Status;
 use App\Models\User;
+use App\Policies\ProjectPolicy;
 use Carbon\Carbon;
 use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -40,6 +41,9 @@ class LinkService
         if ($source->is($target)) {
             throw ValidationException::withMessages(['to' => "An issue can't be linked to itself."]);
         }
+        // 5-R2: a link is stored on both issues, so neither end may be in an archived project.
+        ProjectPolicy::ensureWritable($source->loadMissing('project')->project);
+        ProjectPolicy::ensureWritable($target->loadMissing('project')->project);
         // A duplicates link sets the source's original (and replaces its old one), so it changes the source issue: the caller
         // must be able to edit it even when they named it as the target ("is duplicated by"), scan F1.
         if ($type === LinkType::Duplicates) {
@@ -266,7 +270,7 @@ class LinkService
 
         return [
             ...array_map(fn ($id) => $row($id, $moves[$id]), array_keys($moves)),
-            ...array_map(fn ($id) => $row($id, $cant[$id], "can't shift: you can't edit {$nodes[$id]->key}"), array_keys($cant)),
+            ...array_map(fn ($id) => $row($id, $cant[$id], "can't shift: ".($nodes[$id]->project->isWritable() ? "you can't edit {$nodes[$id]->key}" : ProjectPolicy::archived($nodes[$id]->project))), array_keys($cant)),
         ];
     }
 
