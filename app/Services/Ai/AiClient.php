@@ -7,6 +7,9 @@ use App\Models\Workspace;
 use App\Services\AiRequestGuard;
 use App\Services\AiSettingsService;
 use ErrorException;
+use GuzzleHttp\Exception\NetworkTimeoutException;
+use GuzzleHttp\Exception\ResponseTimeoutException;
+use GuzzleHttp\Exception\TransferException;
 use Illuminate\Http\Client\ConnectionException;
 use TypeError;
 
@@ -18,7 +21,7 @@ use TypeError;
  */
 class AiClient
 {
-    /** One call's output limit, sent by both adapters; also what a timed-out call is counted as. */
+    /** One call's output limit, sent by both adapters; also what a timed-out call is counted as (other connection failures count nothing). */
     // shortcut: a fixed output cap per call, make it a setting if long drafts (or a reasoning model's thinking) get cut off.
     public const MAX_OUTPUT = 4096;
 
@@ -45,9 +48,14 @@ class AiClient
                 return $request;
             });
             $response = $adapter->send($http, $base, $connection['model'], $this->settings->key($workspace), $system, $messages, $tools);
-        } catch (ConnectionException) {
-            // Not chained: the original names the URL. The model may still be writing (and billing) after we stop waiting.
-            throw new AiProviderError("The AI provider didn't answer in time. Try again later.", (int) ceil($sent / 3), self::MAX_OUTPUT);
+        } catch (ConnectionException $e) {
+            // Not chained: the original names the URL. Only a timeout is counted: the model may still be writing (and billing) after we stop waiting; a refused connection, DNS or TLS failure never reached it.
+            // Guzzle's exception type decides (a connect timeout never reached the model); the message text only when there is no Guzzle exception.
+            $cause = $e->getPrevious();
+            $timedOut = $cause instanceof TransferException
+                ? $cause instanceof NetworkTimeoutException || $cause instanceof ResponseTimeoutException
+                : (bool) preg_match('/cURL error 28|timed out/i', $e->getMessage());
+            throw new AiProviderError("The AI provider didn't answer in time. Try again later.", $timedOut ? (int) ceil($sent / 3) : 0, $timedOut ? self::MAX_OUTPUT : 0);
         }
         // The body may echo the key or the prompt, so only the status is kept.
         $status = $response->status();

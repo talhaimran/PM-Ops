@@ -116,3 +116,10 @@ test('a configured stopword table that is gone falls back to the built-in list i
         (new ReflectionProperty(FilterService::class, 'fullText'))->setValue(null, null);
     }
 });
+
+test('final review: words with no letter or digit never reach MATCH (no 500)', function () {
+    foreach (['%%%', 'discount %%%%', '!!! ???', '___'] as $q) {
+        expect(fn () => ($this->search)(['q' => $q]))->not->toThrow(Throwable::class);
+    }
+    expect(($this->search)(['q' => 'payment %%%']))->toBe(['WEB-1']);
+});

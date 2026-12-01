@@ -428,7 +428,7 @@ class FilterService
         $words = preg_split('/\s+/u', preg_replace('/[+\-<>()~*"@]+/', ' ', $text), -1, PREG_SPLIT_NO_EMPTY);
         [$stopwords, $min, $max] = self::fullText();
 
-        return collect($words)->filter(fn ($w) => mb_strlen($w) >= $min && mb_strlen($w) <= $max && ! isset($stopwords[mb_strtolower($w)]))
+        return collect($words)->filter(fn ($w) => preg_match('/[\p{L}\p{N}]/u', $w) && mb_strlen($w) >= $min && mb_strlen($w) <= $max && ! isset($stopwords[mb_strtolower($w)]))
             ->map(fn ($w) => "+{$w}*")->implode(' ');
     }
 

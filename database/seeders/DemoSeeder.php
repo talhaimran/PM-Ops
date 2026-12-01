@@ -24,6 +24,7 @@ use App\Services\LabelService;
 use App\Services\LinkService;
 use App\Services\ProjectService;
 use App\Services\ReactionService;
+use App\Services\SavedFilterService;
 use App\Services\SprintService;
 use App\Services\StatusService;
 use App\Services\WatcherService;
@@ -169,6 +170,15 @@ class DemoSeeder extends Seeder
         // A custom status colour (spec 7.4) so the pills show something other than the category colours.
         $statuses = app(StatusService::class);
         $statuses->recolour($statuses->resolveFor($project, 'In Review'), $demo, 'cobalt');
+
+        // Saved filters (spec 7.12): one private, one shared with WEB, both starred so the sidebar lists them.
+        $saved = app(SavedFilterService::class);
+        foreach ([
+            ['name' => 'My open work', 'filter' => ['assignee' => ['me'], 'category' => ['to_do', 'in_progress']]],
+            ['name' => 'High priority in WEB', 'filter' => ['priority' => ['high', 'highest'], 'category' => ['to_do', 'in_progress']], 'visibility' => 'project', 'project' => 'WEB'],
+        ] as $data) {
+            $saved->star($saved->create($demo, $data), $demo);
+        }
 
         [$agent, $token] = $agents->create($demo, ['name' => 'Demo token', 'level' => 'write']);
 

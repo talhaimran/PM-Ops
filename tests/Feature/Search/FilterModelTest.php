@@ -275,3 +275,25 @@ test('REST returns meta.filter on both list endpoints', function () {
         ->assertJsonPath('meta.filter', ['created' => ['from' => '-7d']])->assertJsonPath('meta.total', 1);
     expect($this->getJson('/api/v1/issues')->json('meta.filter'))->toBe([]);
 });
+
+test('final review: project takes several keys; an unknown key is a 404 with options; a hidden project is just empty', function () {
+    addMember($this->ops, $this->me, ProjectRole::Member);
+    $hid = makeProject($this->admin, 'HID');
+    makeIssue($this->web, $this->admin, ['title' => 'Web one']);
+    makeIssue($this->ops, $this->admin, ['title' => 'Ops one']);
+    makeIssue($hid, $this->admin, ['title' => 'Hidden one']);
+    apiAs($this->me);
+
+    $both = $this->getJson('/api/v1/issues?'.http_build_query(['project' => ['WEB', 'OPS']]))->assertOk();
+    expect(collect($both->json('data'))->pluck('key')->sort()->values()->all())->toBe(['OPS-1', 'WEB-1'])
+        ->and($both->json('meta.filter.project'))->toBe(['WEB', 'OPS']);
+    $this->getJson('/api/v1/issues?project=NOPE')->assertNotFound()->assertSee(['WEB', 'OPS']);
+    $this->getJson('/api/v1/issues?'.http_build_query(['project' => ['HID']]))->assertOk()->assertJsonCount(0, 'data');
+});
+
+test('final review: an issue whose description mentions @me matches mentioned=me', function () {
+    makeIssue($this->web, $this->admin, ['title' => 'Plain']);
+    makeIssue($this->web, $this->admin, ['title' => 'Ping', 'description' => 'Please look, @me@example.com']);
+
+    expect(($this->find)(['mentioned' => 'me']))->toBe(['WEB-2']);
+});

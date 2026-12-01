@@ -41,7 +41,7 @@ test('list page renders with filters and sort', function () {
 test('search page jumps to exact keys and lists other matches', function () {
     makeIssue($this->project, $this->me, ['title' => 'Login']);
 
-    $this->actingAs($this->me)->get(w('/search?q=web-1'))->assertRedirect(w('/issues/WEB-1'));
+    $this->actingAs($this->me)->get(w('/search?q=web-1&go=1'))->assertRedirect(w('/issues/WEB-1'));
     $this->actingAs($this->me)->get(w('/search?q=log'))
         ->assertOk()
         ->assertInertia(fn (Assert $page) => $page->component('Search')->where('issues.data.0.key', 'WEB-1'));

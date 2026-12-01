@@ -2,8 +2,9 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import SavedFilters from '@/Components/SavedFilters';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
-import { activeFields, addable, chipValue, def, type Estimate, type FieldDef, type Filter, type FilterOptions, type FilterValue, presetRanges, type Range, type SavedFilterItem, withField } from '@/filters';
+import { activeFields, addable, chipValue, def, type Estimate, FIELD_DEFS, type FieldDef, type Filter, type FilterOptions, type FilterValue, presetRanges, type Range, type SavedFilterItem, withField } from '@/filters';
 import { Listbox, ListboxButton, ListboxOption, ListboxOptions, Menu, MenuButton, MenuItem, MenuItems, Popover, PopoverButton, PopoverPanel } from '@headlessui/react';
+import { usePage } from '@inertiajs/react';
 import { Check, Plus, Search, Sparkles, X } from 'lucide-react';
 import { FormEvent, useEffect, useRef, useState } from 'react';
 
@@ -22,7 +23,7 @@ const forms = {
         inputs: [{ name: 'min', label: 'At least' }, { name: 'max', label: 'At most' }],
         hint: 'Story points',
         read: (v: Estimate) => ({ min: v.min?.toString() ?? '', max: v.max?.toString() ?? '' }),
-        parse: (t: Record<string, string>): Estimate => Object.fromEntries(Object.entries(t).filter(([, v]) => v.trim() !== '' && !isNaN(Number(v))).map(([k, v]) => [k, Number(v)])),
+        parse: (t: Record<string, string>): Estimate => Object.fromEntries(Object.entries(t).filter(([, v]) => v.trim() !== '' && !isNaN(Number(v)) && Number(v) >= 0).map(([k, v]) => [k, Number(v)])),
     },
     keys: {
         inputs: [{ name: 'keys', label: 'Issue keys' }],
@@ -327,13 +328,16 @@ export default function FilterBar({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [search]);
 
+    // A bad value comes back as a validation error on the visit: say so instead of dropping it.
+    // Only the filter's own fields: other forms on the page (Save view, bulk edit, new issue) show their own errors.
+    const error = Object.entries((usePage().props.errors ?? {}) as Record<string, string>).find(([k]) => ['q', 'sort', ...FIELD_DEFS.map((d) => d.name)].includes(k.split('.')[0]))?.[1];
     const choose = addable(filter, options).filter((d) => !pending.includes(d.name));
 
     return (
         <div className="flex flex-wrap items-center gap-2">
             <div className="relative w-full sm:w-52">
                 <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden="true" />
-                <TextInput type="search" aria-label="Filter issues by text" placeholder="Filter issues" className="w-full !h-control-h ps-9" value={search} onChange={(e) => setSearch(e.target.value)} />
+                <TextInput type="search" aria-label="Filter issues by text" placeholder="Filter issues" maxLength={100} className="w-full !h-control-h ps-9" value={search} onChange={(e) => setSearch(e.target.value)} />
             </div>
             {ai && <PlainSearch options={options} onApply={onChange} />}
             {[...active, ...pendingNow].map((name) => {
@@ -398,6 +402,11 @@ export default function FilterBar({
                 )}
                 {actions}
             </span>
+            {error && (
+                <p role="alert" className="w-full text-sm text-t-bad">
+                    {error}
+                </p>
+            )}
             <p role="status" aria-live="polite" className="sr-only">
                 {count === undefined ? '' : `${count} ${count === 1 ? 'issue' : 'issues'}`}
             </p>

@@ -128,7 +128,7 @@ export default function SavedFilters({ filter, items, saveTo, onApply }: { filte
                                         <button
                                             type="button"
                                             aria-pressed={item.starred}
-                                            aria-label={`${item.starred ? 'Unstar' : 'Star'} ${item.name}`}
+                                            aria-label={`Star ${item.name}`}
                                             className={iconButton}
                                             onClick={() => visit(item.starred ? 'delete' : 'post', item.starred ? 'saved-filters.unstar' : 'saved-filters.star', item.id)}
                                         >

@@ -29,6 +29,8 @@ export type PageProps<
     };
     workspace: CurrentWorkspace | null;
     workspaces: { name: string; slug: string }[];
+    /** 4-D2: the most issues one bulk edit takes (PM_BULK_LIMIT). */
+    bulkLimit: number;
     edition: 'self_hosted' | 'cloud';
     ai: { enabled: boolean };
     /** 3-R25: unread inbox items you can still see, in the current workspace. */

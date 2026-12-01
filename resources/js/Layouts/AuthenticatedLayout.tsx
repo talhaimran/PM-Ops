@@ -35,7 +35,7 @@ function GlobalSearch({ id }: { id: string }) {
     const [q, setQ] = useState(() => new URLSearchParams(window.location.search).get('q') ?? '');
     const submit = (e: FormEvent) => {
         e.preventDefault();
-        if (q.trim()) router.get(route('search'), { q: q.trim() });
+        if (q.trim()) router.get(route('search'), { q: q.trim(), go: 1 });
     };
 
     return (

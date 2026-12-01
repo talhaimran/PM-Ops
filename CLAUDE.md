@@ -91,6 +91,13 @@ Spec section 5 lists the conventions for all new code; these are how step 0 buil
 - Billing link: `BillingLink` builds the signed 5-minute token; Owners only, hidden when unset or in a support session.
 - Contract: JSON Schemas in `docs/contract/` (admin-api, events, billing-token) are validated by `ContractTest`; change a payload and its schema together.
 
+## Search and filters (step 4)
+- `FilterService` is the only filter: `rules()`/`schema()` for input, `normalize()` then `apply()` on a query, `options()` for the choices a viewer may see (at most `OPTION_LIMIT` per field). Board, lists, Search, export, REST, MCP, saved filters, bulk "all matching" and plain-English search all go through it; don't add another filter path.
+- Saved filters: `SavedFilterService` is the only writer (web only); `SavedFilter::visibleTo` is the one read rule. A shared filter runs inside its project with the runner's visibility.
+- `BulkEditService` (`preview`, `apply`, `undo`) is the only bulk path on the web; each issue goes through `IssueService` with its version. The Undo token is encrypted and bound to the person and workspace.
+- Plain-English search: `PlainSearchService` + `FilterPrompt`, session only. Only filter options (never emails or issue text) go to the model, inside `RunPrompt::untrusted`; the reply is fitted back to `options()`. Tokens go to `ai_requests` and count in `AiSettingsService::usage()` / `capReached()`, failed calls by `AiProviderError`'s estimate.
+- Full-text search depends on InnoDB FULLTEXT indexes, so its tests live in `tests/Integration/FullTextSearchTest.php` (committed rows).
+
 ## UI rules (step U)
 - Tokens: `tailwind.config.js` reads `docs/design-system/tokens.json`; use the token classes (`bg-card`, `text-muted`, `tint-amber`, `rounded-ctl`, `h-control-h`…). No hex colours, no default Tailwind colours, no `/40`-style opacity on token colours (they are CSS variables). `tests/Feature/Ui/DesignTokensTest.php` enforces this.
 - Motion: timings only from `resources/js/motion.ts` (`transition('drawerIn')`), never number literals in components. Reduced motion is handled there and in `app.css`.
@@ -102,7 +109,7 @@ Spec section 5 lists the conventions for all new code; these are how step 0 buil
 
 ## Commands
 - Dev servers: `composer run dev` (runs `php artisan dev`: server + queue + vite). Browser preview: `.claude/launch.json` entries `dev` (vite :5173) and `app` (artisan serve :8000).
-- Demo data: `php artisan migrate:fresh --seed` (DemoSeeder) creates workspace Demo (`/demo`) with demo@example.com / password as Owner, project WEB (~29 issues, active sprint) and prints a demo API token. Re-running without fresh skips.
+- Demo data: `php artisan migrate:fresh --seed` (DemoSeeder) creates workspace Demo (`/demo`) with demo@example.com / password as Owner, project WEB (~29 issues, active sprint, two starred saved filters) and prints a demo API token. Re-running without fresh skips.
 - Tests: `php artisan test` (Pest), one file: `php artisan test tests/Feature/XTest.php`. Tests run on MySQL db `pm_monkey_test` (phpunit.xml), not SQLite, because row locks matter.
 - Lint: `vendor/bin/pint` (PHP); `npm run build` runs `tsc` as the TS check
 - Build frontend: `npm run build`

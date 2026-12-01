@@ -13,6 +13,10 @@ use App\Services\AiRequestGuard;
 use App\Services\AiSettingsService;
 use App\Services\CommentService;
 use App\Services\SprintService;
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\ConnectTimeoutException;
+use GuzzleHttp\Exception\NetworkTimeoutException;
+use GuzzleHttp\Psr7\Request as GuzzleRequest;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -106,6 +110,16 @@ test('Review Focus 5: a reply that is not JSON, too big, empty or a provider err
     'a list, not an object' => [fn () => new AiReply('["bug"]', [], 10, 5), 'Couldn’t build a filter from that. Try different words.'],
     'provider 500' => [fn () => throw new AiProviderError("The AI provider didn't answer (HTTP 500). Try again later."), "The AI provider didn't answer (HTTP 500). Try again later."],
 ]);
+
+test('an unusable reply was still billed: its tokens are on the AiRequest row and in the usage', function () {
+    scriptAi([new AiReply('Sure! Here are your bugs.', [], 10, 5)]);
+
+    plainSearch($this)->assertUnprocessable();
+
+    $row = AiRequest::sole();
+    expect($row->tokens_in)->toBe(10)->and($row->tokens_out)->toBe(5)
+        ->and(app(AiSettingsService::class)->usage($this->ws)['used'])->toBe(15);
+});
 
 test('people are sent as names only and mapped back to emails; unknown and ambiguous names are dropped', function () {
     $ai = scriptAi([toolReply('set_filter', ['assignee' => ['Bob Builder', 'unassigned', 'Sam Same', 'Hidden Harriet'], 'reporter' => ['me', 'mia member']])]);
@@ -227,6 +241,11 @@ test('F1: a search that may have been billed still counts toward the cap; refusa
         ->and(app(AiSettingsService::class)->usage($this->ws)['used'])->toBe($row->tokens_in + $row->tokens_out);
 })->with([
     'timeout (the model may still be writing)' => [fn () => fn () => throw new ConnectionException('timed out'), true],
+    'connection refused (never reached the model)' => [fn () => fn () => throw new ConnectionException('cURL error 7: Failed to connect'), false],
+    // PR 63 review: Guzzle's exception type decides, whatever the message says.
+    'Guzzle network timeout, plain text' => [fn () => fn () => throw new ConnectionException('Request failed', 0, new NetworkTimeoutException('x', new GuzzleRequest('POST', 'https://api.test'))), true],
+    'Guzzle connect timeout (never connected)' => [fn () => fn () => throw new ConnectionException('cURL error 28: timed out', 0, new ConnectTimeoutException('x', new GuzzleRequest('POST', 'https://api.test'))), false],
+    'Guzzle refused, saying timed out' => [fn () => fn () => throw new ConnectionException('timed out', 0, new ConnectException('x', new GuzzleRequest('POST', 'https://api.test'))), false],
     'unreadable 200 (it answered)' => [fn () => Http::response('<html>gateway</html>', 200), true],
     'HTTP 500' => [fn () => Http::response(['error' => 'boom'], 500), false],
     'HTTP 401' => [fn () => Http::response(['error' => 'bad key'], 401), false],

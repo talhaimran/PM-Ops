@@ -5,6 +5,7 @@ use App\Models\Label;
 use App\Models\User;
 use App\Services\ColumnService;
 use App\Services\SprintService;
+use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
 
 // Step 4 (4-R10): the board, the project list and Search take the filter model and give the filter bar its options.
@@ -72,4 +73,39 @@ test('each list is capped', function () {
     $labels = $this->actingAs($this->me)->get(w('/search'))->viewData('page')['props']['filter_options']['labels'];
 
     expect($labels)->toHaveCount(200);
+});
+
+test('final review: a key redirects only from the layout search (go), not from the filter bar box', function () {
+    makeIssue($this->web, $this->admin, ['title' => 'First']);
+
+    $this->actingAs($this->me)->get(w('/search?q=WEB-1&go=1'))->assertRedirect(w('/issues/WEB-1'));
+    $this->actingAs($this->me)->get(w('/search?q=WEB-1'))->assertOk()
+        ->assertInertia(fn (Assert $page) => $page->component('Search')->where('filter.q', 'WEB-1')->has('issues.data', 1)->missing('filter.go'));
+});
+
+test('final review: Search says whether you can bulk edit, and the pages share the real cap', function () {
+    $viewer = addMember($this->web, User::factory()->create(['email' => 'view@example.com']), ProjectRole::Viewer);
+    config(['pm.bulk_limit' => 7]);
+
+    $this->actingAs($viewer)->get(w('/search'))->assertInertia(fn (Assert $page) => $page->where('can.bulk', false)->where('bulkLimit', 7));
+    $this->actingAs($this->me)->get(w('/search'))->assertInertia(fn (Assert $page) => $page->where('can.bulk', true));
+});
+
+test('final review re-review: can.bulk costs the same queries however many projects you are in', function () {
+    $viewer = addMember($this->web, User::factory()->create(['email' => 'many@example.com']), ProjectRole::Viewer);
+    $count = function () use ($viewer) {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $this->actingAs($viewer)->get(w('/search'))->assertInertia(fn (Assert $page) => $page->where('can.bulk', false));
+        DB::disableQueryLog();
+
+        return count(DB::getQueryLog());
+    };
+    $count(); // the first request warms caches
+    $one = $count();
+    foreach (range(1, 5) as $i) {
+        addMember(makeProject($this->admin, "VX{$i}", "Viewer {$i}"), $viewer, ProjectRole::Viewer);
+    }
+
+    expect($count())->toBe($one);
 });

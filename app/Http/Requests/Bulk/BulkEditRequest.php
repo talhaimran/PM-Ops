@@ -20,17 +20,19 @@ class BulkEditRequest extends FormRequest
             return ['token' => ['required', 'string', 'max:2000000']];
         }
 
+        // Canonical only (WEB-1, not WEB-01): apply() matches versions by the key text.
+        $key = 'regex:/^[A-Za-z][A-Za-z0-9]{1,9}-[1-9]\d*$/';
         $max = 'max:'.BulkEditService::limit();
         $items = [
             'items.*' => ['array'],
-            'items.*.key' => ['required', 'string', 'max:30'],
+            'items.*.key' => ['required', 'string', $key],
             'items.*.version' => ['required', 'integer', 'min:1'],
         ];
 
         $selection = $this->routeIs('bulk-edit.apply')
             ? ['items' => ['required', 'array', 'min:1', $max], ...$items, 'confirm' => ['sometimes', 'boolean']]
             // The filter is checked by FilterService::normalize, which names the forms each field takes.
-            : ['keys' => ['required_without:all', 'array', 'min:1', $max], 'keys.*' => ['string', 'max:30'], 'all' => ['sometimes', 'accepted'], 'filter' => ['sometimes', 'array']];
+            : ['keys' => ['required_without:all', 'array', 'min:1', $max], 'keys.*' => ['string', $key], 'all' => ['sometimes', 'accepted'], 'filter' => ['sometimes', 'array']];
         $fields = ['assignee', 'status', 'priority', 'labels_add', 'labels_remove', 'sprint', 'estimate'];
 
         return [

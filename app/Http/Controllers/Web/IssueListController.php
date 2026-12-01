@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Web;
 
+use App\Enums\ProjectRole;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Web\Concerns\PresentsIssue;
 use App\Http\Requests\Board\BoardFilterRequest;
@@ -53,11 +54,12 @@ class IssueListController extends Controller
 
     public function search(IssueListRequest $request): Response|RedirectResponse
     {
-        $params = array_filter($request->validated(), fn ($v) => $v !== null && $v !== '');
+        $go = $request->boolean('go');
+        $params = array_filter(Arr::except($request->validated(), 'go'), fn ($v) => $v !== null && $v !== '');
         $q = trim($params['q'] ?? '');
 
-        // An exact key the user can see goes straight to the issue.
-        if (preg_match('/^[A-Za-z][A-Za-z0-9]{1,9}-\d+$/', $q)) {
+        // From the layout's search box only (not the filter bar, which searches as you type): an exact key the user can see goes straight to the issue.
+        if ($go && preg_match('/^[A-Za-z][A-Za-z0-9]{1,9}-\d+$/', $q)) {
             try {
                 return redirect()->route('issues.show', $this->issues->resolve($request->user(), $q)->key);
             } catch (ValidationException) {
@@ -72,6 +74,9 @@ class IssueListController extends Controller
             'sort' => $params['sort'] ?? null,
             'filter_options' => $this->filters->options($request->user()),
             ...$this->saved->forPage($request->user()),
+            // Bulk edit is offered when at least one project in reach takes writes from this person.
+            // From my_role, one query: Owners and Admins who haven't joined a project can't write there (ProjectPolicy joinFirst).
+            'can' => ['bulk' => $request->user()->canWrite() && $request->user()->accessibleProjects()->get()->contains(fn ($p) => ProjectRole::tryFrom((string) $p->my_role)?->canWrite())],
             // B-R10: the selection can start runs when a provider and Mode C are on; each project's own switch is checked at start.
             'ask' => $this->canAsk() ? $this->askAgent($request->user(), $this->current->id()) : null,
         ]);

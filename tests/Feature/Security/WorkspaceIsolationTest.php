@@ -718,3 +718,15 @@ test('a support session opened in A never shows B, even though its user is in B'
         'staff' => ['name' => 'Sue', 'email' => 'sue@pmops.test'], 'target_user_id' => User::factory()->create()->id, 'reason' => 'x', 'minutes' => 5,
     ])->assertUnprocessable();
 });
+
+test('a filter shared with a project of B is never listed or run from A', function () {
+    $ops = Project::where('workspace_id', $this->b->id)->where('key', 'OPS')->sole();
+    $shared = SavedFilter::create(['workspace_id' => $this->b->id, 'user_id' => $this->bob->id, 'project_id' => $ops->id, 'name' => 'B-SECRET shared', 'filter' => ['type' => ['bug']], 'visibility' => 'project']);
+    $before = workspaceSnapshot($this->b);
+
+    $list = $this->withToken($this->annA[1])->getJson('/api/v1/saved-filters')->assertOk();
+    $run = $this->withToken($this->annA[1])->getJson("/api/v1/saved-filters/{$shared->id}/issues")->assertNotFound();
+
+    expect($list->getContent().$run->getContent())->not->toContain(B_MARKER)->and($list->json('data'))->toBe([]);
+    expect(workspaceSnapshot($this->b))->toBe($before);
+});
