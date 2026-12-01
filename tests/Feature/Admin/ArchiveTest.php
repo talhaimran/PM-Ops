@@ -20,6 +20,7 @@ use App\Models\IssueLink;
 use App\Models\Project;
 use App\Models\SystemEvent;
 use App\Models\User;
+use App\Models\WorkspaceInvitation;
 use App\Policies\ProjectPolicy;
 use App\Services\AgentRunService;
 use App\Services\ApprovalService;
@@ -261,4 +262,16 @@ test('the Archived read-only state shows on the project page and the web edit pa
 
     $this->actingAs($this->owner)->get(w('/projects/OLD'))->assertInertia(fn (Assert $p) => $p->where('project.archived_at', fn ($v) => $v !== null)->where('project.can_archive', true));
     $this->actingAs($this->member)->get(w('/projects/OLD'))->assertInertia(fn (Assert $p) => $p->where('project.can_archive', false));
+});
+
+test('the workspace invite picker and invite() leave archived projects out', function () {
+    archiveOld($this);
+
+    $this->actingAs($this->owner)->get(w('/settings/members'))->assertInertia(fn (Assert $p) => $p
+        ->where('projects', ['WEB'])
+        ->where('soleAdminOf', fn ($sole) => collect($sole)->flatten()->contains('OLD')));
+
+    $this->actingAs($this->owner)->post(w('/settings/members/invitations'), ['email' => 'new@example.com', 'role' => 'member', 'project' => 'OLD', 'project_role' => 'member'])
+        ->assertSessionHasErrors(['project' => 'OLD is archived. Restore it to make changes.']);
+    expect(WorkspaceInvitation::where('email', 'new@example.com')->count())->toBe(0);
 });

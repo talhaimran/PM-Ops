@@ -13,6 +13,7 @@ use App\Http\Requests\Workspaces\UpdateWorkspaceRequest;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Models\WorkspaceInvitation;
+use App\Policies\ProjectPolicy;
 use App\Services\CurrentWorkspace;
 use App\Services\InvitationService;
 use App\Services\SocialSignInService;
@@ -167,7 +168,8 @@ class WorkspaceSettingsController extends Controller
                     'invited_by' => $i->inviter?->name,
                     'expires_at' => $i->expires_at,
                 ])->all(),
-            'projects' => $projects->pluck('key')->all(),
+            // 5-R3: archived projects are left out of the picker; soleAdminOf still covers them.
+            'projects' => $projects->filter->isWritable()->pluck('key')->values()->all(),
             // Who needs a new project admin picked before they can be removed.
             'soleAdminOf' => (object) $projects->filter(fn ($p) => $p->members->count() === 1)
                 ->groupBy(fn ($p) => $p->members->first()->id)->map(fn ($ps) => $ps->pluck('key')->values()->all())->all(),
@@ -184,7 +186,9 @@ class WorkspaceSettingsController extends Controller
         $project = null;
         if (filled($data['project'] ?? null)) {
             $project = $workspace->projects()->where('key', strtoupper($data['project']))->first()
-                ?? throw ValidationException::withMessages(['project' => "No project {$data['project']} in {$workspace->name}. Projects: ".$workspace->projects()->orderBy('key')->pluck('key')->implode(', ').'.']);
+                ?? throw ValidationException::withMessages(['project' => "No project {$data['project']} in {$workspace->name}. Projects: ".$workspace->projects()->active()->orderBy('key')->pluck('key')->implode(', ').'.']);
+            // 5-R2: an invitation would add a member to it.
+            $project->isWritable() || throw ValidationException::withMessages(['project' => ProjectPolicy::archived($project)]);
         }
         $this->invitations->invite(
             $workspace, $request->user(), $data['email'], WorkspaceRole::from($data['role']),
