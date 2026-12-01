@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Enums\AiProviderType;
 use App\Models\AgentRun;
 use App\Models\AiProvider;
+use App\Models\AiRequest;
 use App\Models\Project;
 use App\Models\ProjectAgentSettings;
 use App\Models\User;
@@ -48,9 +49,18 @@ class AiSettingsService
     /** @return array{cap: ?int, used: int} The cap is kept in the workspace's row whether the provider is the server's or its own. */
     public function usage(Workspace $workspace): array
     {
-        // B-R9: this month's usage is counted from the workspace's runs (tokens_used_month is no longer read).
-        // shortcut: only runs count, add search (step 4) and release notes (step 8) to the sum in their steps.
-        return ['cap' => $this->row($workspace)?->monthly_token_cap, 'used' => AgentRun::monthTokens($workspace)];
+        // B-R9, 4-D3: this month's usage is the workspace's runs plus its other AI requests (plain-English search).
+        return ['cap' => $this->row($workspace)?->monthly_token_cap, 'used' => AgentRun::monthTokens($workspace) + AiRequest::monthTokens($workspace)];
+    }
+
+    /** B-D10: why nothing more may be sent to the provider this month (usage reached the cap), or null. No cap set: no limit. */
+    public function capReached(Workspace $workspace): ?string
+    {
+        ['cap' => $cap, 'used' => $used] = $this->usage($workspace);
+
+        return $cap !== null && $used >= $cap
+            ? 'Your workspace used its '.number_format($cap).' AI tokens for '.now()->utc()->format('F').'. An Owner or Admin can raise the cap in Settings → AI.'
+            : null;
     }
 
     /** Step B: what one in-app run may do before it stops (B-R2), from the workspace's settings. @return array{max_steps: int, token_budget: int, timeout_seconds: int} */
@@ -76,10 +86,10 @@ class AiSettingsService
     }
 
     /**
-     * Owners and Admins (B-D6): this month's tokens by agent and the workspace's last 20 runs: who, which agent, issue, role,
-     * status, tokens. No instruction, steps or changes: only a run's starter sees those.
+     * Owners and Admins (B-D6): this month's tokens by agent and by plain-English search (4-D3), and the workspace's last 20
+     * runs: who, which agent, issue, role, status, tokens. No instruction, steps or changes: only a run's starter sees those.
      *
-     * @return array{by_agent: list<array{agent: string, tokens: int}>, recent: list<array<string, mixed>>}
+     * @return array{by_agent: list<array{agent: string, tokens: int}>, search_tokens: int, recent: list<array<string, mixed>>}
      */
     public function usageDetail(Workspace $workspace): array
     {
@@ -90,6 +100,7 @@ class AiSettingsService
 
         return [
             'by_agent' => $byAgent->map(fn ($r) => ['agent' => $r->agent ?? 'Removed agent', 'tokens' => (int) $r->tokens])->all(),
+            'search_tokens' => AiRequest::monthTokens($workspace),
             'recent' => $recent->map(fn (AgentRun $r) => [
                 'id' => $r->id, 'who' => $r->user?->name ?? 'Removed user', 'agent' => $r->agent?->name ?? 'Removed agent', 'issue_key' => $r->issue_key,
                 'role' => $r->role_name, 'status' => $r->status->value, 'tokens' => $r->tokens_in + $r->tokens_out, 'created_at' => $r->created_at,

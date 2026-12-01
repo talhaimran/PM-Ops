@@ -45,6 +45,7 @@ export default function Ai({
     mode_c,
     limits,
     by_agent,
+    search_tokens,
     recent,
 }: {
     connection: Connection | null;
@@ -53,6 +54,7 @@ export default function Ai({
     mode_c: boolean;
     limits: Limits;
     by_agent: { agent: string; tokens: number }[];
+    search_tokens: number;
     recent: RunRow[];
 }) {
     const fromServer = connection?.source === 'env';
@@ -208,7 +210,8 @@ export default function Ai({
                 {connection && (
                     <section className="rounded-card bg-card p-5 shadow sm:p-6">
                         <h2 className="text-lg text-text">Usage this month</h2>
-                        <p className="mt-1 text-sm text-muted">Tokens used by in-app agent runs, counted from the 1st (UTC).</p>
+                        <p className="mt-1 text-sm text-muted">Tokens used by in-app agent runs and plain-English search, counted from the 1st (UTC).</p>
+                        {search_tokens > 0 && <p className="mt-1 text-sm text-text">Plain-English search: {search_tokens.toLocaleString()} tokens</p>}
                         {recent.length === 0 ? (
                             <p className="mt-3 text-sm text-muted">No runs yet.</p>
                         ) : (

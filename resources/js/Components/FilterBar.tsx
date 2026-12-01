@@ -1,9 +1,10 @@
+import PrimaryButton from '@/Components/PrimaryButton';
 import SavedFilters from '@/Components/SavedFilters';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
 import { activeFields, addable, chipValue, def, type Estimate, type FieldDef, type Filter, type FilterOptions, type FilterValue, presetRanges, type Range, type SavedFilterItem, withField } from '@/filters';
 import { Listbox, ListboxButton, ListboxOption, ListboxOptions, Menu, MenuButton, MenuItem, MenuItems, Popover, PopoverButton, PopoverPanel } from '@headlessui/react';
-import { Check, Plus, Search, X } from 'lucide-react';
+import { Check, Plus, Search, Sparkles, X } from 'lucide-react';
 import { FormEvent, useEffect, useRef, useState } from 'react';
 
 const panel = 'z-30 rounded-ctl border border-line bg-card shadow-pop [--anchor-gap:4px]';
@@ -166,10 +167,129 @@ function Chip({ d, value, options, open, onSet, onRemove }: { d: FieldDef; value
     );
 }
 
+type Proposal = { filter: Filter; dropped: { field: string; value: string; reason: string }[] };
+
+/** The XSRF-TOKEN cookie Laravel refreshes on every response (as echo.ts reads it). */
+const xsrf = () => decodeURIComponent(document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/)?.[1] ?? '');
+
+/**
+ * Plain-English search (4-R20): the words go to the server, which asks the workspace's AI provider and answers with a
+ * proposed filter. The proposal shows as chips the person can adjust; the results change only on Apply.
+ */
+function PlainSearch({ options, onApply }: { options: FilterOptions; onApply: (next: Filter) => void }) {
+    const [text, setText] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const [proposal, setProposal] = useState<Proposal | null>(null);
+    const submit = async (e: FormEvent) => {
+        e.preventDefault();
+        if (!text.trim() || busy) return;
+        setBusy(true);
+        setError(null);
+        try {
+            const response = await fetch(route('search.ai'), {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-XSRF-TOKEN': xsrf() },
+                body: JSON.stringify({ text }),
+            });
+            const body = await response.json().catch(() => ({}));
+            if (response.ok) setProposal({ filter: body.filter ?? {}, dropped: body.dropped ?? [] });
+            else setError(response.status === 429 ? 'Too many searches. Wait a minute and try again.' : (body.errors?.text?.[0] ?? body.message ?? 'Plain-English search didn’t answer. Try again.'));
+        } catch {
+            setError('Plain-English search didn’t answer. Try again.');
+        } finally {
+            setBusy(false);
+        }
+    };
+    const fields = proposal ? activeFields(proposal.filter) : [];
+    const q = proposal?.filter.q as string | undefined;
+    const set = (name: string, value: FilterValue | undefined) => setProposal((p) => p && { ...p, filter: withField(p.filter, name, value) });
+
+    return (
+        <>
+            <form onSubmit={submit} className="flex w-full gap-2 sm:w-auto">
+                <div className="relative min-w-0 flex-1 sm:w-72">
+                    <Sparkles className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden="true" />
+                    <TextInput
+                        aria-label="Describe the issues you want"
+                        placeholder="Describe the issues you want"
+                        maxLength={300}
+                        className="w-full !h-control-h ps-9"
+                        value={text}
+                        onChange={(e) => setText(e.target.value)}
+                    />
+                </div>
+                <SecondaryButton type="submit" disabled={busy || !text.trim()} className="!h-control-h whitespace-nowrap">
+                    {busy ? 'Building…' : 'Build filter'}
+                </SecondaryButton>
+            </form>
+            {error && (
+                <p role="alert" className="basis-full text-sm text-t-bad">
+                    {error}
+                </p>
+            )}
+            {proposal && (
+                <section aria-label="Proposed filter" className="basis-full space-y-2 rounded-ctl border border-line bg-card-2 p-3">
+                    <p role="status" className="text-sm text-muted">
+                        Built from your words. Check the filters, then apply.
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                        {q && (
+                            <span className="inline-flex h-control-h-sm max-w-full items-stretch overflow-hidden rounded-sm border border-line-2 bg-card text-sm font-semibold">
+                                <span className="flex shrink-0 items-center pe-2 ps-2.5 text-muted">Text</span>
+                                <span className="flex min-w-0 items-center border-s border-line px-2">
+                                    <span className="truncate">{q}</span>
+                                </span>
+                                <button type="button" aria-label="Remove Text filter" className="flex w-7 shrink-0 items-center justify-center border-s border-line text-muted hover:bg-well hover:text-text" onClick={() => set('q', undefined)}>
+                                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                                </button>
+                            </span>
+                        )}
+                        {fields.map((name) => (
+                            <Chip key={name} d={def(name)!} value={proposal.filter[name]} options={options} open={false} onSet={(v) => set(name, v)} onRemove={() => set(name, undefined)} />
+                        ))}
+                        {fields.length === 0 && !q && <span className="text-sm text-muted">No filters left to apply.</span>}
+                    </div>
+                    {proposal.dropped.length > 0 && (
+                        <div className="text-sm text-muted">
+                            <p>Left out:</p>
+                            <ul className="list-disc ps-5">
+                                {proposal.dropped.map((d, i) => (
+                                    <li key={i} className="break-words">
+                                        {def(d.field)?.label ?? d.field} “{d.value}”: {d.reason}
+                                    </li>
+                                ))}
+                            </ul>
+                        </div>
+                    )}
+                    <div className="flex gap-2">
+                        <PrimaryButton
+                            type="button"
+                            className="!h-control-h-sm"
+                            disabled={fields.length === 0 && !q}
+                            onClick={() => {
+                                onApply(proposal.filter);
+                                setProposal(null);
+                            }}
+                        >
+                            Apply
+                        </PrimaryButton>
+                        <SecondaryButton type="button" className="!h-control-h-sm" onClick={() => setProposal(null)}>
+                            Discard
+                        </SecondaryButton>
+                    </div>
+                </section>
+            )}
+        </>
+    );
+}
+
 /**
  * The one filter bar (4-R10): a search box, a chip per filter (several values in a chip are OR, chips are AND), Add filter and Clear.
  * `filter` is what the server normalized from the URL; `onChange` gets the whole next filter and the page visits the URL with it.
  * `count` is announced politely after each change. `actions` sits on the right (Export). `saved` adds the Saved filters menu and Save view.
+ * `ai` adds the plain-English search box (Search only; the page passes it only when the workspace has an AI provider).
  */
 export default function FilterBar({
     filter,
@@ -179,6 +299,7 @@ export default function FilterBar({
     count,
     actions,
     saved,
+    ai = false,
 }: {
     filter: Filter;
     options: FilterOptions;
@@ -187,6 +308,7 @@ export default function FilterBar({
     count?: number;
     actions?: React.ReactNode;
     saved?: { items: SavedFilterItem[]; saveTo: string[] };
+    ai?: boolean;
 }) {
     const [search, setSearch] = useState((filter.q as string | undefined) ?? '');
     // The latest filter, so a debounced search never sends an older one.
@@ -213,7 +335,7 @@ export default function FilterBar({
                 <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden="true" />
                 <TextInput type="search" aria-label="Filter issues by text" placeholder="Filter issues" className="w-full !h-control-h ps-9" value={search} onChange={(e) => setSearch(e.target.value)} />
             </div>
-            {/* Task 5: the plain-English search box goes here, hidden without an AI provider. */}
+            {ai && <PlainSearch options={options} onApply={onChange} />}
             {[...active, ...pendingNow].map((name) => {
                 const d = def(name)!;
                 return (
