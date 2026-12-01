@@ -13,6 +13,10 @@ use App\Services\AiRequestGuard;
 use App\Services\AiSettingsService;
 use App\Services\CommentService;
 use App\Services\SprintService;
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\ConnectTimeoutException;
+use GuzzleHttp\Exception\NetworkTimeoutException;
+use GuzzleHttp\Psr7\Request as GuzzleRequest;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -238,6 +242,10 @@ test('F1: a search that may have been billed still counts toward the cap; refusa
 })->with([
     'timeout (the model may still be writing)' => [fn () => fn () => throw new ConnectionException('timed out'), true],
     'connection refused (never reached the model)' => [fn () => fn () => throw new ConnectionException('cURL error 7: Failed to connect'), false],
+    // PR 63 review: Guzzle's exception type decides, whatever the message says.
+    'Guzzle network timeout, plain text' => [fn () => fn () => throw new ConnectionException('Request failed', 0, new NetworkTimeoutException('x', new GuzzleRequest('POST', 'https://api.test'))), true],
+    'Guzzle connect timeout (never connected)' => [fn () => fn () => throw new ConnectionException('cURL error 28: timed out', 0, new ConnectTimeoutException('x', new GuzzleRequest('POST', 'https://api.test'))), false],
+    'Guzzle refused, saying timed out' => [fn () => fn () => throw new ConnectionException('timed out', 0, new ConnectException('x', new GuzzleRequest('POST', 'https://api.test'))), false],
     'unreadable 200 (it answered)' => [fn () => Http::response('<html>gateway</html>', 200), true],
     'HTTP 500' => [fn () => Http::response(['error' => 'boom'], 500), false],
     'HTTP 401' => [fn () => Http::response(['error' => 'bad key'], 401), false],

@@ -7,6 +7,9 @@ use App\Models\Workspace;
 use App\Services\AiRequestGuard;
 use App\Services\AiSettingsService;
 use ErrorException;
+use GuzzleHttp\Exception\NetworkTimeoutException;
+use GuzzleHttp\Exception\ResponseTimeoutException;
+use GuzzleHttp\Exception\TransferException;
 use Illuminate\Http\Client\ConnectionException;
 use TypeError;
 
@@ -47,8 +50,11 @@ class AiClient
             $response = $adapter->send($http, $base, $connection['model'], $this->settings->key($workspace), $system, $messages, $tools);
         } catch (ConnectionException $e) {
             // Not chained: the original names the URL. Only a timeout is counted: the model may still be writing (and billing) after we stop waiting; a refused connection, DNS or TLS failure never reached it.
-            // shortcut: a timeout is recognised by cURL's "error 28" / "timed out" text, make it an errno check if Guzzle's handler context becomes reliable.
-            $timedOut = (bool) preg_match('/cURL error 28|timed out/i', $e->getMessage());
+            // Guzzle's exception type decides (a connect timeout never reached the model); the message text only when there is no Guzzle exception.
+            $cause = $e->getPrevious();
+            $timedOut = $cause instanceof TransferException
+                ? $cause instanceof NetworkTimeoutException || $cause instanceof ResponseTimeoutException
+                : (bool) preg_match('/cURL error 28|timed out/i', $e->getMessage());
             throw new AiProviderError("The AI provider didn't answer in time. Try again later.", $timedOut ? (int) ceil($sent / 3) : 0, $timedOut ? self::MAX_OUTPUT : 0);
         }
         // The body may echo the key or the prompt, so only the status is kept.
