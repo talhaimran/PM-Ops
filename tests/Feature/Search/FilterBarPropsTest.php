@@ -5,6 +5,7 @@ use App\Models\Label;
 use App\Models\User;
 use App\Services\ColumnService;
 use App\Services\SprintService;
+use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
 
 // Step 4 (4-R10): the board, the project list and Search take the filter model and give the filter bar its options.
@@ -88,4 +89,23 @@ test('final review: Search says whether you can bulk edit, and the pages share t
 
     $this->actingAs($viewer)->get(w('/search'))->assertInertia(fn (Assert $page) => $page->where('can.bulk', false)->where('bulkLimit', 7));
     $this->actingAs($this->me)->get(w('/search'))->assertInertia(fn (Assert $page) => $page->where('can.bulk', true));
+});
+
+test('final review re-review: can.bulk costs the same queries however many projects you are in', function () {
+    $viewer = addMember($this->web, User::factory()->create(['email' => 'many@example.com']), ProjectRole::Viewer);
+    $count = function () use ($viewer) {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $this->actingAs($viewer)->get(w('/search'))->assertInertia(fn (Assert $page) => $page->where('can.bulk', false));
+        DB::disableQueryLog();
+
+        return count(DB::getQueryLog());
+    };
+    $count(); // the first request warms caches
+    $one = $count();
+    foreach (range(1, 5) as $i) {
+        addMember(makeProject($this->admin, "VX{$i}", "Viewer {$i}"), $viewer, ProjectRole::Viewer);
+    }
+
+    expect($count())->toBe($one);
 });

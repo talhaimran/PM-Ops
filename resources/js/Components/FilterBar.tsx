@@ -2,7 +2,7 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import SavedFilters from '@/Components/SavedFilters';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
-import { activeFields, addable, chipValue, def, type Estimate, type FieldDef, type Filter, type FilterOptions, type FilterValue, presetRanges, type Range, type SavedFilterItem, withField } from '@/filters';
+import { activeFields, addable, chipValue, def, type Estimate, FIELD_DEFS, type FieldDef, type Filter, type FilterOptions, type FilterValue, presetRanges, type Range, type SavedFilterItem, withField } from '@/filters';
 import { Listbox, ListboxButton, ListboxOption, ListboxOptions, Menu, MenuButton, MenuItem, MenuItems, Popover, PopoverButton, PopoverPanel } from '@headlessui/react';
 import { usePage } from '@inertiajs/react';
 import { Check, Plus, Search, Sparkles, X } from 'lucide-react';
@@ -329,7 +329,8 @@ export default function FilterBar({
     }, [search]);
 
     // A bad value comes back as a validation error on the visit: say so instead of dropping it.
-    const error = Object.values((usePage().props.errors ?? {}) as Record<string, string>)[0];
+    // Only the filter's own fields: other forms on the page (Save view, bulk edit, new issue) show their own errors.
+    const error = Object.entries((usePage().props.errors ?? {}) as Record<string, string>).find(([k]) => ['q', 'sort', ...FIELD_DEFS.map((d) => d.name)].includes(k.split('.')[0]))?.[1];
     const choose = addable(filter, options).filter((d) => !pending.includes(d.name));
 
     return (

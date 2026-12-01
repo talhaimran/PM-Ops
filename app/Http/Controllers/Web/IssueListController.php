@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Web;
 
+use App\Enums\ProjectRole;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Web\Concerns\PresentsIssue;
 use App\Http\Requests\Board\BoardFilterRequest;
@@ -74,7 +75,8 @@ class IssueListController extends Controller
             'filter_options' => $this->filters->options($request->user()),
             ...$this->saved->forPage($request->user()),
             // Bulk edit is offered when at least one project in reach takes writes from this person.
-            'can' => ['bulk' => $request->user()->accessibleProjects()->get()->contains(fn ($p) => $request->user()->can('contribute', $p))],
+            // From my_role, one query: Owners and Admins who haven't joined a project can't write there (ProjectPolicy joinFirst).
+            'can' => ['bulk' => $request->user()->canWrite() && $request->user()->accessibleProjects()->get()->contains(fn ($p) => ProjectRole::tryFrom((string) $p->my_role)?->canWrite())],
             // B-R10: the selection can start runs when a provider and Mode C are on; each project's own switch is checked at start.
             'ask' => $this->canAsk() ? $this->askAgent($request->user(), $this->current->id()) : null,
         ]);
