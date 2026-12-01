@@ -16,6 +16,7 @@ use App\Models\Issue;
 use App\Models\Project;
 use App\Models\ProjectAgentSettings;
 use App\Models\User;
+use App\Support\ProjectTemplates;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
@@ -25,7 +26,7 @@ class ProjectService
 {
     private const SIDEBAR_LIMIT = 30;
 
-    public function __construct(private CurrentWorkspace $current, private AuditLogger $audit, private Entitlements $entitlements, private WorkspaceUsage $usage, private AgentService $agents, private StatusService $statuses, private MembershipService $memberships) {}
+    public function __construct(private CurrentWorkspace $current, private AuditLogger $audit, private Entitlements $entitlements, private WorkspaceUsage $usage, private AgentService $agents, private StatusService $statuses, private MembershipService $memberships, private LabelService $labels) {}
 
     /** $archived: the archived ones instead of the active ones (5-R3). */
     public function listFor(User $user, int $perPage = 25, ?int $page = null, ?string $cursor = null, int $max = 100, bool $archived = false): LengthAwarePaginator
@@ -95,12 +96,27 @@ class ProjectService
         return ['groups' => $groups, 'more' => $rows->count() > self::SIDEBAR_LIMIT];
     }
 
-    /** @param array{key: string, name: string, description?: ?string} $data */
+    /**
+     * 5-R7, 5-R8: `template` (scrum|kanban|bugs) or `copy_from` (a project key the creator can see), never both.
+     *
+     * @param  array{key: string, name: string, description?: ?string, template?: ?string, copy_from?: ?string}  $data
+     */
     public function create(User $creator, array $data): Project
     {
         $workspace = $this->current->get();
+        $template = $data['template'] ?? null;
+        $copyFrom = $data['copy_from'] ?? null;
+        $data = Arr::except($data, ['template', 'copy_from']);
+        if ($template && $copyFrom) {
+            throw ValidationException::withMessages(['template' => 'Pick a template or copy a project\'s setup, not both.']);
+        }
+        if ($template && ! isset(ProjectTemplates::all()[$template])) {
+            throw ValidationException::withMessages(['template' => 'Unknown template "'.$template.'". Valid templates: '.implode(', ', array_keys(ProjectTemplates::all())).'.']);
+        }
+        // Seen by the creator only (archived allowed): anything else is the same 404 as a missing key.
+        $source = $copyFrom ? $this->resolve($creator, $copyFrom) : null;
 
-        return $this->entitlements->locked($workspace, function () use ($creator, $data, $workspace) {
+        return $this->entitlements->locked($workspace, function () use ($creator, $data, $workspace, $template, $source) {
             $this->entitlements->ensure($workspace, Entitlement::Projects);
             // The creator becomes the project's Admin: a billed seat if they were a Viewer.
             $this->entitlements->ensurePerson($workspace, $this->usage->isBilled($workspace, $creator->email), true);
@@ -109,14 +125,39 @@ class ProjectService
             $project->workspace_id = $this->current->get()->id;
             $project->save();
             $this->memberships->add($project, $creator, ProjectRole::Admin);
-            foreach (array_keys(Column::DEFAULTS) as $i => $name) {
-                $column = $project->columns()->create(['name' => $name, 'position' => $i])->setRelation('project', $project);
-                $this->statuses->attach($column, $this->statuses->forColumn($workspace, $name, Column::DEFAULTS[$name], $project->key, $creator));
+            if ($source) {
+                $this->copySetup($source, $project);
+            } else {
+                $columns = $template ? ProjectTemplates::all()[$template]['columns'] : Column::DEFAULTS;
+                foreach (array_keys($columns) as $i => $name) {
+                    $column = $project->columns()->create(['name' => $name, 'position' => $i])->setRelation('project', $project);
+                    $this->statuses->attach($column, $this->statuses->forColumn($workspace, $name, $columns[$name], $project->key, $creator));
+                }
+                foreach ($template ? ProjectTemplates::all()[$template]['labels'] : [] as $label) {
+                    $this->labels->create($project, ['name' => $label]);
+                }
             }
-            $this->audit->log('project.created', $project, ['name' => $project->name], $this->current->get(), $creator);
+            $this->audit->log('project.created', $project, ['name' => $project->name] + ($template ? ['template' => $template] : []) + ($source ? ['copied_from' => $source->key] : []), $this->current->get(), $creator);
 
             return $project;
         });
+    }
+
+    /** 5-R8: columns in order with their library statuses, labels, agent instructions and the Mode C switch; no issues, sprints, members or filters. */
+    private function copySetup(Project $source, Project $project): void
+    {
+        foreach ($source->columns()->with('statuses')->orderBy('position')->orderBy('id')->get() as $i => $from) {
+            $column = $project->columns()->create(['name' => $from->name, 'position' => $i])->setRelation('project', $project);
+            foreach ($from->statuses as $status) {
+                $this->statuses->attach($column, $status);
+            }
+        }
+        foreach ($source->labels()->orderBy('id')->get() as $label) {
+            $this->labels->create($project, ['name' => $label->name, 'color' => $label->color]);
+        }
+        if ($settings = $source->agentSettings) {
+            ProjectAgentSettings::create(['project_id' => $project->id, 'instructions' => $settings->instructions, 'mode_c_enabled' => $settings->mode_c_enabled]);
+        }
     }
 
     /** @param array{name?: string, description?: ?string, agent_instructions?: ?string, mode_c_enabled?: bool} $data */

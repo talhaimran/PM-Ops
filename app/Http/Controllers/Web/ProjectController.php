@@ -5,13 +5,14 @@ namespace App\Http\Controllers\Web;
 use App\Enums\ProjectRole;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Projects\DestroyProjectRequest;
-use App\Http\Requests\Projects\StoreProjectRequest;
+use App\Http\Requests\Projects\StoreWebProjectRequest;
 use App\Http\Requests\Projects\UpdateProjectRequest;
 use App\Http\Resources\ColumnResource;
 use App\Http\Resources\LabelResource;
 use App\Http\Resources\ProjectInvitationResource;
 use App\Http\Resources\ProjectResource;
 use App\Http\Resources\StatusResource;
+use App\Models\Column;
 use App\Models\Project;
 use App\Models\WorkspaceInvitation;
 use App\Services\AiSettingsService;
@@ -19,6 +20,7 @@ use App\Services\CurrentWorkspace;
 use App\Services\IssueService;
 use App\Services\ProjectService;
 use App\Services\WorkspaceMemberService;
+use App\Support\ProjectTemplates;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -38,6 +40,10 @@ class ProjectController extends Controller
             'projects' => ProjectResource::collection($user->accessibleProjects()->active()->orderBy('key')->get())->resolve(),
             // 5-R3: the Archived tab. Read-only, with Restore for whoever may.
             'archived' => ProjectResource::collection($user->accessibleProjects()->whereNotNull('projects.archived_at')->orderBy('key')->get())->resolve(),
+            // 5-R8: the "Copy setup from" choices; the server still takes an archived key.
+            'copyable' => $user->accessibleProjects()->active()->orderBy('key')->get(['projects.key', 'projects.name'])->map->only(['key', 'name'])->all(),
+            // The first card is today's default setup (id '' = no template).
+            'templates' => collect(['' => ['name' => 'Default', 'columns' => Column::DEFAULTS], ...ProjectTemplates::all()])->map(fn ($t, $id) => ['id' => (string) $id, 'name' => $t['name'], 'columns' => array_keys($t['columns'])])->values()->all(),
             'invitations' => ProjectInvitationResource::collection(
                 // Only to a verified address: anyone can type an email they don't own.
                 $user->hasVerifiedEmail() ? WorkspaceInvitation::with('project')->where('email', strtolower($user->email))->latest()->get() : []
@@ -58,7 +64,7 @@ class ProjectController extends Controller
         return redirect()->route('projects.show', $project->key);
     }
 
-    public function store(StoreProjectRequest $request): RedirectResponse
+    public function store(StoreWebProjectRequest $request): RedirectResponse
     {
         Gate::authorize('create', Project::class);
         $project = $this->projects->create($request->user(), $request->validated());
