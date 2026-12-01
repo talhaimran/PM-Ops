@@ -8,9 +8,6 @@ use Illuminate\Http\Client\Response;
 /** Step B (B-D1): AiClient's neutral shape to and from Anthropic's Messages API. */
 class AnthropicAdapter
 {
-    // shortcut: a fixed output cap per call, make it a setting if long drafts get cut off.
-    private const MAX_TOKENS = 4096;
-
     public function send(PendingRequest $http, string $base, string $model, #[\SensitiveParameter] ?string $key, string $system, array $messages, array $tools): Response
     {
         $wire = [];
@@ -35,7 +32,7 @@ class AnthropicAdapter
 
         return $http->withHeaders(['x-api-key' => (string) $key, 'anthropic-version' => '2023-06-01'])->post("{$base}/messages", [
             'model' => $model,
-            'max_tokens' => self::MAX_TOKENS,
+            'max_tokens' => AiClient::MAX_OUTPUT,
             'system' => $system,
             'messages' => $wire,
             ...($tools ? ['tools' => array_map(fn ($t) => ['name' => $t['name'], 'description' => $t['description'], 'input_schema' => $t['parameters']], $tools)] : []),

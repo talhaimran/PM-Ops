@@ -154,6 +154,12 @@ class AgentRunService
         try {
             ActivityLogger::forRun($run, fn () => $this->loop($run, $workspace, $timeoutSeconds));
         } catch (AiProviderError $e) {
+            // PR 62 review: a call that may still have been billed (timed out, or answered unreadably) counts toward the run and the cap.
+            if ($e->tokensIn + $e->tokensOut > 0) {
+                $run->tokens_in += $e->tokensIn;
+                $run->tokens_out += $e->tokensOut;
+                $this->save($run, [...($run->steps ?? []), ['tokens_in' => $e->tokensIn, 'tokens_out' => $e->tokensOut, 'estimated' => true]]);
+            }
             $this->end($run, AgentRunStatus::Failed, $e->getMessage());
         } catch (ValidationException $e) {
             // The guard refusing the provider's address: its message names the rule, not the key.

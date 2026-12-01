@@ -25,6 +25,7 @@ use App\Services\AgentService;
 use App\Services\Ai\AiProviderError;
 use App\Services\Ai\AiReply;
 use App\Services\Ai\RunTools;
+use App\Services\AiSettingsService;
 use App\Services\AuditLogger;
 use App\Services\ChangeSetService;
 use App\Services\CurrentWorkspace;
@@ -359,6 +360,23 @@ test('a provider error fails the run with its own plain message', function () {
     scriptAi([fn () => throw new RuntimeException('SQLSTATE secret detail sk-RUN-SECRET')]);
     $run = runAgentNow(startTriage($this));
     expect([$run->status, $run->error])->toBe([AgentRunStatus::Failed, 'The run stopped because of an error. Try again.']);
+});
+
+test('PR 62 review: a failed call that may still have been billed counts toward the run and the monthly cap', function () {
+    scriptAi([
+        toolReply('read_issue', ['key' => 'WEB-1'], 100, 20),
+        fn () => throw new AiProviderError("The AI provider didn't answer in time. Try again later.", 300, 4096),
+    ]);
+    $run = runAgentNow(startTriage($this));
+
+    expect([$run->status, $run->tokens_in, $run->tokens_out])->toBe([AgentRunStatus::Failed, 400, 4116])
+        ->and(collect($run->steps)->last())->toEqual(['tokens_in' => 300, 'tokens_out' => 4096, 'estimated' => true])
+        ->and(app(AiSettingsService::class)->usage($this->ws)['used'])->toBe(4516);
+
+    // A refusal (no estimate) adds nothing.
+    scriptAi([fn () => throw new AiProviderError("The AI provider didn't answer (HTTP 500). Try again later.")]);
+    $refused = runAgentNow(startTriage($this));
+    expect([$refused->tokens_in, $refused->tokens_out])->toBe([0, 0]);
 });
 
 test('security fix B: a reply that crosses the token budget is not acted on', function () {

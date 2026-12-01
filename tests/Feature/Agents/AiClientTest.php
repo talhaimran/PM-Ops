@@ -64,7 +64,7 @@ test('sends each provider format through the guard: Anthropic', function () {
         ->and($second->data())->not->toHaveKey('tools');
 });
 
-test('sends each provider format through the guard: Chat Completions', function (AiProviderType $provider, ?string $endpoint, string $url) {
+test('sends each provider format through the guard: Chat Completions', function (AiProviderType $provider, ?string $endpoint, string $url, string $limit) {
     connectAi($this->ws, $provider, $endpoint);
     Http::fake([$url => Http::sequence()
         ->push(['choices' => [['message' => ['role' => 'assistant', 'content' => null,
@@ -89,12 +89,15 @@ test('sends each provider format through the guard: Chat Completions', function 
             ['role' => 'assistant', 'content' => null, 'tool_calls' => [['id' => 'call_1', 'type' => 'function', 'function' => ['name' => 'read_issue', 'arguments' => '{"key":"WEB-1"}']]]],
             ['role' => 'tool', 'tool_call_id' => 'call_1', 'content' => '{"key":"WEB-1"}'],
         ])
-        ->and($second->data())->not->toHaveKey('tools');
+        ->and($second->data())->not->toHaveKey('tools')
+        // PR 62 review: every call caps its output; OpenAI's newer models only take max_completion_tokens, other servers max_tokens.
+        ->and($request[$limit])->toBe(4096)
+        ->and(array_intersect_key($request->data(), ['max_tokens' => 1, 'max_completion_tokens' => 1]))->toHaveCount(1);
 })->with([
-    'openai' => [AiProviderType::OpenAi, null, 'https://api.openai.com/v1/chat/completions'],
-    'google' => [AiProviderType::Google, null, 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'],
-    'openai_compatible' => [AiProviderType::OpenAiCompatible, 'https://gateway.example.com/v1', 'https://gateway.example.com/v1/chat/completions'],
-    'openai with its optional endpoint' => [AiProviderType::OpenAi, 'https://proxy.example.com/openai/', 'https://proxy.example.com/openai/chat/completions'],
+    'openai' => [AiProviderType::OpenAi, null, 'https://api.openai.com/v1/chat/completions', 'max_completion_tokens'],
+    'google' => [AiProviderType::Google, null, 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', 'max_tokens'],
+    'openai_compatible' => [AiProviderType::OpenAiCompatible, 'https://gateway.example.com/v1', 'https://gateway.example.com/v1/chat/completions', 'max_tokens'],
+    'openai with its optional endpoint' => [AiProviderType::OpenAi, 'https://proxy.example.com/openai/', 'https://proxy.example.com/openai/chat/completions', 'max_completion_tokens'],
 ]);
 
 test('refuses a private endpoint', function () {

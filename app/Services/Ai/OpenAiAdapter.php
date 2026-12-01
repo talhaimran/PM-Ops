@@ -8,6 +8,9 @@ use Illuminate\Http\Client\Response;
 /** Step B (B-D1): AiClient's neutral shape to and from Chat Completions, for openai, google (its OpenAI-compatible API) and openai_compatible. */
 class OpenAiAdapter
 {
+    /** @param  string  $limitField  OpenAI's own API takes only max_completion_tokens on newer models; Google and compatible servers take max_tokens. */
+    public function __construct(private string $limitField = 'max_tokens') {}
+
     public function send(PendingRequest $http, string $base, string $model, #[\SensitiveParameter] ?string $key, string $system, array $messages, array $tools): Response
     {
         $wire = [['role' => 'system', 'content' => $system]];
@@ -26,6 +29,7 @@ class OpenAiAdapter
         return $http->when($key, fn (PendingRequest $h) => $h->withToken($key))->post("{$base}/chat/completions", [
             'model' => $model,
             'messages' => $wire,
+            $this->limitField => AiClient::MAX_OUTPUT,
             ...($tools ? ['tools' => array_map(fn ($t) => ['type' => 'function', 'function' => ['name' => $t['name'], 'description' => $t['description'], 'parameters' => $t['parameters']]], $tools)] : []),
         ]);
     }
