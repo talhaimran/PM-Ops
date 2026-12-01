@@ -1,5 +1,5 @@
 import EmptyState from '@/Components/EmptyState';
-import { Archive, FolderKanban } from 'lucide-react';
+import { Archive, Check, FolderKanban } from 'lucide-react';
 import InputError from '@/Components/InputError';
 import InputLabel from '@/Components/InputLabel';
 import PrimaryButton from '@/Components/PrimaryButton';
@@ -15,18 +15,26 @@ import { FormEventHandler, useState } from 'react';
 export default function Index({
     projects,
     archived,
+    copyable,
+    templates,
     invitations,
     can,
 }: {
     projects: Project[];
     archived: Project[];
+    copyable: { key: string; name: string }[];
+    templates: { id: string; name: string; columns: string[] }[];
     invitations: Invitation[];
     can: { create: boolean; join: boolean };
 }) {
     const { data, setData, post, errors, processing } = useForm({
         key: '',
         name: '',
+        template: '',
+        copy_from: '',
     });
+    // The default card is "no template"; copying a project's setup replaces the cards.
+    const cards = [{ id: '', name: 'Default', columns: ['To Do', 'In Progress', 'In Review', 'Done'] }, ...templates];
     const verified = Boolean(usePage().props.auth.user.email_verified_at);
     // 3-R15: no channel covers the workspace's project list, so it polls every 30 s.
     useLiveReload(null, ['projects', 'archived', 'invitations']);
@@ -139,6 +147,47 @@ export default function Index({
                                 Create
                             </PrimaryButton>
                         </form>
+                        <fieldset className="mt-4" disabled={data.copy_from !== ''}>
+                            <legend className="text-sm text-text">Template</legend>
+                            <div className={`mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4 ${data.copy_from ? 'opacity-50' : ''}`}>
+                                {cards.map((c) => (
+                                    <button
+                                        key={c.id}
+                                        type="button"
+                                        aria-pressed={data.template === c.id}
+                                        onClick={() => setData('template', c.id)}
+                                        className={`rounded-ctl border p-3 text-left ${data.template === c.id ? 'border-primary bg-card-2' : 'border-line-2 hover:border-muted'}`}
+                                    >
+                                        <span className="flex items-center justify-between text-md text-text">
+                                            {c.name}
+                                            {data.template === c.id && <Check aria-hidden className="h-4 w-4 text-primary" />}
+                                        </span>
+                                        <span className="mt-1 block text-sm text-muted">{c.columns.join(', ')}</span>
+                                    </button>
+                                ))}
+                            </div>
+                            <InputError className="mt-2" message={errors.template} />
+                        </fieldset>
+                        {copyable.length > 0 && (
+                            <div className="mt-4 sm:w-80">
+                                <InputLabel htmlFor="copy_from" value="Copy setup from" />
+                                <select
+                                    id="copy_from"
+                                    className="mt-1 block h-input-h w-full rounded-ctl border-line-2 bg-card px-3 text-body text-text focus:border-primary focus:ring-0"
+                                    value={data.copy_from}
+                                    onChange={(e) => setData((d) => ({ ...d, copy_from: e.target.value, template: '' }))}
+                                >
+                                    <option value="">None</option>
+                                    {copyable.map((p) => (
+                                        <option key={p.key} value={p.key}>
+                                            {p.key} · {p.name}
+                                        </option>
+                                    ))}
+                                </select>
+                                <p className="mt-1 text-sm text-muted">Columns, labels and agent settings; never issues, sprints or members.</p>
+                                <InputError className="mt-2" message={errors.copy_from} />
+                            </div>
+                        )}
                     </section>
                 )}
 
