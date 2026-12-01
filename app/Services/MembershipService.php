@@ -7,6 +7,7 @@ use App\Models\Group;
 use App\Models\Project;
 use App\Models\User;
 use App\Models\Workspace;
+use Closure;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -19,7 +20,7 @@ class MembershipService
     {
         // Spec 7.0c: a Viewer becoming Member or Admin needs a billed seat.
         $workspace = $project->workspace()->first();
-        $this->entitlements->locked($workspace, function () use ($workspace, $project, $member, $role) {
+        $this->lockedOn($project, $workspace, function () use ($workspace, $project, $member, $role) {
             $now = $this->usage->isBilled($workspace, $member->email);
             $this->entitlements->ensurePerson($workspace, $now, $now === true || $role !== ProjectRole::Viewer);
             $from = $project->members()->whereKey($member->id)->first()?->pivot->role;
@@ -38,7 +39,7 @@ class MembershipService
     public function remove(Project $project, User $member): void
     {
         $workspace = $project->workspace()->first();
-        $this->entitlements->locked($workspace, function () use ($workspace, $project, $member) {
+        $this->lockedOn($project, $workspace, function () use ($workspace, $project, $member) {
             $row = DB::table('project_user')->where('project_id', $project->id)->where('user_id', $member->id)->first(['role', 'direct_role']);
             if ($row && $row->direct_role === null && ($via = $this->viaGroups($project, $member))) {
                 throw ValidationException::withMessages([
@@ -59,13 +60,23 @@ class MembershipService
         });
     }
 
-    /** Puts $user in $project (or sets their direct role), and logs it with billed before/after: it can turn a Viewer into a billed person (3-R21). */
+    /**
+     * Puts $user in $project (or sets their direct role), and logs it with billed before/after: it can turn a Viewer into a
+     * billed person (3-R21). Callers holding the workspace row lock the project row first (the project_user insert
+     * share-locks it); ProjectService::create's project is new, so nobody else can hold it.
+     */
     public function add(Project $project, User $user, ProjectRole $role): void
     {
         $before = $this->billed($project, $user);
         $project->members()->syncWithoutDetaching([$user->id => ['role' => $role->value, 'direct_role' => $role->value]]);
         $to = $this->groups->syncRoles($project, [$user->id])[0]['to'] ?? $role->value;
         $this->auditMember('project.member_added', $project, $user, $to, $before);
+    }
+
+    /** The project row, then the workspace row (CLAUDE.md lock order; group changes take them in this order too). */
+    private function lockedOn(Project $project, Workspace $workspace, Closure $write): void
+    {
+        $this->entitlements->lockedAfter($workspace, fn () => Project::whereKey($project->id)->lockForUpdate()->first(), $write);
     }
 
     /** Writes the direct role (null: none) and recomputes the role, refusing if the project would lose its last Admin. */

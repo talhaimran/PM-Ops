@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Enums\Entitlement;
 use App\Enums\ProjectRole;
-use App\Exceptions\PlanLimitReached;
 use App\Models\Group;
 use App\Models\Project;
 use App\Models\User;
@@ -242,26 +241,20 @@ class GroupService
     private function change(Group $group, User $actor, ?Project $project, string $field, Closure $write): void
     {
         $workspace = $this->workspace($group);
-        try {
-            // Lock order: the group row, then its projects (id order), then the workspace row (Entitlements::locked). The
-            // inserts below share-lock their project rows (foreign keys), and archive/restore take a project before the workspace.
-            DB::transaction(function () use ($group, $actor, $project, $field, $write, $workspace) {
-                $group = Group::whereKey($group->id)->lockForUpdate()->firstOrFail();
-                $projects = Project::query()
-                    ->when($project, fn ($q) => $q->whereKey($project->id), fn ($q) => $q->whereIn('id', DB::table('group_project')->where('group_id', $group->id)->select('project_id')))
-                    ->orderBy('id')->lockForUpdate()->get();
-                if ($project) {
-                    // Re-checked under the lock: an archive can't slip in between (5-R2).
-                    ProjectPolicy::ensureWritable($projects->first() ?? throw (new ModelNotFoundException)->setModel(Project::class));
-                }
-                $this->entitlements->locked($workspace, fn () => $this->recompute($group, $projects, $actor, $field, $write, $workspace));
-            });
-        } catch (PlanLimitReached $e) {
-            // locked() logged it inside this transaction, which rolled it back with everything else.
-            $this->entitlements->logReached($workspace, $e);
+        // Lock order: the group row, then its projects (id order), then the workspace row. The inserts below share-lock
+        // their project rows (foreign keys), and archive/restore take a project before the workspace.
+        $this->entitlements->lockedAfter($workspace, function () use ($group, $project) {
+            $group = Group::whereKey($group->id)->lockForUpdate()->firstOrFail();
+            $projects = Project::query()
+                ->when($project, fn ($q) => $q->whereKey($project->id), fn ($q) => $q->whereIn('id', DB::table('group_project')->where('group_id', $group->id)->select('project_id')))
+                ->orderBy('id')->lockForUpdate()->get();
+            if ($project) {
+                // Re-checked under the lock: an archive can't slip in between (5-R2).
+                ProjectPolicy::ensureWritable($projects->first() ?? throw (new ModelNotFoundException)->setModel(Project::class));
+            }
 
-            throw $e;
-        }
+            return [$group, $projects];
+        }, fn ($locked) => $this->recompute($locked[0], $locked[1], $actor, $field, $write, $workspace));
     }
 
     /** change()'s work under its locks: the write, the role sync, the last-Admin and billed-seat checks, and the audit. */

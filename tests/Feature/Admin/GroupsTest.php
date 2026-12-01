@@ -145,6 +145,16 @@ test('handles are 2 to 30 lowercase letters, digits or hyphens starting with a l
     expect(Group::where('workspace_id', $beta->id)->pluck('handle')->all())->toBe(['design']);
 });
 
+test('someone who may not manage groups is refused before any handle is checked, so taken handles stay unknown', function () {
+    $design = grpMake($this, 'design');
+    $alice = grpPerson('alice');
+
+    $this->actingAs($alice)->post(w('/settings/groups'), ['name' => 'X', 'handle' => 'design'])->assertForbidden()->assertSessionHasNoErrors();
+    $this->actingAs($alice)->post(w('/settings/groups'), ['name' => 'X', 'handle' => 'Not Valid'])->assertForbidden();
+    $this->actingAs($alice)->patch(w("/settings/groups/{$design->id}"), ['name' => 'X', 'handle' => 'design'])->assertForbidden()->assertSessionHasNoErrors();
+    expect(Group::count())->toBe(1)->and($design->fresh()->name)->toBe('Design');
+});
+
 test('a group gives its people the project role: a group Member can create issues, a group Viewer can only look', function () {
     [$alice, $bob] = [grpPerson('alice'), grpPerson('bob')];
     $makers = grpMake($this, 'makers', [$alice]);

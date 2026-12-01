@@ -56,7 +56,9 @@ class InvitationService
         $projectRole = $project ? ($projectRole ?? ProjectRole::Member) : null;
         $billed = $this->wouldBeBilled($workspace, $email, $role, $projectRole);
         $token = Str::random(40);
-        $invitation = $this->entitlements->locked($workspace, function () use ($workspace, $email, $billed, $role, $project, $projectRole, $inviter, $token) {
+        // The project row first: the invitation's project_id share-locks it (CLAUDE.md lock order).
+        $lockProject = fn () => $project && Project::whereKey($project->id)->lockForUpdate()->first();
+        $invitation = $this->entitlements->lockedAfter($workspace, $lockProject, function () use ($workspace, $email, $billed, $role, $project, $projectRole, $inviter, $token) {
             $this->entitlements->ensurePerson($workspace, $this->usage->isBilled($workspace, $email), $billed);
 
             return WorkspaceInvitation::updateOrCreate(
@@ -148,7 +150,11 @@ class InvitationService
      */
     public function accept(WorkspaceInvitation $invitation, User $user): Workspace
     {
-        return $this->entitlements->locked($invitation->workspace, function () use ($invitation, $user) {
+        // The project row first: joining it writes a project_user row, which share-locks it (CLAUDE.md lock order).
+        $projectId = $invitation->project_id;
+        $lockProject = fn () => $projectId && Project::whereKey($projectId)->lockForUpdate()->first();
+
+        return $this->entitlements->lockedAfter($invitation->workspace, $lockProject, function () use ($invitation, $user) {
             $locked = WorkspaceInvitation::with('workspace', 'project')->lockForUpdate()->find($invitation->id);
             if ($reason = $this->refusal($locked, $user)) {
                 throw ValidationException::withMessages(['invitation' => $reason]);

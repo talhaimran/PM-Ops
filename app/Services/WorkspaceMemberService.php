@@ -60,7 +60,11 @@ class WorkspaceMemberService
      */
     public function remove(Workspace $workspace, User $actor, User $member, array $newAdmins = []): void
     {
-        $this->entitlements->locked($workspace, function () use ($workspace, $actor, $member, $newAdmins) {
+        // Their projects first (id order), then the workspace row: a new Admin's project_user row share-locks its project, and
+        // group changes take projects before the workspace. The sole-Admin projects are among them.
+        $theirProjects = fn () => Project::where('workspace_id', $workspace->id)
+            ->whereIn('id', DB::table('project_user')->where('user_id', $member->id)->select('project_id'))->orderBy('id')->lockForUpdate()->get();
+        $this->entitlements->lockedAfter($workspace, $theirProjects, function () use ($workspace, $actor, $member, $newAdmins) {
             // Spec 7.0c: new project admins who are Viewers become billed; the removed member's seat (if billed) frees one.
             $newlyBilled = collect($newAdmins)->filter()->map(fn ($e) => strtolower(trim($e)))->unique()
                 ->reject(fn ($e) => $e === strtolower($member->email) || $this->usage->isBilled($workspace, $e) !== false)->count();

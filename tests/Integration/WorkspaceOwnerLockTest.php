@@ -28,7 +28,9 @@ test('role changes and removals wait on the workspace row lock', function (strin
     DB::statement('SET SESSION innodb_lock_wait_timeout = 1');
 
     try {
-        expect($run)->toThrow(QueryException::class, 'Lock wait timeout');
+        // A PDOException: QueryException, or DeadlockException when the wait happens in a nested transaction (paths that lock
+        // their projects before the workspace row, Entitlements::lockedAfter). Either way it waited on the workspace row.
+        expect($run)->toThrow(PDOException::class, 'Lock wait timeout');
         expect($other->workspaceRole($ws))->toBe(WorkspaceRole::Owner);
     } finally {
         // Always release, or truncating after a failure would wait on the lock forever.

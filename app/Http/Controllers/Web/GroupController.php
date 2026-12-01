@@ -45,16 +45,14 @@ class GroupController extends Controller
 
     public function store(GroupRequest $request): RedirectResponse
     {
-        $workspace = $this->current->get();
-        Gate::authorize('manageGroups', $workspace);
-        $this->groups->create($workspace, $request->user(), $request->validated());
+        // GroupRequest authorized manageGroups before validating.
+        $this->groups->create($this->current->get(), $request->user(), $request->validated());
 
         return back();
     }
 
     public function update(GroupRequest $request, Group $group): RedirectResponse
     {
-        Gate::authorize('manageGroups', $this->current->get());
         $this->groups->update($group, $request->user(), $request->validated());
 
         return back();
