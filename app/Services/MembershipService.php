@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\ProjectRole;
+use App\Models\Group;
 use App\Models\Project;
 use App\Models\User;
 use App\Models\Workspace;
@@ -11,8 +12,9 @@ use Illuminate\Validation\ValidationException;
 
 class MembershipService
 {
-    public function __construct(private Entitlements $entitlements, private WorkspaceUsage $usage, private AuditLogger $audit) {}
+    public function __construct(private Entitlements $entitlements, private WorkspaceUsage $usage, private AuditLogger $audit, private GroupService $groups) {}
 
+    /** Sets $member's direct role (5-D5): their role stays the highest of it and their groups' roles. */
     public function changeRole(Project $project, User $member, ProjectRole $role): void
     {
         // Spec 7.0c: a Viewer becoming Member or Admin needs a billed seat.
@@ -20,37 +22,67 @@ class MembershipService
         $this->entitlements->locked($workspace, function () use ($workspace, $project, $member, $role) {
             $now = $this->usage->isBilled($workspace, $member->email);
             $this->entitlements->ensurePerson($workspace, $now, $now === true || $role !== ProjectRole::Viewer);
-            if ($role !== ProjectRole::Admin) {
-                $this->ensureNotLastAdmin($project, $member, 'role');
-            }
             $from = $project->members()->whereKey($member->id)->first()?->pivot->role;
             $billedBefore = $this->usage->memberBilled($workspace, $member->email) === true;
-            $project->members()->updateExistingPivot($member->id, ['role' => $role->value]);
+            $changes = $this->setDirect($project, $member, $role, 'role');
+            $to = $changes ? $changes[0]['to'] : $from;
             // Platform management hears of it only when the change flips billing (3-R21).
             $this->audit->log('project.member_role_changed', $member, [
-                'project' => $project->key, 'from' => $from, 'to' => $role->value, 'user_id' => $member->id, 'email' => $member->email,
+                'project' => $project->key, 'from' => $from, 'to' => $to, 'user_id' => $member->id, 'email' => $member->email,
                 'billed_before' => $billedBefore, 'billed_after' => $this->usage->memberBilled($workspace, $member->email) === true,
             ], $workspace);
         });
     }
 
+    /** Takes away $member's direct role; a role a group gives stays (5-D5), and someone with only that is refused. */
     public function remove(Project $project, User $member): void
     {
-        DB::transaction(function () use ($project, $member) {
-            $this->ensureNotLastAdmin($project, $member, 'member');
-            $role = $project->members()->whereKey($member->id)->first()?->pivot->role;
+        $workspace = $project->workspace()->first();
+        $this->entitlements->locked($workspace, function () use ($workspace, $project, $member) {
+            $row = DB::table('project_user')->where('project_id', $project->id)->where('user_id', $member->id)->first(['role', 'direct_role']);
+            if ($row && $row->direct_role === null && ($via = $this->viaGroups($project, $member))) {
+                throw ValidationException::withMessages([
+                    'member' => "{$member->email} is in {$project->key} through {$via}. Take them out of the group, or take the group off {$project->key}.",
+                ]);
+            }
             $before = $this->billed($project, $member);
-            $project->members()->detach($member->id);
-            $this->auditMember('project.member_removed', $project, $member, $role, $before);
+            $changes = $this->setDirect($project, $member, null, 'member');
+            $to = $changes ? $changes[0]['to'] : $row?->role;
+            if ($to === null) {
+                $this->auditMember('project.member_removed', $project, $member, $row?->role, $before);
+            } elseif ($to !== $row->role) {
+                $this->audit->log('project.member_role_changed', $member, [
+                    'project' => $project->key, 'from' => $row->role, 'to' => $to, 'user_id' => $member->id, 'email' => $member->email,
+                    'billed_before' => $before, 'billed_after' => $this->billed($project, $member),
+                ], $workspace);
+            }
         });
     }
 
-    /** Puts $user in $project (or sets their role), and logs it with billed before/after: it can turn a Viewer into a billed person (3-R21). */
+    /** Puts $user in $project (or sets their direct role), and logs it with billed before/after: it can turn a Viewer into a billed person (3-R21). */
     public function add(Project $project, User $user, ProjectRole $role): void
     {
         $before = $this->billed($project, $user);
-        $project->members()->syncWithoutDetaching([$user->id => ['role' => $role->value]]);
-        $this->auditMember('project.member_added', $project, $user, $role->value, $before);
+        $project->members()->syncWithoutDetaching([$user->id => ['role' => $role->value, 'direct_role' => $role->value]]);
+        $to = $this->groups->syncRoles($project, [$user->id])[0]['to'] ?? $role->value;
+        $this->auditMember('project.member_added', $project, $user, $to, $before);
+    }
+
+    /** Writes the direct role (null: none) and recomputes the role, refusing if the project would lose its last Admin. */
+    private function setDirect(Project $project, User $member, ?ProjectRole $role, string $field): array
+    {
+        return $this->groups->keepingAdmins([$project->id], $field, function () use ($project, $member, $role) {
+            $project->members()->updateExistingPivot($member->id, ['direct_role' => $role?->value]);
+
+            return $this->groups->syncRoles($project, [$member->id]);
+        });
+    }
+
+    /** "@design, @qa": the groups that put $member in $project. */
+    private function viaGroups(Project $project, User $member): string
+    {
+        return Group::visibleIn($project)->join('group_user', 'group_user.group_id', '=', 'groups.id')->where('group_user.user_id', $member->id)
+            ->orderBy('handle')->pluck('handle')->map(fn ($h) => "@{$h}")->implode(', ');
     }
 
     private function billed(Project $project, User $user): bool
@@ -98,20 +130,5 @@ class MembershipService
         throw ValidationException::withMessages([
             'member' => "No member with email \"{$email}\" in {$project->key}. Members: {$emails}.",
         ])->status(404);
-    }
-
-    private function ensureNotLastAdmin(Project $project, User $member, string $field): void
-    {
-        // Lock admin rows so two concurrent demotions can't both pass the check.
-        $adminIds = $project->members()
-            ->wherePivot('role', ProjectRole::Admin->value)
-            ->lockForUpdate()
-            ->pluck('users.id');
-
-        if ($adminIds->count() === 1 && $adminIds->first() === $member->id) {
-            throw ValidationException::withMessages([
-                $field => "{$project->key} must keep at least one admin. Make another member an admin first.",
-            ]);
-        }
     }
 }

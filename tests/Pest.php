@@ -146,7 +146,7 @@ function addMember(Project $project, User $user, ProjectRole $role): User
     if (! $user->current_workspace_id) {
         $user->forceFill(['current_workspace_id' => $project->workspace_id])->save();
     }
-    $project->members()->attach($user, ['role' => $role->value]);
+    $project->members()->attach($user, ['role' => $role->value, 'direct_role' => $role->value]);
 
     return $user;
 }

@@ -26,6 +26,9 @@ export default function Settings({
     library,
     deletedIssues,
     modeC,
+    groups,
+    workspaceGroups,
+    access,
     can,
 }: {
     project: Project;
@@ -36,6 +39,9 @@ export default function Settings({
     library: { id: number; name: string; category: StatusCategory; color: string | null }[];
     deletedIssues: { key: string; title: string; deleted_at: string; deleted_by: string | null }[];
     modeC: { project: boolean; workspace: boolean; provider: boolean };
+    groups: { id: number; name: string; handle: string; role: ProjectRole; members: number }[];
+    workspaceGroups: { id: number; name: string; handle: string }[];
+    access: Record<number, { direct: ProjectRole | null; groups: string[] }>;
     can: { manage: boolean; contribute: boolean; archive: boolean };
 }) {
     const { errors: pageErrors } = usePage().props as { errors: Record<string, string> };
@@ -50,6 +56,8 @@ export default function Settings({
     const instructions = useForm({ agent_instructions: project.agent_instructions ?? '' });
     const modeCForm = useForm({ mode_c_enabled: modeC.project });
     const invite = useForm({ email: '', role: 'member' as ProjectRole });
+    const addGroup = useForm({ group: '', role: 'member' as ProjectRole });
+    const addable = workspaceGroups.filter((g) => !groups.some((on) => on.id === g.id));
     const newLabel = useForm({ name: '', color: '#6b7280' });
     const newColumn = useForm({ name: '' });
     const [moveTargets, setMoveTargets] = useState<Record<number, string>>({});
@@ -89,6 +97,12 @@ export default function Settings({
         router.delete(route('projects.members.destroy', [project.key, userId]), {
             preserveScroll: true,
         });
+
+    const groupVisit = { preserveScroll: true, preserveState: true } as const;
+    const attachGroup: FormEventHandler = (e) => {
+        e.preventDefault();
+        addGroup.post(route('projects.groups.store', project.key), { ...groupVisit, onSuccess: () => addGroup.reset('group') });
+    };
 
     const card = 'rounded-card bg-card p-5 shadow sm:p-6 ';
     const heading = 'text-lg text-text ';
@@ -192,36 +206,115 @@ export default function Settings({
                     <h3 className={heading}>Members</h3>
                     <InputError className="mt-2" message={pageErrors.role ?? pageErrors.member} />
                     <ul className="mt-4 divide-y divide-line">
-                        {project.members?.map((m) => (
-                            <li key={m.id} className="flex flex-wrap items-center gap-3 py-2 text-sm">
-                                <div className="min-w-0 flex-1">
-                                    <div className="text-text">{m.name}</div>
-                                    <div className="truncate text-muted">{m.email}</div>
-                                </div>
-                                {can.manage ? (
-                                    <>
-                                        <select
-                                            aria-label={`Role for ${m.name}`}
-                                            className={selectClass}
-                                            value={m.role}
-                                            onChange={(e) => changeRole(m.id, e.target.value)}
-                                        >
-                                            {roles.map((r) => (
-                                                <option key={r} value={r}>
-                                                    {r}
-                                                </option>
-                                            ))}
-                                        </select>
-                                        <SecondaryButton onClick={() => removeMember(m.id)}>
-                                            Remove
-                                        </SecondaryButton>
-                                    </>
-                                ) : (
-                                    <span className="text-xs uppercase text-muted">{m.role}</span>
-                                )}
-                            </li>
-                        ))}
+                        {project.members?.map((m) => {
+                            const via = access[m.id]?.groups ?? [];
+                            // Someone here only through a group leaves by leaving the group (5-D5).
+                            const direct = access[m.id]?.direct ?? (via.length ? null : m.role);
+                            return (
+                                <li key={m.id} className="flex flex-wrap items-center gap-3 py-2 text-sm">
+                                    <div className="min-w-0 flex-1">
+                                        <div className="text-text">{m.name}</div>
+                                        <div className="truncate text-muted">{m.email}</div>
+                                        {via.length > 0 && <div className="truncate text-muted">Through {via.map((h) => `@${h}`).join(', ')}</div>}
+                                    </div>
+                                    {can.manage ? (
+                                        <>
+                                            <select
+                                                aria-label={`Role for ${m.name}`}
+                                                className={selectClass}
+                                                value={m.role}
+                                                onChange={(e) => changeRole(m.id, e.target.value)}
+                                            >
+                                                {roles.map((r) => (
+                                                    <option key={r} value={r}>
+                                                        {r}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                            {direct && (
+                                                <SecondaryButton onClick={() => removeMember(m.id)}>
+                                                    Remove
+                                                </SecondaryButton>
+                                            )}
+                                        </>
+                                    ) : (
+                                        <span className="text-xs uppercase text-muted">{m.role}</span>
+                                    )}
+                                </li>
+                            );
+                        })}
                     </ul>
+
+                    <h4 className="mt-6 text-md text-text">Groups</h4>
+                    <InputError className="mt-2" message={pageErrors.group} />
+                    {groups.length === 0 ? (
+                        <div className="mt-3">
+                            <EmptyState compact title="No groups on this project." hint={can.manage ? 'Add one below to give its people a role here.' : undefined} />
+                        </div>
+                    ) : (
+                        <ul className="mt-3 divide-y divide-line">
+                            {groups.map((g) => (
+                                <li key={g.id} className="flex flex-wrap items-center gap-3 py-2 text-sm">
+                                    <div className="min-w-0 flex-1">
+                                        <div className="text-text">
+                                            {g.name} <span className="text-muted">@{g.handle}</span>
+                                        </div>
+                                        <div className="text-muted">{g.members === 1 ? '1 person' : `${g.members} people`}</div>
+                                    </div>
+                                    {can.manage ? (
+                                        <>
+                                            <select
+                                                aria-label={`Role for @${g.handle}`}
+                                                className={selectClass}
+                                                value={g.role}
+                                                onChange={(e) => router.patch(route('projects.groups.update', [project.key, g.id]), { role: e.target.value }, groupVisit)}
+                                            >
+                                                {roles.map((r) => (
+                                                    <option key={r} value={r}>
+                                                        {r}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                            <SecondaryButton onClick={() => router.delete(route('projects.groups.destroy', [project.key, g.id]), groupVisit)}>Remove</SecondaryButton>
+                                        </>
+                                    ) : (
+                                        <span className="text-xs uppercase text-muted">{g.role}</span>
+                                    )}
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                    {can.manage && addable.length > 0 && (
+                        <form onSubmit={attachGroup} className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-start">
+                            <select
+                                aria-label="Group to add"
+                                className={`${selectClass} sm:flex-1`}
+                                value={addGroup.data.group}
+                                onChange={(e) => addGroup.setData('group', e.target.value)}
+                            >
+                                <option value="">Choose a group</option>
+                                {addable.map((g) => (
+                                    <option key={g.id} value={g.handle}>
+                                        {g.name} (@{g.handle})
+                                    </option>
+                                ))}
+                            </select>
+                            <select
+                                aria-label="Role for the group"
+                                className={selectClass}
+                                value={addGroup.data.role}
+                                onChange={(e) => addGroup.setData('role', e.target.value as ProjectRole)}
+                            >
+                                {roles.map((r) => (
+                                    <option key={r} value={r}>
+                                        {r}
+                                    </option>
+                                ))}
+                            </select>
+                            <PrimaryButton disabled={addGroup.processing || !addGroup.data.group}>Add group</PrimaryButton>
+                        </form>
+                    )}
+                    <InputError className="mt-2" message={addGroup.errors.group ?? addGroup.errors.role} />
                 </section>
 
                 {can.manage && (

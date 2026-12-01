@@ -70,8 +70,8 @@ class DemoSeeder extends Seeder
             'name' => 'Website Relaunch',
             'description' => "Rebuild the marketing site and customer portal.\n\n- New design system\n- Faster checkout\n- Accessible by default",
         ]);
-        $project->members()->attach($alex, ['role' => ProjectRole::Member->value]);
-        $project->members()->attach($sam, ['role' => ProjectRole::Viewer->value]);
+        $project->members()->attach($alex, ['role' => ProjectRole::Member->value, 'direct_role' => ProjectRole::Member->value]);
+        $project->members()->attach($sam, ['role' => ProjectRole::Viewer->value, 'direct_role' => ProjectRole::Viewer->value]);
 
         foreach (['frontend' => '#3b82f6', 'backend' => '#10b981', 'ux' => '#a855f7', 'devops' => '#f59e0b', 'bug-bash' => '#ef4444'] as $name => $color) {
             $labels->create($project, ['name' => $name, 'color' => $color]);

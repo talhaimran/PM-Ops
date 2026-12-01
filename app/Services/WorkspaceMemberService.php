@@ -21,7 +21,7 @@ class WorkspaceMemberService
 
     public const OWNERS_ONLY = 'Only Owners can add, change or remove Owners.';
 
-    public function __construct(private MembershipService $memberships, private AuditLogger $audit, private Entitlements $entitlements, private WorkspaceUsage $usage, private AgentService $agents) {}
+    public function __construct(private MembershipService $memberships, private AuditLogger $audit, private Entitlements $entitlements, private WorkspaceUsage $usage, private AgentService $agents, private GroupService $groups) {}
 
     public function changeRole(Workspace $workspace, User $actor, User $member, WorkspaceRole $role): void
     {
@@ -52,7 +52,7 @@ class WorkspaceMemberService
     }
 
     /**
-     * Takes $member out of the workspace and every project in it, and revokes their agents there. Anyone may leave; removing
+     * Takes $member out of the workspace, every project and every group in it (5-R11), and revokes their agents there. Anyone may leave; removing
      * someone else needs an Owner or Admin. $newAdmins (project key => email) names a new Admin for each project
      * $member is the only Admin of.
      *
@@ -93,6 +93,7 @@ class WorkspaceMemberService
 
             $billed = $this->usage->memberBilled($workspace, $member->email) === true;
             $member->projects()->detach($workspace->projects()->pluck('id'));
+            $this->groups->leaveAll($workspace, $member);
             $this->agents->revokeAllOf($member, $workspace);
             $member->tokens()->where('workspace_id', $workspace->id)->delete();
             $workspace->members()->detach($member->id);
