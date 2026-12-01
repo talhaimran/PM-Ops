@@ -101,6 +101,7 @@ class ProjectController extends Controller
             ],
             'labels' => LabelResource::collection($project->labels()->get())->resolve(),
             // 5-R9: the groups on this project; the picker offers every group of the workspace to its Admins.
+            // shortcut: groups, the picker and access load uncapped; cap or search them if a workspace reaches hundreds of groups.
             'groups' => Group::visibleIn($project)->withCount('members')->orderBy('name')->get()
                 ->map(fn (Group $g) => ['id' => $g->id, 'name' => $g->name, 'handle' => $g->handle, 'role' => $g->role, 'members' => $g->members_count])->all(),
             'workspaceGroups' => $canManage ? Group::where('workspace_id', $project->workspace_id)->orderBy('name')->get(['id', 'name', 'handle'])->toArray() : [],

@@ -77,7 +77,8 @@ class Entitlements
         }
     }
 
-    private function logReached(Workspace $workspace, PlanLimitReached $e): void
+    /** Public for callers that wrap locked() in their own transaction (locking project rows first): its row rolls back with theirs. */
+    public function logReached(Workspace $workspace, PlanLimitReached $e): void
     {
         $this->audit->log('plan_limit.reached', null, ['limit' => $e->limit->value, 'allowed' => $e->allowed, 'current' => $e->current], $workspace);
     }

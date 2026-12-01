@@ -92,8 +92,9 @@ test('Owners and Admins create, rename and delete groups and add and remove peop
 
     $this->actingAs($alice)->delete(w("/settings/groups/{$group->id}/members/{$admin->id}"))->assertForbidden();
     $this->actingAs($admin)->delete(w("/settings/groups/{$group->id}/members/{$alice->id}"))->assertSessionHasNoErrors();
-    // Someone not in the group is a 404.
-    $this->actingAs($admin)->delete(w("/settings/groups/{$group->id}/members/{$alice->id}"))->assertNotFound();
+    // Someone not in the group is refused, listing who is.
+    $this->actingAs($admin)->delete(w("/settings/groups/{$group->id}/members/{$alice->id}"))
+        ->assertSessionHasErrors(['member' => 'That person is not in @product. People in it: adam@example.com.']);
 
     $this->actingAs($admin)->get(w('/settings/groups'))->assertOk()->assertInertia(fn (Assert $p) => $p
         ->component('Settings/Groups')
@@ -424,6 +425,9 @@ test('a group, its handle and its people never show across workspaces', function
     // Beta's group ids answer 404 in Acme.
     $this->actingAs($this->owner)->patch(w("/settings/groups/{$betaGroup->id}"), ['name' => 'X', 'handle' => 'x-team'])->assertNotFound();
     $this->actingAs($this->owner)->delete(w("/settings/groups/{$betaGroup->id}/members/{$stranger->id}"))->assertNotFound();
+    // Beta's person in Acme's group: the same answer as anyone not in it, never their email.
+    $this->actingAs($this->owner)->delete(w("/settings/groups/{$design->id}/members/{$stranger->id}"))
+        ->assertSessionHasErrors(['member' => 'That person is not in @design. People in it: alice@example.com.']);
     $this->actingAs($this->owner)->delete(w("/projects/WEB/groups/{$betaGroup->id}"))->assertNotFound();
     // A handle means this workspace's group; Beta's own handles are unknown here.
     grpAttach($this, 'WEB', $design, 'member')->assertSessionHasNoErrors();

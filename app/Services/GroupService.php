@@ -4,12 +4,15 @@ namespace App\Services;
 
 use App\Enums\Entitlement;
 use App\Enums\ProjectRole;
+use App\Exceptions\PlanLimitReached;
 use App\Models\Group;
 use App\Models\Project;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Policies\ProjectPolicy;
 use Closure;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -18,8 +21,8 @@ use Illuminate\Validation\ValidationException;
  * Spec 7.15 (5-D5, 5-R9, 5-R10): the only writer of groups, group_user and group_project, and (syncRoles) of
  * project_user.role: each person's role in a project is the highest of their direct role and their groups' roles.
  * Callers authorized manageGroups (Settings → Groups) or ProjectPolicy::manage (a project's groups).
- * Lock order: the workspace row (Entitlements::locked), then the group row, then project_user rows. No project row is
- * locked, so nothing here can take a project after the workspace.
+ * Lock order (change()): the group row, then the group's project rows (id order), then the workspace row
+ * (Entitlements::locked), then project_user rows.
  */
 class GroupService
 {
@@ -98,6 +101,18 @@ class GroupService
 
             return [$member->id];
         });
+    }
+
+    /** The member of $group with this user id; a 404 listing its people otherwise (never naming who the id is). */
+    public function member(Group $group, int $userId): User
+    {
+        $member = $group->members()->find($userId);
+        if ($member) {
+            return $member;
+        }
+        $people = $group->members()->orderBy('email')->limit(50)->pluck('email')->implode(', ');
+
+        throw ValidationException::withMessages(['member' => "That person is not in @{$group->handle}. People in it: ".($people ?: 'none').'.'])->status(404);
     }
 
     /** Spec 5-R9: project Admins add a group to their project with one role. */
@@ -227,31 +242,51 @@ class GroupService
     private function change(Group $group, User $actor, ?Project $project, string $field, Closure $write): void
     {
         $workspace = $this->workspace($group);
-        $this->entitlements->locked($workspace, function () use ($group, $actor, $project, $field, $write, $workspace) {
-            $group = Group::whereKey($group->id)->lockForUpdate()->firstOrFail();
-            $projects = $project ? collect([$project]) : $group->projects()->orderBy('projects.id')->get();
-            $projectIds = $projects->pluck('id')->all();
-            // Only with a billed limit: counting people with pending invitations takes three more queries.
-            $limited = $this->entitlements->get($workspace, Entitlement::BilledUsers) !== null;
-            $counted = $limited ? $this->usage->people($workspace) : [];
-            $before = $this->usage->people($workspace, withInvitations: false);
-
-            $changes = $this->keepingAdmins($projectIds, $field, function () use ($write, $group, $workspace, $projects) {
-                $userIds = $write($group, $workspace);
-
-                // shortcut: two queries per project the group is on; batch them if groups reach hundreds of projects.
-                return $projects->flatMap(fn (Project $p) => array_map(fn ($c) => [...$c, 'project' => $p], $this->syncRoles($p, $userIds)))->all();
-            });
-
-            if ($limited) {
-                $now = $this->usage->people($workspace);
-                $turned = count(array_filter($now, fn ($billed, $email) => $billed && ! ($counted[$email] ?? false), ARRAY_FILTER_USE_BOTH));
-                if ($turned) {
-                    $this->entitlements->ensureCount($workspace, Entitlement::BilledUsers, count(array_filter($counted)), $turned);
+        try {
+            // Lock order: the group row, then its projects (id order), then the workspace row (Entitlements::locked). The
+            // inserts below share-lock their project rows (foreign keys), and archive/restore take a project before the workspace.
+            DB::transaction(function () use ($group, $actor, $project, $field, $write, $workspace) {
+                $group = Group::whereKey($group->id)->lockForUpdate()->firstOrFail();
+                $projects = Project::query()
+                    ->when($project, fn ($q) => $q->whereKey($project->id), fn ($q) => $q->whereIn('id', DB::table('group_project')->where('group_id', $group->id)->select('project_id')))
+                    ->orderBy('id')->lockForUpdate()->get();
+                if ($project) {
+                    // Re-checked under the lock: an archive can't slip in between (5-R2).
+                    ProjectPolicy::ensureWritable($projects->first() ?? throw (new ModelNotFoundException)->setModel(Project::class));
                 }
-            }
-            $this->auditChanges($changes, $group, $workspace, $actor, $before);
+                $this->entitlements->locked($workspace, fn () => $this->recompute($group, $projects, $actor, $field, $write, $workspace));
+            });
+        } catch (PlanLimitReached $e) {
+            // locked() logged it inside this transaction, which rolled it back with everything else.
+            $this->entitlements->logReached($workspace, $e);
+
+            throw $e;
+        }
+    }
+
+    /** change()'s work under its locks: the write, the role sync, the last-Admin and billed-seat checks, and the audit. */
+    private function recompute(Group $group, EloquentCollection $projects, User $actor, string $field, Closure $write, Workspace $workspace): void
+    {
+        // Only with a billed limit: counting people with pending invitations takes three more queries.
+        $limited = $this->entitlements->get($workspace, Entitlement::BilledUsers) !== null;
+        $counted = $limited ? $this->usage->people($workspace) : [];
+        $before = $this->usage->people($workspace, withInvitations: false);
+
+        $changes = $this->keepingAdmins($projects->modelKeys(), $field, function () use ($write, $group, $workspace, $projects) {
+            $userIds = $write($group, $workspace);
+
+            // shortcut: two queries per project the group is on; batch them if groups reach hundreds of projects.
+            return $projects->flatMap(fn (Project $p) => array_map(fn ($c) => [...$c, 'project' => $p], $this->syncRoles($p, $userIds)))->all();
         });
+
+        if ($limited) {
+            $now = $this->usage->people($workspace);
+            $turned = count(array_filter($now, fn ($billed, $email) => $billed && ! ($counted[$email] ?? false), ARRAY_FILTER_USE_BOTH));
+            if ($turned) {
+                $this->entitlements->ensureCount($workspace, Entitlement::BilledUsers, count(array_filter($counted)), $turned);
+            }
+        }
+        $this->auditChanges($changes, $group, $workspace, $actor, $before);
     }
 
     /** 5-R20: billed_before/after per person over the whole change; their first row carries the flip, as if made one at a time. */
@@ -298,13 +333,12 @@ class GroupService
         return $users;
     }
 
-    /** A group of another workspace is a 404, and an archived project refuses (5-R2). */
+    /** A group of another workspace is a 404 (an archived project is refused under the lock in change()). */
     private function onProject(Project $project, Group $group): void
     {
         if ($group->workspace_id !== $project->workspace_id) {
             throw ValidationException::withMessages(['group' => 'That group was not found.'])->status(404);
         }
-        ProjectPolicy::ensureWritable($project);
     }
 
     private function roleOn(Project $project, Group $group): string

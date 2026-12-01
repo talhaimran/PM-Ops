@@ -210,21 +210,32 @@ export default function Settings({
                             const via = access[m.id]?.groups ?? [];
                             // Someone here only through a group leaves by leaving the group (5-D5).
                             const direct = access[m.id]?.direct ?? (via.length ? null : m.role);
+                            const viaText = via.map((h) => `@${h} (${groups.find((g) => g.handle === h)?.role})`).join(', ');
                             return (
                                 <li key={m.id} className="flex flex-wrap items-center gap-3 py-2 text-sm">
                                     <div className="min-w-0 flex-1">
                                         <div className="text-text">{m.name}</div>
                                         <div className="truncate text-muted">{m.email}</div>
-                                        {via.length > 0 && <div className="truncate text-muted">Through {via.map((h) => `@${h}`).join(', ')}</div>}
+                                        {via.length > 0 && (
+                                            <div className="text-muted">
+                                                {m.role} through {viaText}
+                                                {can.manage && ' · the select sets their direct role; they keep the highest'}
+                                            </div>
+                                        )}
                                     </div>
                                     {can.manage ? (
                                         <>
                                             <select
-                                                aria-label={`Role for ${m.name}`}
+                                                aria-label={via.length ? `Direct role for ${m.name}` : `Role for ${m.name}`}
                                                 className={selectClass}
-                                                value={m.role}
+                                                value={via.length ? (direct ?? '') : m.role}
                                                 onChange={(e) => changeRole(m.id, e.target.value)}
                                             >
+                                                {via.length > 0 && direct === null && (
+                                                    <option value="" disabled>
+                                                        no direct role
+                                                    </option>
+                                                )}
                                                 {roles.map((r) => (
                                                     <option key={r} value={r}>
                                                         {r}

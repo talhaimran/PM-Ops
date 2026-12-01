@@ -32,6 +32,7 @@ class GroupController extends Controller
         Gate::authorize('manageGroups', $workspace);
 
         return Inertia::render('Settings/Groups', [
+            // shortcut: every group with all its people and projects, uncapped; paginate if workspaces reach hundreds of groups.
             'groups' => Group::where('workspace_id', $workspace->id)
                 ->with(['members' => fn ($q) => $q->orderBy('name'), 'projects' => fn ($q) => $q->orderBy('key')])->orderBy('name')->get()
                 ->map(fn (Group $g) => [
@@ -78,7 +79,7 @@ class GroupController extends Controller
     public function removeMember(Request $request, Group $group, int $user): RedirectResponse
     {
         Gate::authorize('manageGroups', $this->current->get());
-        $this->groups->removeMember($group, $request->user(), $group->members()->findOrFail($user));
+        $this->groups->removeMember($group, $request->user(), $this->groups->member($group, $user));
 
         return back();
     }
