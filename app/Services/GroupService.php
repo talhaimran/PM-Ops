@@ -234,7 +234,7 @@ class GroupService
     }
 
     /**
-     * One group change: holds the workspace row and then the group's, runs $write (which returns the people whose roles it
+     * One group change: holds the group row, its projects (id order) and then the workspace row, runs $write (which returns the people whose roles it
      * may change), and recomputes them on $project (or on every project the group is on). Refused, with nothing saved,
      * when it would take a billed seat the plan doesn't have (plan_limit) or leave a project without an Admin.
      * Role changes it causes are logged as project.member_* rows with via_group (5-R20).
