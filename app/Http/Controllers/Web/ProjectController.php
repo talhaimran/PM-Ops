@@ -12,6 +12,7 @@ use App\Http\Resources\LabelResource;
 use App\Http\Resources\ProjectInvitationResource;
 use App\Http\Resources\ProjectResource;
 use App\Http\Resources\StatusResource;
+use App\Models\Column;
 use App\Models\Project;
 use App\Models\WorkspaceInvitation;
 use App\Services\AiSettingsService;
@@ -41,7 +42,8 @@ class ProjectController extends Controller
             'archived' => ProjectResource::collection($user->accessibleProjects()->whereNotNull('projects.archived_at')->orderBy('key')->get())->resolve(),
             // 5-R8: the "Copy setup from" choices; the server still takes an archived key.
             'copyable' => $user->accessibleProjects()->active()->orderBy('key')->get(['projects.key', 'projects.name'])->map->only(['key', 'name'])->all(),
-            'templates' => collect(ProjectTemplates::all())->map(fn ($t, $id) => ['id' => $id, 'name' => $t['name'], 'columns' => array_keys($t['columns'])])->values()->all(),
+            // The first card is today's default setup (id '' = no template).
+            'templates' => collect(['' => ['name' => 'Default', 'columns' => Column::DEFAULTS], ...ProjectTemplates::all()])->map(fn ($t, $id) => ['id' => (string) $id, 'name' => $t['name'], 'columns' => array_keys($t['columns'])])->values()->all(),
             'invitations' => ProjectInvitationResource::collection(
                 // Only to a verified address: anyone can type an email they don't own.
                 $user->hasVerifiedEmail() ? WorkspaceInvitation::with('project')->where('email', strtolower($user->email))->latest()->get() : []
