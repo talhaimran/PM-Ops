@@ -49,7 +49,12 @@ test('Owners and Admins create, rename, reorder and delete categories; Members c
     expect(ProjectCategory::pluck('name')->all())->toBe(['Product']);
 
     expect(AuditLog::where('action', 'category.created')->count())->toBe(2)
-        ->and(AuditLog::where('action', 'category.updated')->sole()->metadata)->toEqual(['from' => 'Engineering', 'to' => 'Product'])
+        // Rename, then the one real move; the no-op move logs nothing.
+        ->and(AuditLog::where('action', 'category.updated')->orderBy('id')->pluck('metadata')->all())->toEqual([
+            ['from' => 'Engineering', 'to' => 'Product'],
+            ['field' => 'position', 'from' => 2, 'to' => 1],
+        ])
+        ->and(AuditLog::where('action', 'category.updated')->orderBy('id')->pluck('target_label')->all())->toBe(['Product', 'Operations'])
         ->and(AuditLog::where('action', 'category.deleted')->sole()->target_label)->toBe('Operations');
 });
 

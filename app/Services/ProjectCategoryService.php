@@ -41,8 +41,8 @@ class ProjectCategoryService
     /** One place up or down; the first going up and the last going down stay put. Positions are renumbered 1..n. */
     public function move(ProjectCategory $category, string $direction, User $actor): void
     {
-        DB::transaction(function () use ($category, $direction) {
-            $this->lockWorkspace();
+        DB::transaction(function () use ($category, $direction, $actor) {
+            $workspace = $this->lockWorkspace();
             $ids = ProjectCategory::where('workspace_id', $category->workspace_id)->orderBy('position')->orderBy('id')->pluck('id')->all();
             $at = array_search($category->id, $ids, true);
             $to = $direction === 'up' ? $at - 1 : $at + 1;
@@ -53,6 +53,7 @@ class ProjectCategoryService
             foreach ($ids as $i => $id) {
                 ProjectCategory::whereKey($id)->update(['position' => $i + 1]);
             }
+            $this->audit->log('category.updated', $category, ['field' => 'position', 'from' => $at + 1, 'to' => $to + 1], $workspace, $actor);
         });
     }
 
