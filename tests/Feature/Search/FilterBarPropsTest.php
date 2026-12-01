@@ -73,3 +73,19 @@ test('each list is capped', function () {
 
     expect($labels)->toHaveCount(200);
 });
+
+test('final review: a key redirects only from the layout search (go), not from the filter bar box', function () {
+    makeIssue($this->web, $this->admin, ['title' => 'First']);
+
+    $this->actingAs($this->me)->get(w('/search?q=WEB-1&go=1'))->assertRedirect(w('/issues/WEB-1'));
+    $this->actingAs($this->me)->get(w('/search?q=WEB-1'))->assertOk()
+        ->assertInertia(fn (Assert $page) => $page->component('Search')->where('filter.q', 'WEB-1')->has('issues.data', 1)->missing('filter.go'));
+});
+
+test('final review: Search says whether you can bulk edit, and the pages share the real cap', function () {
+    $viewer = addMember($this->web, User::factory()->create(['email' => 'view@example.com']), ProjectRole::Viewer);
+    config(['pm.bulk_limit' => 7]);
+
+    $this->actingAs($viewer)->get(w('/search'))->assertInertia(fn (Assert $page) => $page->where('can.bulk', false)->where('bulkLimit', 7));
+    $this->actingAs($this->me)->get(w('/search'))->assertInertia(fn (Assert $page) => $page->where('can.bulk', true));
+});

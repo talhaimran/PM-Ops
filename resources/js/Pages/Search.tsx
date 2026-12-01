@@ -1,5 +1,5 @@
 import AskAgent from '@/Components/AskAgent';
-import BulkEditBar, { BULK_MAX } from '@/Components/BulkEditBar';
+import BulkEditBar from '@/Components/BulkEditBar';
 import EmptyState from '@/Components/EmptyState';
 import ExportCsv from '@/Components/ExportCsv';
 import FilterBar from '@/Components/FilterBar';
@@ -25,6 +25,7 @@ export default function Search({
     ask,
     saved_filters,
     save_to,
+    can,
 }: {
     issues: Paginated<Issue>;
     filter: Filter;
@@ -33,7 +34,9 @@ export default function Search({
     ask: AskAgentData | null;
     saved_filters: SavedFilterItem[];
     save_to: string[];
+    can: { bulk: boolean };
 }) {
+    const limit = usePage().props.bulkLimit;
     const q = filter.q as string | undefined;
     // Spec 7.12: plain-English search is hidden without an AI provider.
     const ai = usePage().props.ai.enabled;
@@ -65,7 +68,7 @@ export default function Search({
                         {started}
                     </p>
                 )}
-                <BulkEditBar selected={selected} all={all} total={issues.meta.total} filter={filter} options={filter_options} onClear={clear}>
+                {can.bulk && <BulkEditBar selected={selected} all={all} total={issues.meta.total} filter={filter} options={filter_options} onClear={clear}>
                     {/* "Ask agent" still needs a provider and Mode C (B-R10); selecting doesn't. */}
                     {ask && !asking && (
                         <>
@@ -80,7 +83,7 @@ export default function Search({
                             )}
                         </>
                     )}
-                </BulkEditBar>
+                </BulkEditBar>}
                 {ask && asking && selected.length > 0 && (
                     <div role="region" aria-label="Ask an agent about the selection">
                         <AskAgent
@@ -104,8 +107,8 @@ export default function Search({
                             issues={issues.data}
                             sort={sort ?? undefined}
                             onSort={(next) => visit(filter, next)}
-                            selection={{ keys: selected, max: BULK_MAX, onChange: (keys) => (setSelected(keys), setAll(false)) }}
-                            matching={{ total: issues.meta.total, all, onChange: setAll }}
+                            selection={can.bulk ? { keys: selected, max: limit, onChange: (keys) => (setSelected(keys), setAll(false)) } : undefined}
+                            matching={can.bulk && issues.meta.total <= limit ? { total: issues.meta.total, all, onChange: setAll } : undefined}
                         />
                         <Pagination page={issues} />
                     </>

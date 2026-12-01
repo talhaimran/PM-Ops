@@ -10,9 +10,6 @@ import { router } from '@inertiajs/react';
 import { X } from 'lucide-react';
 import { PropsWithChildren, useState } from 'react';
 
-/** 4-D2: the most issues one bulk edit takes (the server checks too). */
-export const BULK_MAX = 500;
-
 type Field = 'status' | 'assignee' | 'priority' | 'labels_add' | 'labels_remove' | 'sprint' | 'estimate' | 'delete';
 type Skip = { key: string; reason: string };
 type Preview = { items: { key: string; version: number }[]; skipped: Skip[]; unchanged: string[]; warned: { key: string; message: string }[] };

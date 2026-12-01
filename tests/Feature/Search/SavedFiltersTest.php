@@ -245,7 +245,9 @@ test('REST: list and run show the owner\'s private filters and the shared ones i
     $this->getJson('/api/v1/saved-filters/999999/issues')->assertNotFound();
     // Creating and editing are for people in the web app.
     $this->postJson('/api/v1/saved-filters', ['name' => 'x', 'filter' => ['type' => ['bug']], 'visibility' => 'private'])->assertStatus(405);
-    $this->deleteJson("/api/v1/saved-filters/{$mine}")->assertNotFound();
+    // No route deletes over REST: the row is still there afterwards.
+    $this->deleteJson("/api/v1/saved-filters/{$mine}");
+    expect(SavedFilter::whereKey($mine)->exists())->toBeTrue();
 });
 
 test('a token scoped to other projects does not see a filter shared with WEB', function () {
@@ -326,4 +328,22 @@ test('a shared filter re-checks project access when it runs, and its project win
     $found = $service->find($this->viewer, $saved->id);
     $this->web->members()->detach($this->viewer->id);
     expect($service->run($found, $this->viewer, [])->total())->toBe(0);
+});
+
+test('final review: a project filter needs a project, and only private or project visibility exists', function () {
+    saveFilter($this->member, ['visibility' => 'project'])->assertSessionHasErrors('project');
+    saveFilter($this->member, ['visibility' => 'public'])->assertSessionHasErrors('visibility');
+
+    expect(SavedFilter::count())->toBe(0);
+});
+
+test('final review: MCP list_saved_filters and run_saved_filter hide a WEB-shared filter from a token scoped to OPS', function () {
+    saveFilter($this->member, ['name' => 'Web shared', 'visibility' => 'project', 'project' => 'WEB']);
+    $id = SavedFilter::sole()->id;
+    addMember($this->ops, $this->member, ProjectRole::Member);
+    $this->flushSession();
+
+    apiAs($this->member, AgentLevel::Read, ['OPS']);
+    PmServer::tool(ListSavedFilters::class)->assertOk()->assertDontSee('Web shared');
+    PmServer::tool(RunSavedFilter::class, ['id' => $id])->assertHasErrors(['no saved filters yet']);
 });

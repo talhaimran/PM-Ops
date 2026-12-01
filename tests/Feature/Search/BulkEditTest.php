@@ -413,3 +413,53 @@ test('PR 61: issues that already have the values are reported as unchanged, in p
         ->and($bulk['result']['unchanged'])->toBe(['WEB-1'])
         ->and(session('undo')['message'])->toBe('Changed 1 issue');
 });
+
+test('final review: a non-canonical key is a validation error, never a 500', function () {
+    makeIssue($this->web, $this->ann);
+
+    bulk('apply', ['items' => [['key' => 'WEB-01', 'version' => 1]], 'changes' => ['priority' => 'high']], $this->ann)[0]->assertSessionHasErrors('items.0.key');
+    bulk('preview', ['keys' => ['WEB-01'], 'changes' => ['priority' => 'high']], $this->ann)[0]->assertSessionHasErrors('keys.0');
+    expect(($this->issue)('WEB-1')->priority->value)->not->toBe('high');
+});
+
+test('final review: assignee, sprint, estimate and a Done status apply together, and Undo takes each back', function () {
+    makeIssue($this->web, $this->ann, ['title' => 'One']);
+    makeIssue($this->web, $this->ann, ['title' => 'Two']);
+    app(SprintService::class)->create($this->web, ['name' => 'Sprint 1']);
+    $service = app(BulkEditService::class);
+    $changes = ['assignee' => 'bob@example.com', 'sprint' => 'Sprint 1', 'estimate' => 5, 'status' => 'Done'];
+
+    $result = $service->apply($this->ann, $service->preview($this->ann, ['keys' => ['WEB-1', 'WEB-2']], $changes)['items'], $changes, true);
+
+    expect($result['applied'])->toEqualCanonicalizing(['WEB-1', 'WEB-2']);
+    foreach (['WEB-1', 'WEB-2'] as $key) {
+        $i = ($this->issue)($key);
+        expect($i->assignee_id)->toBe($this->bob->id)->and($i->sprint_id)->not->toBeNull()->and($i->story_points)->toBe(5)
+            ->and($i->status->name)->toBe('Done')->and($i->resolution->value)->toBe('done')->and($i->resolved_at)->not->toBeNull();
+    }
+
+    $service->undo($this->ann, $result['undo']);
+    foreach (['WEB-1', 'WEB-2'] as $key) {
+        $i = ($this->issue)($key);
+        expect($i->assignee_id)->toBeNull()->and($i->sprint_id)->toBeNull()->and($i->story_points)->toBeNull()
+            ->and($i->status->name)->toBe('To Do')->and($i->resolution)->toBeNull()->and($i->resolved_at)->toBeNull();
+    }
+});
+
+test('final review: replaying an edit Undo applies nothing, names the keys, and keeps a later edit', function () {
+    makeIssue($this->web, $this->ann, ['title' => 'One']);
+    makeIssue($this->web, $this->ann, ['title' => 'Two']);
+    $service = app(BulkEditService::class);
+    $token = $service->apply($this->ann, [['key' => 'WEB-1', 'version' => 1], ['key' => 'WEB-2', 'version' => 1]], ['priority' => 'high'], false)['undo'];
+    expect($service->undo($this->ann, $token)['applied'])->toEqualCanonicalizing(['WEB-1', 'WEB-2']);
+    app(IssueService::class)->update(($this->issue)('WEB-1'), $this->bob, ['priority' => 'low']);
+
+    $replay = $service->undo($this->ann, $token);
+
+    expect($replay['applied'])->toBe([])
+        ->and(collect($replay['skipped'])->pluck('reason', 'key')->all())->toEqual([
+            'WEB-1' => "WEB-1 changed since, so it wasn't undone.",
+            'WEB-2' => "WEB-2 changed since, so it wasn't undone.",
+        ])
+        ->and(($this->issue)('WEB-1')->priority->value)->toBe('low');
+});

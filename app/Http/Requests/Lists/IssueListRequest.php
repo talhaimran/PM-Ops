@@ -16,6 +16,8 @@ class IssueListRequest extends BoardFilterRequest
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
             'page' => ['nullable', 'integer', 'min:1', 'max:10000'],
             'cursor' => ['nullable', 'string', 'max:100'],
+            // The layout's global search sets it: only then does an exact issue key jump to the issue.
+            'go' => ['nullable', 'boolean'],
             'fields' => ['nullable', 'string', 'max:500'],
         ];
     }

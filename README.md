@@ -93,6 +93,7 @@ When a limit is reached, the web app shows a dialog naming it (with an upgrade l
 | `PM_SHIFT_LIMIT` | `500` | Most issues one due-date change may shift through `precedes` links. Over it, nothing is shifted (422 when you asked for the shift). |
 | `PM_CLONE_LIMIT` | `100` | Most sub-tasks, and separately most links, one clone copies. Over it the clone is refused and nothing is saved. |
 | `PM_EXPORT_LIMIT` | `10000` | Most rows one CSV export of issues holds. Over it, the first rows are exported and the page says so. |
+| `PM_BULK_LIMIT` | `500` | Most issues one bulk edit (or "all matching") takes. Over it, the page asks to narrow the filters. |
 | `PM_BILLING_URL` | — | Upgrade link in the plan-limit dialog, and where Owners' **Billing** link goes. Leave empty on self-hosted. |
 | `PM_BILLING_LINK_SECRET` | — | Signs the Billing link's 5-minute token. The link is hidden unless this and `PM_BILLING_URL` are set. The token rides in the URL and its claims are readable: the billing side should accept each nonce once and keep the query string out of its logs. |
 | `PM_SYSTEM_EVENTS_URL`, `PM_SYSTEM_EVENTS_SECRET` | — | Where Cloud sends signed system events (members, projects, workspace changes) for Platform management; retried for 24 hours. Delivery is at least once, so the receiver should dedupe by `X-Pm-Event-Id`. Both empty: nothing is recorded. |

@@ -107,6 +107,16 @@ test('Review Focus 5: a reply that is not JSON, too big, empty or a provider err
     'provider 500' => [fn () => throw new AiProviderError("The AI provider didn't answer (HTTP 500). Try again later."), "The AI provider didn't answer (HTTP 500). Try again later."],
 ]);
 
+test('an unusable reply was still billed: its tokens are on the AiRequest row and in the usage', function () {
+    scriptAi([new AiReply('Sure! Here are your bugs.', [], 10, 5)]);
+
+    plainSearch($this)->assertUnprocessable();
+
+    $row = AiRequest::sole();
+    expect($row->tokens_in)->toBe(10)->and($row->tokens_out)->toBe(5)
+        ->and(app(AiSettingsService::class)->usage($this->ws)['used'])->toBe(15);
+});
+
 test('people are sent as names only and mapped back to emails; unknown and ambiguous names are dropped', function () {
     $ai = scriptAi([toolReply('set_filter', ['assignee' => ['Bob Builder', 'unassigned', 'Sam Same', 'Hidden Harriet'], 'reporter' => ['me', 'mia member']])]);
 
@@ -227,6 +237,7 @@ test('F1: a search that may have been billed still counts toward the cap; refusa
         ->and(app(AiSettingsService::class)->usage($this->ws)['used'])->toBe($row->tokens_in + $row->tokens_out);
 })->with([
     'timeout (the model may still be writing)' => [fn () => fn () => throw new ConnectionException('timed out'), true],
+    'connection refused (never reached the model)' => [fn () => fn () => throw new ConnectionException('cURL error 7: Failed to connect'), false],
     'unreadable 200 (it answered)' => [fn () => Http::response('<html>gateway</html>', 200), true],
     'HTTP 500' => [fn () => Http::response(['error' => 'boom'], 500), false],
     'HTTP 401' => [fn () => Http::response(['error' => 'bad key'], 401), false],

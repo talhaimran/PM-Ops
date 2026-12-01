@@ -1,4 +1,4 @@
-import BulkEditBar, { BULK_MAX } from '@/Components/BulkEditBar';
+import BulkEditBar from '@/Components/BulkEditBar';
 import ExportCsv from '@/Components/ExportCsv';
 import FilterBar from '@/Components/FilterBar';
 import EmptyState from '@/Components/EmptyState';
@@ -13,7 +13,7 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Filter, FilterOptions, queryFor, SavedFilterItem } from '@/filters';
 import { Issue, IssueOptions, Project } from '@/types';
 import { useLiveReload, useProjectChannel } from '@/useLiveReload';
-import { Head, router } from '@inertiajs/react';
+import { Head, router, usePage } from '@inertiajs/react';
 import { Inbox } from 'lucide-react';
 import { useCallback, useState } from 'react';
 
@@ -38,6 +38,7 @@ export default function Issues({
     saved_filters: SavedFilterItem[];
     save_to: string[];
 }) {
+    const limit = usePage().props.bulkLimit;
     const [creating, setCreating] = useState(false);
     const openCreate = useCallback(() => setCreating(true), []);
     useCreateShortcut(openCreate, can.contribute);
@@ -91,8 +92,8 @@ export default function Issues({
                             issues={issues.data}
                             sort={sort ?? undefined}
                             onSort={(next) => visit(filter, next)}
-                            selection={can.contribute ? { keys: selected, max: BULK_MAX, onChange: (keys) => (setSelected(keys), setAll(false)) } : undefined}
-                            matching={can.contribute ? { total: issues.meta.total, all, onChange: setAll } : undefined}
+                            selection={can.contribute ? { keys: selected, max: limit, onChange: (keys) => (setSelected(keys), setAll(false)) } : undefined}
+                            matching={can.contribute && issues.meta.total <= limit ? { total: issues.meta.total, all, onChange: setAll } : undefined}
                         />
                         <Pagination page={issues} />
                     </>
