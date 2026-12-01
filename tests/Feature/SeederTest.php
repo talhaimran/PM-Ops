@@ -18,10 +18,12 @@ use App\Models\IssueLink;
 use App\Models\IssueWatcher;
 use App\Models\Mention;
 use App\Models\Project;
+use App\Models\SavedFilter;
 use App\Models\Status;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\AgentRunService;
+use App\Services\SavedFilterService;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\PersonalAccessToken;
@@ -139,4 +141,19 @@ test('PR 56 review: the seed removes its temporary provider even when the run fa
 
     expect(fn () => $this->artisan('db:seed'))->toThrow(RuntimeException::class, 'provider down')
         ->and(AiProvider::count())->toBe(0);
+});
+
+test('demo seed has one private and one shared saved filter, both starred by demo and runnable', function () {
+    $this->artisan('db:seed')->assertSuccessful();
+    $demo = User::where('email', 'demo@example.com')->sole();
+    useWorkspace(Workspace::where('slug', 'demo')->sole());
+    $saved = app(SavedFilterService::class);
+
+    $filters = SavedFilter::with('project')->where('user_id', $demo->id)->orderBy('id')->get();
+    expect($filters->pluck('visibility.value')->all())->toBe(['private', 'project'])
+        ->and($filters[1]->project_id)->toBe(Project::where('key', 'WEB')->value('id'))
+        ->and(DB::table('saved_filter_stars')->where('user_id', $demo->id)->orderBy('saved_filter_id')->pluck('saved_filter_id')->all())->toBe($filters->pluck('id')->all());
+    foreach ($filters as $filter) {
+        expect($saved->run($filter, $demo, [])->total())->toBeGreaterThan(0);
+    }
 });
