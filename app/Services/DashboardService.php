@@ -30,7 +30,7 @@ class DashboardService
      */
     public function myIssues(User $user, int $limit = 50, array $filters = []): Collection
     {
-        $query = Issue::whereIn('project_id', $user->accessibleProjects()->select('projects.id'))
+        $query = Issue::whereIn('project_id', $user->accessibleProjects()->active()->select('projects.id'))
             ->where('assignee_id', $user->id)
             ->when(
                 $filters['category'] ?? $filters['resolution'] ?? null,
@@ -81,7 +81,7 @@ class DashboardService
     /** Spec 7.10: open issues the user watches, in projects they can see; the same order as My issues. */
     public function watching(User $user, int $limit = 50): Collection
     {
-        return Issue::whereIn('project_id', $user->accessibleProjects()->select('projects.id'))
+        return Issue::whereIn('project_id', $user->accessibleProjects()->active()->select('projects.id'))
             ->whereIn('issues.id', IssueWatcher::where('user_id', $user->id)->select('issue_id'))
             ->open()
             ->withBlocked($user)
@@ -98,7 +98,7 @@ class DashboardService
     /** The dashboard tile: open issues assigned to the user, whatever filter the list below it has. */
     public function openAssignedCount(User $user): int
     {
-        return Issue::whereIn('project_id', $user->accessibleProjects()->select('projects.id'))->where('assignee_id', $user->id)->open()->count();
+        return Issue::whereIn('project_id', $user->accessibleProjects()->active()->select('projects.id'))->where('assignee_id', $user->id)->open()->count();
     }
 
     /**

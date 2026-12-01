@@ -42,6 +42,8 @@ class RecordSystemEvents
             'workspace.created' => ['workspace.created', ['name' => $log->target_label, 'slug' => $meta['slug'] ?? null, 'owner' => $this->user($log->actor_user_id, null)]],
             'workspace.updated' => ['workspace.updated', ['changes' => ['before' => $meta['before'] ?? [], 'after' => $meta['after'] ?? []]]],
             'workspace.restored' => ['workspace.updated', ['changes' => ['before' => ['state' => 'archived'], 'after' => ['state' => $workspace?->state() ?? 'active']]]],
+            // 5-R5: the usage snapshot moves when a project comes back, so Platform management hears of it.
+            'project.restored' => ['workspace.updated', ['changes' => ['before' => ['archived_project' => $log->target_label], 'after' => ['archived_project' => null]]]],
             'workspace.deleted' => ['workspace.deleted', ['workspace_id' => $log->target_id, 'slug' => $meta['slug'] ?? null]],
             'owner.added', 'owner.removed' => ['workspace.owner_changed', ['user' => $this->user($log->target_id, $log->target_label), 'change' => $log->action === 'owner.added' ? 'added' : 'removed']],
             // Someone already in the workspace who accepts a project invitation wasn't added to it.
@@ -64,7 +66,7 @@ class RecordSystemEvents
                 },
                 'billed_change' => ['before' => $meta['billed_before'], 'after' => $meta['billed_after']],
             ]],
-            'project.created', 'project.deleted' => [$log->action, ['project' => ['id' => $log->target_id, 'key' => $log->target_label, 'name' => $meta['name'] ?? null]]],
+            'project.created', 'project.archived', 'project.deleted' => [$log->action, ['project' => ['id' => $log->target_id, 'key' => $log->target_label, 'name' => $meta['name'] ?? null]]],
             default => null,
         };
 

@@ -3,13 +3,16 @@
 namespace App\Services;
 
 use App\Enums\AgentStatus;
+use App\Enums\ApprovalStatus;
 use App\Enums\Entitlement;
 use App\Enums\IssuePriority;
 use App\Enums\IssueType;
 use App\Enums\ProjectRole;
 use App\Enums\SprintState;
 use App\Models\Agent;
+use App\Models\ApprovalRequest;
 use App\Models\Column;
+use App\Models\Issue;
 use App\Models\Project;
 use App\Models\ProjectAgentSettings;
 use App\Models\User;
@@ -20,14 +23,76 @@ use Illuminate\Validation\ValidationException;
 
 class ProjectService
 {
+    private const SIDEBAR_LIMIT = 30;
+
     public function __construct(private CurrentWorkspace $current, private AuditLogger $audit, private Entitlements $entitlements, private WorkspaceUsage $usage, private AgentService $agents, private StatusService $statuses, private MembershipService $memberships) {}
 
-    public function listFor(User $user, int $perPage = 25, ?int $page = null, ?string $cursor = null, int $max = 100): LengthAwarePaginator
+    /** $archived: the archived ones instead of the active ones (5-R3). */
+    public function listFor(User $user, int $perPage = 25, ?int $page = null, ?string $cursor = null, int $max = 100, bool $archived = false): LengthAwarePaginator
     {
         [$perPage, $page] = Pagination::resolve($cursor, $perPage, $page, max: $max);
 
         // Keys are unique inside a workspace, so this order is total.
-        return $user->accessibleProjects()->orderBy('key')->paginate($perPage, page: $page);
+        return $user->accessibleProjects()->when($archived, fn ($q) => $q->whereNotNull('projects.archived_at'), fn ($q) => $q->active())->orderBy('key')->paginate($perPage, page: $page);
+    }
+
+    /**
+     * 5-R1, 5-R4: read-only from now on. Its waiting approval requests go Stale (no notification); queued and running
+     * agent runs fail at their next step (AgentRunService::stopReason). The caller authorized 'archive'.
+     */
+    public function archive(Project $project, User $actor): void
+    {
+        // Lock order: approval requests, then the project row.
+        DB::transaction(function () use ($project, $actor) {
+            $waiting = ApprovalRequest::where('status', ApprovalStatus::Pending)->whereIn('issue_id', Issue::withTrashed()->where('project_id', $project->id)->select('id'))
+                ->orderBy('id')->lockForUpdate()->pluck('id');
+            $project = Project::whereKey($project->id)->lockForUpdate()->firstOrFail();
+            if (! $project->isWritable()) {
+                return;
+            }
+            $project->forceFill(['archived_at' => now()])->save();
+            ApprovalRequest::whereIn('id', $waiting)->update(['status' => ApprovalStatus::Stale, 'note' => "{$project->key} was archived", 'updated_at' => now()]);
+            $this->audit->log('project.archived', $project, ['name' => $project->name], $this->current->get(), $actor);
+        });
+        $project->refresh();
+    }
+
+    /** 5-D3: archived projects don't count toward the limit, so coming back needs room; changes nothing else back (5-R4). */
+    public function restore(Project $project, User $actor): void
+    {
+        $workspace = $this->current->get();
+        // Lock order: the project row, then the workspace row (Entitlements::locked).
+        DB::transaction(function () use ($project, $workspace, $actor) {
+            $project = Project::whereKey($project->id)->lockForUpdate()->firstOrFail();
+            if ($project->isWritable()) {
+                return;
+            }
+            $this->entitlements->locked($workspace, function () use ($project, $workspace, $actor) {
+                $this->entitlements->ensure($workspace, Entitlement::Projects);
+                $project->forceFill(['archived_at' => null])->save();
+                $this->audit->log('project.restored', $project, ['name' => $project->name], $workspace, $actor);
+            });
+        });
+        $project->refresh();
+    }
+
+    /**
+     * 5-R6: the person's own non-archived projects grouped by category in category order, "Other" last; at most 30
+     * (`more` then points to All projects).
+     *
+     * @return array{groups: list<array{name: string, projects: list<array{key: string, name: string}>}>, more: bool}
+     */
+    public function sidebar(User $user): array
+    {
+        $rows = $user->accessibleProjects()->active()->whereHas('members', fn ($m) => $m->whereKey($user->id))
+            ->leftJoin('project_categories', 'project_categories.id', '=', 'projects.category_id')
+            ->orderByRaw('project_categories.id is null')->orderBy('project_categories.position')->orderBy('project_categories.id')->orderBy('projects.key')
+            ->select('projects.key', 'projects.name', 'project_categories.name as category_name')->limit(self::SIDEBAR_LIMIT + 1)->get();
+
+        $groups = $rows->take(self::SIDEBAR_LIMIT)->groupBy(fn ($p) => $p->category_name ?? 'Other')
+            ->map(fn ($projects, $name) => ['name' => $name, 'projects' => $projects->map(fn ($p) => ['key' => $p->key, 'name' => $p->name])->values()->all()])->values()->all();
+
+        return ['groups' => $groups, 'more' => $rows->count() > self::SIDEBAR_LIMIT];
     }
 
     /** @param array{key: string, name: string, description?: ?string} $data */

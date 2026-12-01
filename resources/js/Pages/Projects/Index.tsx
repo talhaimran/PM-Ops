@@ -1,5 +1,5 @@
 import EmptyState from '@/Components/EmptyState';
-import { FolderKanban } from 'lucide-react';
+import { Archive, FolderKanban } from 'lucide-react';
 import InputError from '@/Components/InputError';
 import InputLabel from '@/Components/InputLabel';
 import PrimaryButton from '@/Components/PrimaryButton';
@@ -14,10 +14,12 @@ import { FormEventHandler, useState } from 'react';
 
 export default function Index({
     projects,
+    archived,
     invitations,
     can,
 }: {
     projects: Project[];
+    archived: Project[];
     invitations: Invitation[];
     can: { create: boolean; join: boolean };
 }) {
@@ -27,7 +29,9 @@ export default function Index({
     });
     const verified = Boolean(usePage().props.auth.user.email_verified_at);
     // 3-R15: no channel covers the workspace's project list, so it polls every 30 s.
-    useLiveReload(null, ['projects', 'invitations']);
+    useLiveReload(null, ['projects', 'archived', 'invitations']);
+    const [tab, setTab] = useState<'active' | 'archived'>('active');
+    const shown = tab === 'active' ? projects : archived;
     const [linkSent, setLinkSent] = useState(false);
 
     const create: FormEventHandler = (e) => {
@@ -138,18 +142,32 @@ export default function Index({
                     </section>
                 )}
 
+                <nav aria-label="Project lists" className="-mb-2 flex gap-1 border-b border-line">
+                    {(['active', 'archived'] as const).map((t) => (
+                        <button
+                            key={t}
+                            type="button"
+                            onClick={() => setTab(t)}
+                            aria-current={tab === t ? 'page' : undefined}
+                            className={`-mb-px flex h-control-h items-center border-b-2 px-3 text-md ${tab === t ? 'border-primary text-text' : 'border-transparent text-muted hover:text-text'}`}
+                        >
+                            {t === 'active' ? 'Projects' : `Archived (${archived.length})`}
+                        </button>
+                    ))}
+                </nav>
+
                 <section className="overflow-hidden rounded-card bg-card shadow">
-                    {projects.length === 0 ? (
+                    {shown.length === 0 ? (
                         <div className="p-5">
                             <EmptyState
-                                icon={FolderKanban}
-                                title="No projects yet."
-                                hint={can.create ? 'Create your first project with the form above.' : 'Ask an Owner or Admin to add you to a project.'}
+                                icon={tab === 'active' ? FolderKanban : Archive}
+                                title={tab === 'active' ? 'No projects yet.' : 'No archived projects.'}
+                                hint={tab === 'active' ? (can.create ? 'Create your first project with the form above.' : 'Ask an Owner or Admin to add you to a project.') : 'Archive a project from its settings; it stays readable and can be restored.'}
                             />
                         </div>
                     ) : (
                         <ul className="divide-y divide-line">
-                            {projects.map((p) => (
+                            {shown.map((p) => (
                                 <li key={p.id} className="flex items-center hover:bg-card-2">
                                     <Link
                                         href={route('projects.show', p.key)}
@@ -166,6 +184,11 @@ export default function Index({
                                             {p.my_role ?? 'View only'}
                                         </span>
                                     </Link>
+                                    {p.can_archive && (
+                                        <SecondaryButton className="me-4 shrink-0 md:me-8" onClick={() => router.post(route('projects.restore', p.key), {}, { preserveScroll: true })}>
+                                            Restore
+                                        </SecondaryButton>
+                                    )}
                                     {/* Spec 7.0b: Owners and Admins see every project; they join to make changes. */}
                                     {can.join && !p.my_role && (
                                         <SecondaryButton

@@ -37,6 +37,8 @@ export type PageProps<
     unread_notifications: number;
     /** 4-R12: the sidebar's starred saved filters (at most 20), each with the URL that opens it. */
     starredFilters: { id: number; name: string; url: string }[];
+    /** 5-R6: the sidebar's Projects section, grouped by category; `more` when the person has over 30. */
+    sidebarProjects: { groups: { name: string; projects: { key: string; name: string }[] }[]; more: boolean };
     /** 3-R19: staff viewing as this user, read-only; ends_at is HH:MM server time. */
     /** 3-R24: the Billing link (Owners, when configured) and the billing banners. */
     billing: { link: string | null; trial_days: number | null; notice: 'past_due' | 'canceling' | 'read_only' | null } | null;
@@ -61,6 +63,10 @@ export interface Project {
     agent_instructions?: string | null;
     my_role: ProjectRole | null;
     members?: Member[];
+    /** 5-R3: set when the project is archived (read-only). */
+    archived_at?: string | null;
+    /** Only on archived projects: whether this person may restore it. */
+    can_archive?: boolean;
 }
 
 export interface Invitation {

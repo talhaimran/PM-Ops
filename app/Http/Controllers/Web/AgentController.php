@@ -29,7 +29,7 @@ class AgentController extends Controller
             'agents' => $all->where('mine', true)->values(),
             // Owners and Admins only: listFor returns nothing else of other people's.
             'others' => $all->where('mine', false)->values(),
-            'projects' => $request->user()->accessibleProjects()->orderBy('key')->get(['projects.id', 'key', 'name'])
+            'projects' => $request->user()->accessibleProjects()->active()->orderBy('key')->get(['projects.id', 'key', 'name'])
                 ->map(fn ($p) => ['key' => $p->key, 'name' => $p->name])->all(),
             'agentsEnabled' => (bool) $workspace->setting('agents_enabled'),
             'can' => ['manageAll' => $all->contains('mine', false)],

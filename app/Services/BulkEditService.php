@@ -9,6 +9,7 @@ use App\Models\Issue;
 use App\Models\Project;
 use App\Models\Status;
 use App\Models\User;
+use App\Policies\ProjectPolicy;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -289,6 +290,7 @@ class BulkEditService
             [$allowed, $reason, $status] = $projects[$project->id];
 
             return match (true) {
+                ! $project->isWritable() => [ProjectPolicy::archived($project), null],
                 ! $allowed => [$ability === 'delete' ? "You can't delete {$issue->key}." : "You can't edit {$issue->key}.", null],
                 default => [$reason, $status],
             };

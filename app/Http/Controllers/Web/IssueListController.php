@@ -93,7 +93,7 @@ class IssueListController extends Controller
     {
         $user = $request->user();
         $filters = Arr::only($request->validated(), ['category', 'resolution']);
-        $projects = $user->accessibleProjects()->orderBy('key')->limit(50)->get();
+        $projects = $user->accessibleProjects()->active()->orderBy('key')->limit(50)->get();
         $summaries = $this->dashboard->summaries($projects);
 
         return Inertia::render('Dashboard', [

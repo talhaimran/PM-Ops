@@ -13,7 +13,7 @@ import { transition } from '@/motion';
 import { isTyping } from '@/undo';
 import { Dialog, DialogPanel } from '@headlessui/react';
 import { Link, router, usePage } from '@inertiajs/react';
-import { Bookmark, FolderKanban, KeyRound, LayoutDashboard, LogOut, LucideIcon, Menu, Plus, Search, UserRound, X } from 'lucide-react';
+import { Archive, Bookmark, FolderKanban, KeyRound, LayoutDashboard, LogOut, LucideIcon, Menu, Plus, Search, UserRound, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { FormEvent, PropsWithChildren, ReactNode, useEffect, useState } from 'react';
 
@@ -60,7 +60,7 @@ function GlobalSearch({ id }: { id: string }) {
 
 /** The dark sidebar's content, shared by the fixed desktop sidebar and the sheet under 760px. */
 function Sidebar({ project, searchId, create }: { project?: { key: string; name: string }; searchId: string; create: () => void }) {
-    const { auth, workspace, starredFilters } = usePage().props;
+    const { auth, workspace, starredFilters, sidebarProjects } = usePage().props;
     const user = auth.user;
 
     return (
@@ -95,6 +95,26 @@ function Sidebar({ project, searchId, create }: { project?: { key: string; name:
                                     {f.name}
                                 </NavItem>
                             ))}
+                        </nav>
+                    )}
+
+ {sidebarProjects.groups.length > 0 && (
+                        <nav aria-label="Your projects" className="flex flex-col gap-0.5">
+                            {sidebarProjects.groups.map((g) => (
+                                <div key={g.name} className="flex flex-col gap-0.5">
+                                    <div className={groupLabel}>{g.name}</div>
+                                    {g.projects.map((p) => (
+                                        <NavItem key={p.key} href={route('projects.show', p.key)} icon={FolderKanban} current={project?.key === p.key}>
+                                            {p.name}
+                                        </NavItem>
+                                    ))}
+                                </div>
+                            ))}
+                            {sidebarProjects.more && (
+                                <NavItem href={route('projects.index')} icon={FolderKanban}>
+                                    All projects
+                                </NavItem>
+                            )}
                         </nav>
                     )}
 
@@ -141,7 +161,7 @@ export default function Authenticated({
     header,
     project,
     children,
-}: PropsWithChildren<{ header?: ReactNode; project?: { key: string; name: string } }>) {
+}: PropsWithChildren<{ header?: ReactNode; project?: { key: string; name: string; archived_at?: string | null; can_archive?: boolean } }>) {
     const [sheet, setSheet] = useState(false);
     const { workspace } = usePage().props;
 
@@ -221,6 +241,18 @@ export default function Authenticated({
 
             <main className="min-w-0">
                 <WorkspaceBanners />
+                {/* 5-R2: an archived project reads but takes no changes. */}
+                {project?.archived_at && (
+                    <p role="status" className="flex flex-wrap items-center gap-2 tint-warn px-4 py-2 text-sm md:px-8">
+                        <Archive className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>Archived. Read-only.</span>
+                        {project.can_archive && (
+                            <button type="button" className="underline" onClick={() => router.post(route('projects.restore', project.key), {}, { preserveScroll: true })}>
+                                Restore
+                            </button>
+                        )}
+                    </p>
+                )}
                 {header && <header className="px-4 pb-2 pt-6 md:px-8">{header}</header>}
                 {children}
             </main>

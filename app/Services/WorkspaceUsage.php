@@ -28,7 +28,8 @@ class WorkspaceUsage
 
     public function projects(Workspace $workspace): int
     {
-        return $workspace->projects()->count();
+        // Archived projects are read-only and don't count toward the limit (5-D3).
+        return $workspace->projects()->active()->count();
     }
 
     /**

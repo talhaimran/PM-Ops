@@ -17,6 +17,7 @@ use App\Models\IssueLink;
 use App\Models\Project;
 use App\Models\Status;
 use App\Models\User;
+use App\Policies\ProjectPolicy;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -110,6 +111,7 @@ class IssueService
         // A bounded unit (owner review): a fast refusal counted before any lock or write, then the clone itself reads at most
         // limit + 1 of each inside its transaction and refuses (rolling back) if more arrived meanwhile, so the work under the
         // project row and the workspace link lock never exceeds the cap. pm.clone_limit (PM_CLONE_LIMIT) caps each option.
+        ProjectPolicy::ensureWritable($issue->loadMissing('project')->project);
         $limit = (int) config('pm.clone_limit');
         $tooMany = fn (string $option, int|string $count) => ValidationException::withMessages([$option => $option === 'subtasks'
             ? "{$issue->key} has {$count} sub-tasks; a clone copies at most {$limit}. Clone it without sub-tasks."
@@ -161,7 +163,8 @@ class IssueService
     /** The original's blocks, precedes and relates-to links whose other end the actor can see (2-D2). */
     private function copyableLinks(Issue $issue, User $actor): Builder
     {
-        $other = fn ($q) => $q->visibleTo($actor);
+        // A link to an issue in an archived project can't be made (5-R2), so a clone doesn't copy it.
+        $other = fn ($q) => $q->visibleTo($actor)->whereHas('project', fn ($p) => $p->active());
 
         return IssueLink::whereIn('type', [LinkType::Blocks, LinkType::Precedes, LinkType::RelatesTo])
             ->where(fn ($q) => $q->where(fn ($q) => $q->where('source_issue_id', $issue->id)->whereHas('target', $other))
@@ -572,11 +575,12 @@ class IssueService
      */
     public function query(User $user, ?Project $project, array $params): Builder
     {
+        $filter = $this->filters->normalize($params, $user);
+        // 5-R3: archived projects are left out of cross-project results unless the filter names one.
         $query = $project
             ? $project->issues()->getQuery()
-            : Issue::whereIn('project_id', $user->accessibleProjects()->select('projects.id'));
+            : Issue::whereIn('project_id', $user->accessibleProjects()->when(empty($filter['project']), fn ($q) => $q->active())->select('projects.id'));
 
-        $filter = $this->filters->normalize($params, $user);
         $this->filters->apply($query, $filter, $user);
         if (empty($params['sort']) && isset($filter['q'])) {
             $this->filters->orderByRelevance($query, $filter['q']);

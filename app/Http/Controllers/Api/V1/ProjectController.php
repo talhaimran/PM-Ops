@@ -19,12 +19,12 @@ class ProjectController extends Controller
 {
     public function __construct(private ProjectService $projects) {}
 
-    /** List projects you are a member of. */
+    /** List projects you are a member of. Archived ones are left out; `archived=true` lists only them. */
     public function index(Request $request): AnonymousResourceCollection
     {
-        $data = $request->validate(['cursor' => ['nullable', 'string', 'max:100'], 'fields' => ['nullable', 'string', 'max:500']]);
+        $data = $request->validate(['cursor' => ['nullable', 'string', 'max:100'], 'fields' => ['nullable', 'string', 'max:500'], 'archived' => ['nullable', 'in:true,false,1,0']]);
 
-        return Pagination::collection(ProjectResource::class, $this->projects->listFor($request->user(), $request->integer('per_page', 25), $request->integer('page') ?: null, $data['cursor'] ?? null), $data['fields'] ?? null);
+        return Pagination::collection(ProjectResource::class, $this->projects->listFor($request->user(), $request->integer('per_page', 25), $request->integer('page') ?: null, $data['cursor'] ?? null, archived: $request->boolean('archived')), $data['fields'] ?? null);
     }
 
     /** Create a project; you become its admin. */

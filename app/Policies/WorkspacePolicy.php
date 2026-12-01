@@ -58,6 +58,12 @@ class WorkspacePolicy
         return $this->admin($user, $workspace);
     }
 
+    /** Settings → Projects (spec 7.15): categories, web only. */
+    public function manageCategories(User $user, Workspace $workspace): Response
+    {
+        return $this->admin($user, $workspace);
+    }
+
     public function viewAuditLog(User $user, Workspace $workspace): Response
     {
         return $this->admin($user, $workspace);
