@@ -30,6 +30,8 @@ class InvitationService
 
     public const OTHER_EMAIL = 'This invitation was sent to a different email address.';
 
+    public const REPLACED = 'This invitation was replaced by a newer one. Use the link in the latest email.';
+
     /** A project invitation is a Member invitation to the project's workspace. */
     public function invite(Workspace $workspace, User $inviter, string $email, WorkspaceRole $role, ?Project $project = null, ?ProjectRole $projectRole = null): WorkspaceInvitation
     {
@@ -156,6 +158,10 @@ class InvitationService
 
         return $this->entitlements->lockedAfter($invitation->workspace, $lockProject, function () use ($invitation, $user) {
             $locked = WorkspaceInvitation::with('workspace', 'project')->lockForUpdate()->find($invitation->id);
+            // A re-invite or resend replaces the token (and may move the project) after the read above: refuse rather than join a project we didn't lock.
+            if ($locked && $locked->token !== $invitation->token) {
+                throw ValidationException::withMessages(['invitation' => self::REPLACED]);
+            }
             if ($reason = $this->refusal($locked, $user)) {
                 throw ValidationException::withMessages(['invitation' => $reason]);
             }

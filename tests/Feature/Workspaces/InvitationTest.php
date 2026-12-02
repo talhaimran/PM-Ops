@@ -164,3 +164,19 @@ test('project admins still invite to their project through the web, and the rate
 
     expect(WorkspaceInvitation::where('project_id', $this->project->id)->where('role', 'member')->where('project_role', 'viewer')->count())->toBe(2);
 });
+
+test('accepting an invitation that was re-sent in the meantime is refused, so a stale project is never joined', function () {
+    $ops = makeProject($this->owner, 'OPS');
+    $carol = User::factory()->create(['email' => 'carol@example.com']);
+    inviteAndGetToken();
+    // The accept read the invitation for WEB; a re-invite to OPS lands before it locks the row.
+    $stale = WorkspaceInvitation::sole();
+    app(InvitationService::class)->invite($this->ws, $this->owner, 'carol@example.com', WorkspaceRole::Member, $ops, ProjectRole::Member);
+
+    expect(fn () => app(InvitationService::class)->accept($stale, $carol))
+        ->toThrow(ValidationException::class, InvitationService::REPLACED);
+    expect($carol->workspaceRole($this->ws))->toBeNull()
+        ->and($ops->members()->whereKey($carol->id)->exists())->toBeFalse()
+        ->and($this->project->members()->whereKey($carol->id)->exists())->toBeFalse()
+        ->and(WorkspaceInvitation::sole()->project_id)->toBe($ops->id);
+});
