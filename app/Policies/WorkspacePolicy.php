@@ -64,6 +64,12 @@ class WorkspacePolicy
         return $this->admin($user, $workspace);
     }
 
+    /** Settings → Groups (spec 7.15, 5-R9): web only. */
+    public function manageGroups(User $user, Workspace $workspace): Response
+    {
+        return $this->admin($user, $workspace);
+    }
+
     public function viewAuditLog(User $user, Workspace $workspace): Response
     {
         return $this->admin($user, $workspace);

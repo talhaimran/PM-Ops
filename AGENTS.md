@@ -48,7 +48,7 @@ Project (key WEB, name, description)
       rank (board/backlog order), comments[] (Markdown), activity[] (who changed what, via web | api | mcp)
 ```
 
-Permissions: **Admins** manage settings, members, columns and the project itself. **Members** create and edit issues, comments, labels and sprints. **Viewers** only read. Comments are edited by their author and deleted by the author or an admin.
+Permissions: **Admins** manage settings, members, columns and the project itself. **Members** create and edit issues, comments, labels and sprints. **Viewers** only read. Comments are edited by their author and deleted by the author or an admin. A user group on a project gives its people a role there, and each person keeps the highest of their direct role and their groups' roles; on the people-only REST member endpoints, removing someone who is in only through a group is refused, and a role change sets only their direct role.
 
 ## Tools
 

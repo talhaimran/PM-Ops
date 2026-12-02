@@ -13,6 +13,7 @@ use App\Http\Resources\ProjectInvitationResource;
 use App\Http\Resources\ProjectResource;
 use App\Http\Resources\StatusResource;
 use App\Models\Column;
+use App\Models\Group;
 use App\Models\Project;
 use App\Models\WorkspaceInvitation;
 use App\Services\AiSettingsService;
@@ -24,6 +25,7 @@ use App\Support\ProjectTemplates;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -98,6 +100,13 @@ class ProjectController extends Controller
                 'provider' => app(AiSettingsService::class)->for($workspace) !== null,
             ],
             'labels' => LabelResource::collection($project->labels()->get())->resolve(),
+            // 5-R9: the groups on this project; the picker offers every group of the workspace to its Admins.
+            // shortcut: groups, the picker and access load uncapped; cap or search them if a workspace reaches hundreds of groups.
+            'groups' => Group::visibleIn($project)->withCount('members')->orderBy('name')->get()
+                ->map(fn (Group $g) => ['id' => $g->id, 'name' => $g->name, 'handle' => $g->handle, 'role' => $g->role, 'members' => $g->members_count])->all(),
+            'workspaceGroups' => $canManage ? Group::where('workspace_id', $project->workspace_id)->orderBy('name')->get(['id', 'name', 'handle'])->toArray() : [],
+            // Per member: their direct role (null when only a group puts them here) and the groups that do.
+            'access' => $this->access($project),
             // Each column's statuses carry their id (the column editor removes by id); the library is what can be added.
             'columns' => $project->columns()->with('statuses')->withCount('issues')->get()->map(fn ($c) => [
                 ...(new ColumnResource($c))->resolve(),
@@ -108,6 +117,16 @@ class ProjectController extends Controller
             'deletedIssues' => $canManage ? app(IssueService::class)->deleted($project) : [],
             'can' => ['manage' => $canManage, 'contribute' => $request->user()->can('contribute', $project), 'archive' => $request->user()->can('archive', $project)],
         ]);
+    }
+
+    /** @return array<int, array{direct: ?string, groups: list<string>}> member id => where their role comes from */
+    private function access(Project $project): array
+    {
+        $direct = DB::table('project_user')->where('project_id', $project->id)->pluck('direct_role', 'user_id');
+        $via = Group::visibleIn($project)->join('group_user', 'group_user.group_id', '=', 'groups.id')->orderBy('handle')
+            ->select('group_user.user_id', 'groups.handle')->get()->groupBy('user_id');
+
+        return $direct->map(fn ($role, $id) => ['direct' => $role, 'groups' => ($via[$id] ?? collect())->pluck('handle')->all()])->all();
     }
 
     public function update(UpdateProjectRequest $request, Project $project): RedirectResponse

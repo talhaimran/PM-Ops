@@ -6,6 +6,7 @@ use App\Events\AuditRecorded;
 use App\Models\Agent;
 use App\Models\AgentRole;
 use App\Models\AuditLog;
+use App\Models\Group;
 use App\Models\Issue;
 use App\Models\Project;
 use App\Models\ProjectCategory;
@@ -102,7 +103,7 @@ class AuditLogger
             $target instanceof User, $target instanceof WorkspaceInvitation => $target->email,
             $target instanceof PersonalAccessToken => $target->name,
             $target instanceof Agent => $target->label(),
-            $target instanceof Status, $target instanceof AgentRole, $target instanceof ProjectCategory => $target->name,
+            $target instanceof Status, $target instanceof AgentRole, $target instanceof ProjectCategory, $target instanceof Group => $target->name,
             default => null,
         };
     }

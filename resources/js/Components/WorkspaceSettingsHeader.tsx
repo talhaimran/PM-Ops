@@ -6,6 +6,7 @@ const tabs = [
     ['settings.members', 'Members', true],
     ['statuses.index', 'Statuses', true],
     ['settings.projects', 'Projects', true],
+    ['settings.groups', 'Groups', true],
     ['settings.security', 'Security', true],
     ['settings.ai', 'AI', true],
     ['settings.audit-log', 'Audit log', true],

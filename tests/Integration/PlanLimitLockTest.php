@@ -7,7 +7,6 @@ use App\Services\InvitationService;
 use App\Services\MembershipService;
 use App\Services\ProjectService;
 use App\Services\WorkspaceMemberService;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 
@@ -38,7 +37,9 @@ test('plan-limit checks wait on the workspace row lock', function (string $actio
     DB::statement('SET SESSION innodb_lock_wait_timeout = 1');
 
     try {
-        expect($run)->toThrow(QueryException::class, 'Lock wait timeout');
+        // A PDOException: QueryException, or DeadlockException when the wait happens in a nested transaction (paths that lock
+        // their projects before the workspace row, Entitlements::lockedAfter). Either way it waited on the workspace row.
+        expect($run)->toThrow(PDOException::class, 'Lock wait timeout');
     } finally {
         $locker->rollBack();
     }

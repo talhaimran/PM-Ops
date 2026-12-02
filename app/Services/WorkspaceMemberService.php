@@ -21,7 +21,7 @@ class WorkspaceMemberService
 
     public const OWNERS_ONLY = 'Only Owners can add, change or remove Owners.';
 
-    public function __construct(private MembershipService $memberships, private AuditLogger $audit, private Entitlements $entitlements, private WorkspaceUsage $usage, private AgentService $agents) {}
+    public function __construct(private MembershipService $memberships, private AuditLogger $audit, private Entitlements $entitlements, private WorkspaceUsage $usage, private AgentService $agents, private GroupService $groups) {}
 
     public function changeRole(Workspace $workspace, User $actor, User $member, WorkspaceRole $role): void
     {
@@ -52,7 +52,7 @@ class WorkspaceMemberService
     }
 
     /**
-     * Takes $member out of the workspace and every project in it, and revokes their agents there. Anyone may leave; removing
+     * Takes $member out of the workspace, every project and every group in it (5-R11), and revokes their agents there. Anyone may leave; removing
      * someone else needs an Owner or Admin. $newAdmins (project key => email) names a new Admin for each project
      * $member is the only Admin of.
      *
@@ -60,7 +60,11 @@ class WorkspaceMemberService
      */
     public function remove(Workspace $workspace, User $actor, User $member, array $newAdmins = []): void
     {
-        $this->entitlements->locked($workspace, function () use ($workspace, $actor, $member, $newAdmins) {
+        // Their projects first (id order), then the workspace row: a new Admin's project_user row share-locks its project, and
+        // group changes take projects before the workspace. The sole-Admin projects are among them.
+        $theirProjects = fn () => Project::where('workspace_id', $workspace->id)
+            ->whereIn('id', DB::table('project_user')->where('user_id', $member->id)->select('project_id'))->orderBy('id')->lockForUpdate()->get();
+        $this->entitlements->lockedAfter($workspace, $theirProjects, function () use ($workspace, $actor, $member, $newAdmins) {
             // Spec 7.0c: new project admins who are Viewers become billed; the removed member's seat (if billed) frees one.
             $newlyBilled = collect($newAdmins)->filter()->map(fn ($e) => strtolower(trim($e)))->unique()
                 ->reject(fn ($e) => $e === strtolower($member->email) || $this->usage->isBilled($workspace, $e) !== false)->count();
@@ -93,6 +97,7 @@ class WorkspaceMemberService
 
             $billed = $this->usage->memberBilled($workspace, $member->email) === true;
             $member->projects()->detach($workspace->projects()->pluck('id'));
+            $this->groups->leaveAll($workspace, $member);
             $this->agents->revokeAllOf($member, $workspace);
             $member->tokens()->where('workspace_id', $workspace->id)->delete();
             $workspace->members()->detach($member->id);

@@ -30,6 +30,8 @@ class InvitationService
 
     public const OTHER_EMAIL = 'This invitation was sent to a different email address.';
 
+    public const REPLACED = 'This invitation was replaced by a newer one. Use the link in the latest email.';
+
     /** A project invitation is a Member invitation to the project's workspace. */
     public function invite(Workspace $workspace, User $inviter, string $email, WorkspaceRole $role, ?Project $project = null, ?ProjectRole $projectRole = null): WorkspaceInvitation
     {
@@ -56,7 +58,9 @@ class InvitationService
         $projectRole = $project ? ($projectRole ?? ProjectRole::Member) : null;
         $billed = $this->wouldBeBilled($workspace, $email, $role, $projectRole);
         $token = Str::random(40);
-        $invitation = $this->entitlements->locked($workspace, function () use ($workspace, $email, $billed, $role, $project, $projectRole, $inviter, $token) {
+        // The project row first: the invitation's project_id share-locks it (CLAUDE.md lock order).
+        $lockProject = fn () => $project && Project::whereKey($project->id)->lockForUpdate()->first();
+        $invitation = $this->entitlements->lockedAfter($workspace, $lockProject, function () use ($workspace, $email, $billed, $role, $project, $projectRole, $inviter, $token) {
             $this->entitlements->ensurePerson($workspace, $this->usage->isBilled($workspace, $email), $billed);
 
             return WorkspaceInvitation::updateOrCreate(
@@ -148,8 +152,16 @@ class InvitationService
      */
     public function accept(WorkspaceInvitation $invitation, User $user): Workspace
     {
-        return $this->entitlements->locked($invitation->workspace, function () use ($invitation, $user) {
+        // The project row first: joining it writes a project_user row, which share-locks it (CLAUDE.md lock order).
+        $projectId = $invitation->project_id;
+        $lockProject = fn () => $projectId && Project::whereKey($projectId)->lockForUpdate()->first();
+
+        return $this->entitlements->lockedAfter($invitation->workspace, $lockProject, function () use ($invitation, $user) {
             $locked = WorkspaceInvitation::with('workspace', 'project')->lockForUpdate()->find($invitation->id);
+            // A re-invite or resend replaces the token (and may move the project) after the read above: refuse rather than join a project we didn't lock.
+            if ($locked && $locked->token !== $invitation->token) {
+                throw ValidationException::withMessages(['invitation' => self::REPLACED]);
+            }
             if ($reason = $this->refusal($locked, $user)) {
                 throw ValidationException::withMessages(['invitation' => $reason]);
             }
@@ -162,7 +174,7 @@ class InvitationService
             }
             // A new member's billed status is member.added's; only someone already in can flip (3-R21).
             $joined || ! $locked->project
-                ? $locked->project?->members()->syncWithoutDetaching([$user->id => ['role' => $locked->project_role->value]])
+                ? $locked->project?->members()->syncWithoutDetaching([$user->id => ['role' => $locked->project_role->value, 'direct_role' => $locked->project_role->value]])
                 : $this->memberships->add($locked->project, $user, $locked->project_role);
             $this->audit->log('member.joined', $user, array_filter(['role' => $role->value, 'project' => $locked->project?->key, 'already_member' => ! $joined]), $locked->workspace, $user);
             $user->forceFill(['current_workspace_id' => $locked->workspace_id])->save();

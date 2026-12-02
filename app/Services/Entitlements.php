@@ -40,6 +40,27 @@ class Entitlements
         }
     }
 
+    /**
+     * locked() for writes that touch project rows (a project_user or group_project row share-locks its project): $lockFirst
+     * locks them (project rows in id order) in an outer transaction before the workspace row, the CLAUDE.md lock order.
+     * $write gets what $lockFirst returned. A refusal is logged after the outer transaction rolls back.
+     */
+    public function lockedAfter(Workspace $workspace, Closure $lockFirst, Closure $write): mixed
+    {
+        try {
+            return DB::transaction(function () use ($workspace, $lockFirst, $write) {
+                $locked = $lockFirst();
+
+                return $this->locked($workspace, fn () => $write($locked));
+            });
+        } catch (PlanLimitReached $e) {
+            // locked() logged it inside the outer transaction, which rolled it back.
+            $this->logReached($workspace, $e);
+
+            throw $e;
+        }
+    }
+
     /** The cast value, or null when the workspace has no row (unlimited / enabled). */
     public function get(Workspace $workspace, Entitlement $key): int|bool|string|null
     {
