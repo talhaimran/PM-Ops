@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Enums\Resolution;
 use App\Models\Issue;
 use App\Models\User;
+use Illuminate\Support\Arr;
 
 /**
  * Undo for the web UI (spec 5.1): a new change in the opposite direction through the same services.
@@ -26,13 +27,32 @@ class UndoService
 
     /**
      * What an Undo of issues.update carries besides undo_of: an HMAC of the workspace, the issue, its version right after the change
-     * ($version, default now) and the person, so a hand-made undo_of (any editor can read the version) isn't an Undo.
+     * ($version, default now), the person and the exact $data the Undo sends back (without version, undo_of and undo_sig), so
+     * neither a hand-made undo_of nor another change's signature is an Undo.
      */
-    public function signature(Issue $issue, User $user, ?int $version = null): string
+    public function signature(Issue $issue, User $user, array $data, ?int $version = null): string
     {
         $workspaceId = $issue->project()->value('workspace_id');
+        $payload = json_encode(self::canonical(Arr::except($data, ['version', 'undo_of', 'undo_sig'])), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
-        return hash_hmac('sha256', "{$workspaceId}|{$issue->id}|".($version ?? $issue->version)."|{$user->id}", (string) config('app.key'));
+        return hash_hmac('sha256', "{$workspaceId}|{$issue->id}|".($version ?? $issue->version)."|{$user->id}|{$payload}", (string) config('app.key'));
+    }
+
+    /**
+     * The same form for the flash data and what the browser sends back as JSON: keys sorted, list order kept, scalars as trimmed
+     * strings and '' as null (the TrimStrings and ConvertEmptyStringsToNull middleware do that to the request).
+     */
+    private static function canonical(mixed $value): mixed
+    {
+        if (is_array($value)) {
+            $value = array_map(self::canonical(...), $value);
+            array_is_list($value) || ksort($value);
+
+            return $value;
+        }
+        $value = is_bool($value) ? (int) $value : $value;
+
+        return $value === null || trim((string) $value) === '' ? null : trim((string) $value);
     }
 
     /**

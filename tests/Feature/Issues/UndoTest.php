@@ -166,7 +166,7 @@ test('an undo with a version that is not current is refused', function () {
     $sig = session('undo.data.undo_sig');
 
     // The token is WEB-2's version after its change, and its signature is WEB-2's: neither is WEB-1's.
-    $this->patch(w('/issues/WEB-1'), ['title' => 'Sneaky', 'version' => $other, 'undo_of' => $other, 'undo_sig' => $sig])->assertSessionHasErrors('undo_of');
+    $this->patch(w('/issues/WEB-1'), ['title' => 'Sneaky', 'version' => $other, 'undo_of' => $other, 'undo_sig' => $sig])->assertSessionHasErrors('undo');
     $this->patch(w('/issues/WEB-1'), ['title' => 'Sneaky', 'version' => 1, 'undo_of' => 'abc'])->assertSessionHasErrors('undo_of');
     expect(Issue::where('number', 1)->sole()->title)->toBe('Issue');
 });

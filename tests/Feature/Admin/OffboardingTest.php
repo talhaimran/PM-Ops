@@ -19,6 +19,7 @@ use App\Services\Entitlements;
 use App\Services\GroupService;
 use App\Services\InvitationService;
 use App\Services\IssueService;
+use App\Services\LabelService;
 use App\Services\MembershipService;
 use App\Services\ProjectService;
 use App\Services\SupportSessionService;
@@ -463,6 +464,12 @@ test('fix round 2: an Undo cannot assign a deactivated person who was not the as
     offDeactivate($this, $this->sam)->assertSessionHasNoErrors();
     $version = $other->fresh()->version;
 
+    // On the web: a PATCH dressed as an Undo (no toast signature) is refused, nothing saved.
+    $this->actingAs($this->owner)->from(w('/issues/'.$other->key))
+        ->patch(w('/issues/'.$other->key), ['assignee' => 'sam@example.com', 'version' => $version, 'undo_of' => $version])
+        ->assertSessionHasErrors(['undo' => 'This undo is no longer valid. Make the change again.']);
+    expect($other->fresh()->assignee_id)->toBe($this->alex->id);
+
     // The history rule behind the signed web Undo (fix round 3): defence in depth at the service.
     expect(fn () => app(IssueService::class)->update($other->fresh(), $this->owner, ['assignee' => 'sam@example.com', 'version' => $version], 'undid'))
         ->toThrow(ValidationException::class, 'sam@example.com is deactivated in Acme. Assign one of: alex@example.com, olive@example.com.');
@@ -502,16 +509,78 @@ test('fix round 3: a hand-made or another person\'s Undo marker is refused; the 
     $undo = session('undo');
     $version = $this->issue->fresh()->version;
     $activities = DB::table('activities')->count();
-    $refused = ['undo_of' => 'This undo is no longer valid. Make the change again.'];
+    $refused = ['undo' => 'This undo is no longer valid. Make the change again.'];
 
     // Forged: the current version as undo_of (any editor can read it), with no signature.
     $patch(['assignee' => 'sam@example.com', 'version' => $version, 'undo_of' => $version])->assertSessionHasErrors($refused);
     // A signature made for someone else.
-    $patch([...$undo['data'], 'undo_sig' => app(UndoService::class)->signature($this->issue->fresh(), $this->alex)])->assertSessionHasErrors($refused);
+    $data = collect($undo['data'])->except(['version', 'undo_of', 'undo_sig'])->all();
+    $patch([...$undo['data'], 'undo_sig' => app(UndoService::class)->signature($this->issue->fresh(), $this->alex, $data)])->assertSessionHasErrors($refused);
     expect($this->issue->fresh()->assignee_id)->toBe($this->alex->id)->and($this->issue->fresh()->version)->toBe($version)
         ->and(DB::table('activities')->count())->toBe($activities);
 
     // The toast's own data puts Sam back.
     $this->actingAs($this->owner)->from(w('/issues/WEB-1'))->patch($undo['url'], $undo['data'])->assertSessionHasNoErrors();
     expect($this->issue->fresh()->assignee_id)->toBe($this->sam->id);
+});
+
+/** Sends $data back to the web route as the Toaster does: a JSON body (nulls, empty arrays and ints survive as JSON). */
+function offSendBack($t, string $url, array $data, string $from = '/issues/WEB-1')
+{
+    return $t->actingAs($t->owner)->from(w($from))->call('PATCH', $url, [], [], [], ['CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'text/html'], json_encode($data));
+}
+
+function offEdit($t, array $data)
+{
+    $t->actingAs($t->owner)->from(w('/issues/WEB-1'))->patch(w('/issues/WEB-1'), [...$data, 'version' => $t->issue->fresh()->version])->assertSessionHasNoErrors();
+
+    return session('undo');
+}
+
+test('fix round 4: a title edit\'s Undo signature cannot carry other data (a deactivated assignee, other labels or description)', function () {
+    app(LabelService::class)->create($this->web, ['name' => 'bug']);
+    offEdit($this, ['assignee' => 'alex@example.com']);
+    offDeactivate($this, $this->sam)->assertSessionHasNoErrors();
+    $title = offEdit($this, ['title' => 'Renamed']);
+    $version = $this->issue->fresh()->version;
+    $activities = DB::table('activities')->count();
+    $refused = ['undo' => 'This undo is no longer valid. Make the change again.'];
+
+    // Sam was the assignee this issue's last assignee change replaced: only the signature stands in the way.
+    offSendBack($this, $title['url'], [...$title['data'], 'assignee' => 'sam@example.com'])->assertSessionHasErrors($refused);
+    offSendBack($this, $title['url'], ['assignee' => 'sam@example.com', 'version' => $version, 'undo_of' => $version, 'undo_sig' => $title['data']['undo_sig']])->assertSessionHasErrors($refused);
+    offSendBack($this, $title['url'], [...$title['data'], 'title' => 'Something else'])->assertSessionHasErrors($refused);
+    offSendBack($this, $title['url'], [...$title['data'], 'description' => 'Injected'])->assertSessionHasErrors($refused);
+    offSendBack($this, $title['url'], [...$title['data'], 'labels' => ['bug']])->assertSessionHasErrors($refused);
+    expect($this->issue->fresh()->only(['assignee_id', 'title', 'version']))->toBe(['assignee_id' => $this->alex->id, 'title' => 'Renamed', 'version' => $version])
+        ->and(DB::table('activities')->count())->toBe($activities);
+
+    // Sent back exactly, it works.
+    offSendBack($this, $title['url'], $title['data'])->assertSessionHasNoErrors();
+    expect($this->issue->fresh()->title)->toBe('Sam wrote this');
+});
+
+test('fix round 4: the toast\'s Undo, sent back as JSON, still restores an assignee, status and resolution, labels and a null field', function () {
+    app(LabelService::class)->create($this->web, ['name' => 'bug']);
+    app(LabelService::class)->create($this->web, ['name' => 'ui']);
+    offDeactivate($this, $this->sam)->assertSessionHasNoErrors();
+
+    $undo = offEdit($this, ['assignee' => 'alex@example.com']);
+    offSendBack($this, $undo['url'], $undo['data'])->assertSessionHasNoErrors();
+    expect($this->issue->fresh()->assignee_id)->toBe($this->sam->id);
+
+    $undo = offEdit($this, ['status' => 'Done']);
+    expect($undo['data'])->toHaveKey('resolution');
+    offSendBack($this, $undo['url'], $undo['data'])->assertSessionHasNoErrors();
+    expect($this->issue->fresh()->load('status')->status->name)->toBe('To Do')->and($this->issue->fresh()->resolution)->toBeNull();
+
+    offEdit($this, ['labels' => ['ui', 'bug']]);
+    $undo = offEdit($this, ['labels' => []]);
+    offSendBack($this, $undo['url'], $undo['data'])->assertSessionHasNoErrors();
+    expect($this->issue->fresh()->labels()->pluck('name')->sort()->values()->all())->toBe(['bug', 'ui']);
+
+    $undo = offEdit($this, ['due_date' => '2027-01-15', 'story_points' => 3]);
+    expect($undo['data'])->toMatchArray(['due_date' => null, 'story_points' => null]);
+    offSendBack($this, $undo['url'], $undo['data'])->assertSessionHasNoErrors();
+    expect($this->issue->fresh()->due_date)->toBeNull()->and($this->issue->fresh()->story_points)->toBeNull();
 });

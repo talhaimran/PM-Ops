@@ -93,9 +93,10 @@ class IssueController extends Controller
         ]);
 
         if ($undoOf = $flags['undo_of'] ?? null) {
-            // Only the toast's own data is an Undo: its signature binds this issue, that version and this person.
-            if (! hash_equals($this->undo->signature($issue, $request->user(), $undoOf), (string) ($flags['undo_sig'] ?? ''))) {
-                throw ValidationException::withMessages(['undo_of' => 'This undo is no longer valid. Make the change again.']);
+            // Only the toast's own data is an Undo: its signature binds this issue, that version, this person and every field sent.
+            // `undo`: the key the Toaster shows.
+            if (! hash_equals($this->undo->signature($issue, $request->user(), $request->except(['version', 'undo_of', 'undo_sig']), $undoOf), (string) ($flags['undo_sig'] ?? ''))) {
+                throw ValidationException::withMessages(['undo' => 'This undo is no longer valid. Make the change again.']);
             }
             // The version is the signed one; if the issue changed since, IssueService refuses it ("Can't undo: …").
             $this->issues->update($issue, $request->user(), [...$data, 'version' => $undoOf], 'undid');
@@ -125,7 +126,7 @@ class IssueController extends Controller
                 'message' => $status !== null && $status !== $issue->status->name ? "{$issue->key} moved to {$issue->status->name}" : "{$issue->key} updated",
                 'method' => 'patch',
                 'url' => route('issues.update', $issue->key),
-                'data' => [...$before, 'version' => $token, 'undo_of' => $token, 'undo_sig' => $this->undo->signature($issue, $request->user())],
+                'data' => [...$before, 'version' => $token, 'undo_of' => $token, 'undo_sig' => $this->undo->signature($issue, $request->user(), $before)],
             ]);
         }
 
