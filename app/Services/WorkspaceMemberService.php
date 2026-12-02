@@ -144,14 +144,26 @@ class WorkspaceMemberService
         });
     }
 
-    /** 5-R16: how many of $member's open issues $viewer could reassign: in active projects $viewer can edit. */
-    public function openIssueCount(Workspace $workspace, User $member, User $viewer): int
+    /**
+     * 5-R16: for each of $members (user id => count), how many of their open issues $viewer could reassign: in active projects
+     * $viewer can edit. One project check and one grouped count, however many people.
+     *
+     * @param  iterable<User>  $members
+     * @return array<int, int>
+     */
+    public function openIssueCounts(Workspace $workspace, iterable $members, User $viewer): array
     {
-        // shortcut: checks the projects once per person counted; cache them per viewer if Members lists many deactivated people.
+        $members = collect($members);
+        if ($members->isEmpty()) {
+            return [];
+        }
         $editable = $viewer->accessibleProjects()->where('projects.workspace_id', $workspace->id)->active()->get()
             ->filter(fn (Project $project) => $viewer->can('contribute', $project))->modelKeys();
+        $counts = $this->issues->query($viewer, null, ['assignee' => $members->pluck('email')->all(), 'category' => $this->openIssues($members->first())['category']])
+            ->reorder()->whereIn('issues.project_id', $editable)->toBase()->select('issues.assignee_id')->selectRaw('count(*) as open')
+            ->groupBy('issues.assignee_id')->pluck('open', 'assignee_id');
 
-        return $this->issues->query($viewer, null, $this->openIssues($member))->reorder()->whereIn('issues.project_id', $editable)->count();
+        return $members->mapWithKeys(fn (User $m) => [$m->id => (int) ($counts[$m->id] ?? 0)])->all();
     }
 
     /** 5-R16: step 4's bulk preview of moving a deactivated person's open issues to $to, as $actor (skips and versions come from there). */

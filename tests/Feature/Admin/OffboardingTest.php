@@ -422,7 +422,7 @@ test('fix 3: a deactivated person can be removed, with no seat needed on a full 
         ->assertSessionHasNoErrors();
 });
 
-test('fix 4: new work is not assigned to a deactivated person on REST, MCP, web create and bulk; the current assignee re-sent and Undo still work', function () {
+test('fix 4: new work is not assigned to a deactivated person on REST, MCP and bulk; the current assignee re-sent and Undo still work', function () {
     offDeactivate($this, $this->sam)->assertSessionHasNoErrors();
     $refused = 'sam@example.com is deactivated in Acme. Assign one of: alex@example.com, olive@example.com.';
     [, $token] = makeAgent($this->owner, AgentLevel::Write);
@@ -438,7 +438,7 @@ test('fix 4: new work is not assigned to a deactivated person on REST, MCP, web 
 
     $other = makeIssue($this->web, $this->owner, ['title' => 'Unassigned']);
     $preview = app(BulkEditService::class)->preview($this->owner, ['keys' => [$other->key]], ['assignee' => 'sam@example.com']);
-    expect($preview['items'])->toBe([])->and($preview['skipped'][0]['reason'])->toBe("sam@example.com isn't a member of WEB.");
+    expect($preview['items'])->toBe([])->and($preview['skipped'][0]['reason'])->toBe('sam@example.com is deactivated in Acme.');
 
     // Undo (web only) puts them back after a reassignment.
     $issues = app(IssueService::class);
@@ -455,4 +455,41 @@ test('fix 5: the no-access page tells a deactivated person an admin can reactiva
     app('auth')->forgetGuards();
     $this->actingAs($this->sam->fresh())->get('/workspaces/no-access')->assertOk()
         ->assertInertia(fn (Assert $page) => $page->where('message', 'Your access to Acme was deactivated. Ask an Owner or Admin to reactivate you.')->etc());
+});
+
+test('fix round 2: a web PATCH sent as an Undo cannot assign a deactivated person who was not the assignee before the change undone', function () {
+    $other = makeIssue($this->web, $this->owner, ['title' => 'Alex has it', 'assignee' => 'alex@example.com']);
+    offDeactivate($this, $this->sam)->assertSessionHasNoErrors();
+    $version = $other->fresh()->version;
+
+    $this->actingAs($this->owner)->from(w('/issues/'.$other->key))
+        ->patch(w('/issues/'.$other->key), ['assignee' => 'sam@example.com', 'version' => $version, 'undo_of' => $version])
+        ->assertSessionHasErrors(['assignee' => 'sam@example.com is deactivated in Acme. Assign one of: alex@example.com, olive@example.com.']);
+    expect($other->fresh()->assignee_id)->toBe($this->alex->id)->and($other->fresh()->version)->toBe($version);
+
+    // The real Undo of moving Sam's issue to Alex still puts Sam back.
+    $this->actingAs($this->owner)->from(w('/issues/WEB-1'))->patch(w('/issues/WEB-1'), ['assignee' => 'alex@example.com', 'version' => $this->issue->fresh()->version])->assertSessionHasNoErrors();
+    $undo = session('undo');
+    $this->actingAs($this->owner)->from(w('/issues/WEB-1'))->patch($undo['url'], $undo['data'])->assertSessionHasNoErrors();
+    expect($this->issue->fresh()->assignee_id)->toBe($this->sam->id);
+});
+
+test('fix round 2: Members counts open issues for every deactivated person without a query per person', function () {
+    makeIssue($this->web, $this->owner, ['title' => 'Alex has it', 'assignee' => 'alex@example.com']);
+    offDeactivate($this, $this->sam)->assertSessionHasNoErrors();
+    $queries = function () {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $members = collect($this->actingAs($this->owner)->get(w('/settings/members'))->assertOk()->viewData('page')['props']['members']);
+        DB::disableQueryLog();
+
+        return [count(DB::getQueryLog()), $members];
+    };
+    [$one] = $queries();
+    offDeactivate($this, $this->alex)->assertSessionHasNoErrors();
+    offDeactivate($this, offPerson($this, 'kim'))->assertSessionHasNoErrors();
+    [$three, $members] = $queries();
+
+    expect($three)->toBe($one)
+        ->and($members->pluck('open_issues', 'email')->all())->toEqual(['alex@example.com' => 1, 'kim@example.com' => 0, 'olive@example.com' => null, 'sam@example.com' => 1]);
 });

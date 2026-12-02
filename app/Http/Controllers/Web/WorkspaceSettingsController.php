@@ -146,6 +146,7 @@ class WorkspaceSettingsController extends Controller
             ->with(['projects' => fn ($q) => $q->where('projects.workspace_id', $workspace->id)->orderBy('key')])
             ->orderBy('name')->get();
         $billed = $usage->people($workspace, withInvitations: false);
+        $open = $this->members->openIssueCounts($workspace, $members->filter(fn (User $m) => $m->pivot->deactivated_at), $request->user());
         $projects = $workspace->projects()->orderBy('key')
             ->with(['activeMembers' => fn ($q) => $q->where('project_user.role', ProjectRole::Admin->value)])->get();
 
@@ -158,7 +159,7 @@ class WorkspaceSettingsController extends Controller
                 'billed' => $billed[strtolower($m->email)] ?? false,
                 'deactivated' => $m->pivot->deactivated_at !== null,
                 // 5-R16: what the reassign dialog offers to move.
-                'open_issues' => $m->pivot->deactivated_at ? $this->members->openIssueCount($workspace, $m, $request->user()) : null,
+                'open_issues' => $open[$m->id] ?? null,
                 'projects' => $m->projects->map(fn ($p) => ['key' => $p->key, 'role' => $p->pivot->role])->all(),
                 'last_active_at' => $m->pivot->last_active_at,
                 'two_factor' => $m->two_factor_confirmed_at !== null,

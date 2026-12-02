@@ -319,7 +319,9 @@ class BulkEditService
         }
         // 5-R14: someone deactivated takes no new work (the batch Undo goes through IssueService, which lets it put them back).
         if (isset($changes['assignee']) && ! $project->activeMembers()->where('email', strtolower(trim($changes['assignee'])))->exists()) {
-            return ["{$changes['assignee']} isn't a member of {$project->key}.", null];
+            $workspace = $project->loadMissing('workspace')->workspace;
+
+            return [$workspace->hasDeactivated($changes['assignee']) ? "{$changes['assignee']} is deactivated in {$workspace->name}." : "{$changes['assignee']} isn't a member of {$project->key}.", null];
         }
         if (isset($changes['group'])) {
             try {

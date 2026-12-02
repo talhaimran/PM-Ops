@@ -668,7 +668,7 @@ class IssueService
             $attributes['status_id'] = $status->id;
         }
         if (array_key_exists('assignee', $data)) {
-            $attributes['assignee_id'] = $data['assignee'] === null ? null : $this->resolveAssigneeId($project, $data['assignee'], $issue?->assignee_id, $restoring);
+            $attributes['assignee_id'] = $data['assignee'] === null ? null : $this->resolveAssigneeId($project, $data['assignee'], $issue, $restoring);
         }
         if (array_key_exists('group', $data)) {
             $attributes['group_id'] = $data['group'] === null ? null : $this->resolveTeamId($project, $data['group'], $issue?->group);
@@ -837,13 +837,20 @@ class IssueService
     }
 
     /**
-     * 5-R14: someone deactivated in the workspace takes no new work; their issue's current assignee re-sent unchanged, and an
-     * Undo ($restoring) putting them back, still resolve. The error lists active members only.
+     * 5-R14: someone deactivated in the workspace takes no new work. Two cases still resolve them: $issue's current assignee re-sent
+     * unchanged, and an Undo ($restoring) putting back the assignee that $issue's last assignee change replaced (read from its
+     * history, since the web Undo's data comes from the client). The error lists active members only.
      */
-    private function resolveAssigneeId(Project $project, string $email, ?int $current = null, bool $restoring = false): int
+    private function resolveAssigneeId(Project $project, string $email, ?Issue $issue = null, bool $restoring = false): int
     {
-        $id = $project->members()->where('email', strtolower(trim($email)))->value('users.id');
-        if ($id && ($restoring || $id === $current || $project->activeMembers()->whereKey($id)->exists())) {
+        $normalized = strtolower(trim($email));
+        if ($id = $project->activeMembers()->where('email', $normalized)->value('users.id')) {
+            return $id;
+        }
+
+        $id = $project->members()->where('email', $normalized)->value('users.id');
+        $replaced = fn () => strtolower($issue->activities()->whereNotNull('changes->assignee')->latest('id')->value('changes')['assignee']['from'] ?? '') === $normalized;
+        if ($id && $issue && ($id === $issue->assignee_id || ($restoring && $replaced()))) {
             return $id;
         }
 
