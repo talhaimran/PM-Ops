@@ -38,6 +38,8 @@ return [
     // 5-D7: one CSV import takes at most this many rows and kilobytes (all or nothing).
     'import_rows' => (int) env('PM_IMPORT_ROWS', 1_000),
     'import_kb' => (int) env('PM_IMPORT_KB', 2_048),
+    // Labels one import may create (5-R17 creates unknown ones), so a mis-mapped column can't leave hundreds behind.
+    'import_new_labels' => (int) env('PM_IMPORT_NEW_LABELS', 50),
 
     // At most this many sub-tasks, and separately this many links, are copied by one clone (spec 7.9).
     'clone_limit' => (int) env('PM_CLONE_LIMIT', 100),

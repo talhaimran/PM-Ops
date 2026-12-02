@@ -18,6 +18,9 @@ use Inertia\Response;
 /** Spec 7.15 (5-D7, 5-R17): Import CSV on the project's Issues page. Web and people only, for whoever may contribute. */
 class ImportController extends Controller
 {
+    /** Rows the preview page lists. */
+    private const SHOWN = 100;
+
     public function __construct(private CsvImportService $import) {}
 
     public function show(Request $request, Project $project): Response
@@ -44,17 +47,17 @@ class ImportController extends Controller
     {
         Gate::authorize('contribute', $project);
         $mapping = $request->validated('mapping');
-        $preview = $this->import->preview($project, $request->user(), $mapping);
-        // Flashed for one page view; descriptions shortened, since the page shows only their start.
-        $preview['items'] = array_map(fn ($item) => isset($item['description']) ? [...$item, 'description' => Str::limit($item['description'], 80)] : $item, $preview['items']);
+        $preview = $this->import->preview($project, $mapping);
+        // Flashed for one page view: every error, the first SHOWN rows with descriptions shortened (the page shows their start).
+        $items = array_map(fn ($item) => isset($item['description']) ? [...$item, 'description' => Str::limit($item['description'], 80)] : $item, array_slice($preview['items'], 0, self::SHOWN));
 
-        return back()->with('import_preview', [...$preview, 'mapping' => $mapping]);
+        return back()->with('import_preview', [...$preview, 'items' => $items, 'total' => count($preview['items']), 'mapping' => $mapping]);
     }
 
     public function store(ImportMappingRequest $request, Project $project): RedirectResponse
     {
         Gate::authorize('contribute', $project);
-        $this->import->import($project, $request->user(), $request->validated('mapping'));
+        $this->import->import($project, $request->user(), $request->validated('mapping'), $request->validated('upload'));
 
         return redirect()->route('projects.issues.index', $project->key);
     }

@@ -41,7 +41,7 @@ export default function Import({
 }: {
     project: Project;
     upload: { name: string; headers: string[]; sample: string[][]; rows: number; mapping: Mapping } | null;
-    preview: { items: Item[]; errors: { row: number; message: string }[]; labels: string[]; mapping: Mapping } | null;
+    preview: { items: Item[]; total: number; errors: { row: number; message: string }[]; labels: string[]; upload: string; mapping: Mapping } | null;
     limits: { rows: number; mb: number };
 }) {
     const errors = usePage().props.errors as Record<string, string>;
@@ -59,7 +59,7 @@ export default function Import({
         if (file) router.post(route('projects.import.upload', project.key), { file }, { ...visit, onSuccess: () => (setChoosing(false), setPreviewed(null)) });
     };
     const check = () => router.post(route('projects.import.preview', project.key), { mapping }, { ...visit, preserveState: true, onSuccess: () => setPreviewed(mapping) });
-    const run = () => router.post(route('projects.import.store', project.key), { mapping }, { ...visit, preserveState: true });
+    const run = () => current && router.post(route('projects.import.store', project.key), { mapping, upload: current.upload }, { ...visit, preserveState: true });
 
     const mapped = FIELDS.filter(([f]) => mapping[f] !== null && mapping[f] !== undefined);
     const others = Object.entries(errors).filter(([k]) => k !== 'file');
@@ -145,7 +145,7 @@ export default function Import({
                                 {current.errors.length > 0 ? (
                                     <>
                                         <h2 className="text-lg text-t-bad">
-                                            {plural(bad.size, 'row')} of {current.items.length.toLocaleString()} can't be imported. Fix them in the file and upload it again.
+                                            {plural(bad.size, 'row')} of {current.total.toLocaleString()} can't be imported. Fix them in the file and upload it again.
                                         </h2>
                                         <ul className="max-h-60 space-y-1 overflow-auto text-md text-text">
                                             {current.errors.map((e, i) => (
@@ -158,17 +158,22 @@ export default function Import({
                                 ) : (
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                         <div>
-                                            <h2 className="text-lg text-text">{plural(current.items.length, 'issue')} ready to import</h2>
+                                            <h2 className="text-lg text-text">{plural(current.total, 'issue')} ready to import</h2>
                                             {current.labels.length > 0 && <p className="text-muted">New labels will be created: {current.labels.join(', ')}</p>}
                                         </div>
                                         <PrimaryButton onClick={run} disabled={busy}>
-                                            Import {plural(current.items.length, 'issue')}
+                                            Import {plural(current.total, 'issue')}
                                         </PrimaryButton>
                                     </div>
                                 )}
                                 {others.map(([k, m]) => (
                                     <InputError key={k} message={m} />
                                 ))}
+                                {current.total > current.items.length && (
+                                    <p className="text-sm text-muted">
+                                        Showing {current.items.length.toLocaleString()} of {plural(current.total, 'row')}.
+                                    </p>
+                                )}
                                 <div className="overflow-x-auto">
                                     <table className="min-w-full text-left text-md">
                                         <thead className="border-b border-line text-xs text-muted">

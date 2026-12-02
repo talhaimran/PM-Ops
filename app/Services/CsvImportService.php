@@ -37,6 +37,9 @@ class CsvImportService
 
     private const SESSION = 'import';
 
+    /** Columns one file may have: the mapping page lists each in 13 selects. */
+    private const MAX_COLUMNS = 100;
+
     public function __construct(private IssueService $issues, private LabelService $labels, private AuditLogger $audit) {}
 
     /**
@@ -54,7 +57,8 @@ class CsvImportService
             throw ValidationException::withMessages(['file' => 'Save the file as CSV UTF-8 and upload it again.']);
         }
         [$headers, $rows] = $this->parse($csv);
-        session()->put(self::SESSION, ['project' => $project->id, 'name' => Str::limit($file->getClientOriginalName(), 200), 'csv' => $csv]);
+        // `id` binds a preview to this upload: Import refuses another file (one uploaded after the preview, in another tab).
+        session()->put(self::SESSION, ['project' => $project->id, 'id' => hash('sha256', $csv), 'name' => Str::limit($file->getClientOriginalName(), 200), 'csv' => $csv]);
 
         return ['headers' => $headers, 'sample' => array_slice($rows, 0, 5), 'rows' => count($rows)];
     }
@@ -74,14 +78,15 @@ class CsvImportService
     }
 
     /**
-     * Every row as issue input, and every row's errors (1-based, the header row not counted). `labels` are the label names no
-     * row's project has yet: import() creates them (5-R17), so they are not errors here.
+     * Every row as issue input, and every row's errors (1-based, the header row not counted). `labels` are the label names the
+     * project doesn't have yet: import() creates them (5-R17), at most `pm.import_new_labels`. `upload` is the upload's id.
      *
-     * @return array{items: list<array>, errors: list<array{row: int, message: string}>, labels: list<string>}
+     * @return array{items: list<array>, errors: list<array{row: int, message: string}>, labels: list<string>, upload: string}
      */
-    public function preview(Project $project, User $actor, array $mapping): array
+    public function preview(Project $project, array $mapping): array
     {
-        [$headers, $rows] = $this->parse($this->upload($project)['csv']);
+        $upload = $this->upload($project);
+        [$headers, $rows] = $this->parse($upload['csv']);
         foreach ($mapping as $field => $column) {
             if ($column !== null && $column >= count($headers)) {
                 throw ValidationException::withMessages(["mapping.{$field}" => 'Column '.($column + 1)." isn't in the file; it has ".count($headers).' columns.']);
@@ -107,29 +112,48 @@ class CsvImportService
             }
         }
 
-        return ['items' => $items, 'errors' => $errors, 'labels' => array_values($new)];
+        if (count($new) > ($cap = (int) config('pm.import_new_labels'))) {
+            throw ValidationException::withMessages(['mapping.labels' => 'The file has '.count($new)." labels {$project->key} doesn't have yet; an import creates at most {$cap}. Create them first, or map Labels to another column."]);
+        }
+
+        return ['items' => $items, 'errors' => $errors, 'labels' => array_values($new), 'upload' => $upload['id']];
     }
 
     /**
      * 5-D7: all rows or none. shortcut: one transaction holds the project's rank lock for the import (seconds at 1,000 rows),
      * queue it when imports grow.
      */
-    public function import(Project $project, User $actor, array $mapping): int
+    public function import(Project $project, User $actor, array $mapping, string $previewed): int
     {
-        $name = $this->upload($project)['name'];
-        $preview = $this->preview($project, $actor, $mapping);
+        $upload = $this->upload($project);
+        if (! hash_equals($upload['id'], $previewed)) {
+            throw ValidationException::withMessages(['file' => 'The file changed since the preview. Preview it again.']);
+        }
+        $name = $upload['name'];
+        $preview = $this->preview($project, $mapping);
         if ($errors = $preview['errors']) {
-            $rows = count(array_unique(array_column($errors, 'row')));
-            throw ValidationException::withMessages(['rows' => ($rows === 1 ? '1 row has' : "{$rows} rows have")." errors, so nothing was imported. Row {$errors[0]['row']}: {$errors[0]['message']}"]);
+            throw $this->refused(count(array_unique(array_column($errors, 'row'))), $errors[0]['row'], $errors[0]['message']);
         }
 
         $count = DB::transaction(function () use ($project, $actor, $preview, $name) {
             // The project row before the label inserts (which share-lock it), as create() takes it next.
             Project::whereKey($project->id)->lockForUpdate()->first();
+            // What changed since the re-check above (a label made meanwhile, a status removed) is named by its row too.
             foreach ($preview['labels'] as $label) {
-                $this->labels->create($project, ['name' => $label]);
+                try {
+                    $this->labels->create($project, ['name' => $label]);
+                } catch (ValidationException $e) {
+                    $row = collect($preview['items'])->search(fn ($item) => in_array(Str::lower($label), array_map(Str::lower(...), $item['labels'] ?? []), true));
+                    throw $this->refused(1, $row + 1, collect($e->errors())->flatten()->first());
+                }
             }
-            $count = $this->issues->createMany($project, $actor, $preview['items'])->count();
+            try {
+                $count = $this->issues->createMany($project, $actor, $preview['items'])->count();
+            } catch (ValidationException $e) {
+                $key = array_key_first($e->errors());
+                $row = (int) explode('.', $key)[1];
+                throw $this->refused(1, $row + 1, preg_replace('/^\[issues\.\d+\] /', '', $e->errors()[$key][0]));
+            }
             $this->audit->log('issues.imported', $project, ['count' => $count, 'file' => $name], actor: $actor);
 
             return $count;
@@ -139,7 +163,12 @@ class CsvImportService
         return $count;
     }
 
-    /** @return array{project: int, name: string, csv: string} */
+    private function refused(int $rows, int $row, string $message): ValidationException
+    {
+        return ValidationException::withMessages(['rows' => ($rows === 1 ? '1 row has' : "{$rows} rows have")." errors, so nothing was imported. Row {$row}: {$message}"]);
+    }
+
+    /** @return array{project: int, id: string, name: string, csv: string} */
     private function upload(Project $project): array
     {
         $upload = session(self::SESSION);
@@ -171,6 +200,10 @@ class CsvImportService
             $row = array_map(fn ($cell) => (string) $cell, $row);
             if ($headers === null) {
                 $headers = array_map('trim', $row);
+                if (count($headers) > self::MAX_COLUMNS) {
+                    fclose($handle);
+                    throw ValidationException::withMessages(['file' => 'The file has '.count($headers).' columns; an import reads at most '.self::MAX_COLUMNS.". Remove the columns you don't need."]);
+                }
             } elseif (count($rows) === $max) {
                 fclose($handle);
                 throw ValidationException::withMessages(['file' => 'The file has more than '.number_format($max).' rows. Split it and import each part.']);

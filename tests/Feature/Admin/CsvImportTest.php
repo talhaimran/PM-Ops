@@ -5,11 +5,13 @@ use App\Enums\IssueType;
 use App\Enums\ProjectRole;
 use App\Models\AuditLog;
 use App\Models\Issue;
+use App\Models\Label;
 use App\Models\User;
 use App\Services\GroupService;
 use App\Services\ProjectService;
 use App\Services\WorkspaceMemberService;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Inertia\Testing\AssertableInertia as Assert;
 
@@ -57,9 +59,16 @@ function csvPreview($t, array $mapping = CSV_MAPPING, ?User $as = null)
     return $t->actingAs($as ?? $t->sam)->from(w('/projects/WEB/import'))->post(w('/projects/WEB/import/preview'), ['mapping' => $mapping]);
 }
 
-function csvImport($t, array $mapping = CSV_MAPPING, ?User $as = null)
+/** Import, sending back the upload id the page got with its preview (by default, the upload now in the session). */
+function csvImport($t, array $mapping = CSV_MAPPING, ?User $as = null, ?string $upload = null)
 {
-    return $t->actingAs($as ?? $t->sam)->from(w('/projects/WEB/import'))->post(w('/projects/WEB/import'), ['mapping' => $mapping]);
+    return $t->actingAs($as ?? $t->sam)->from(w('/projects/WEB/import'))
+        ->post(w('/projects/WEB/import'), ['mapping' => $mapping, 'upload' => $upload ?? session('import')['id'] ?? str_repeat('0', 64)]);
+}
+
+function csvLine(string $title, string $status = '', string $labels = ''): array
+{
+    return [$title, '', '', $status, '', '', '', $labels, '', '', '', '', ''];
 }
 
 test('an upload reads the header and the first 5 rows and suggests a mapping by header name', function () {
@@ -234,7 +243,76 @@ test('an upload for one project is not offered or imported in another', function
     csvUpload($this, csvRows([['A', '', '', '', '', '', '', '', '', '', '', '', '']]), $this->owner);
 
     $this->actingAs($this->owner)->get(w('/projects/OPS/import'))->assertOk()->assertInertia(fn (Assert $p) => $p->where('upload', null));
-    $this->actingAs($this->owner)->from(w('/projects/OPS/import'))->post(w('/projects/OPS/import'), ['mapping' => ['title' => 0]])
+    $this->actingAs($this->owner)->from(w('/projects/OPS/import'))->post(w('/projects/OPS/import'), ['mapping' => ['title' => 0], 'upload' => session('import')['id']])
         ->assertSessionHasErrors(['file' => 'Upload a CSV file first.']);
     expect(Issue::count())->toBe(2);
+});
+
+test('fix 1: more new labels than pm.import_new_labels refuses the preview and the import, naming both numbers', function () {
+    config(['pm.import_new_labels' => 3]);
+    csvUpload($this, csvRows([csvLine('A', labels: 'ui, n1, n2'), csvLine('B', labels: 'n3; N1, n4')]));
+
+    csvPreview($this)->assertSessionHasErrors(['mapping.labels' => 'The file has 4 labels WEB doesn\'t have yet; an import creates at most 3. Create them first, or map Labels to another column.']);
+    csvImport($this)->assertSessionHasErrors('mapping.labels');
+    expect(Issue::count())->toBe(2)->and($this->web->labels()->count())->toBe(1);
+});
+
+test('fix 2: a header row with more than 100 columns is refused at upload', function () {
+    csvUpload($this, implode(',', array_map(fn ($i) => "c{$i}", range(1, 101)))."\n".str_repeat(',', 100)."x\n")
+        ->assertSessionHasErrors(['file' => 'The file has 101 columns; an import reads at most 100. Remove the columns you don\'t need.']);
+    expect(session('import'))->toBeNull();
+
+    csvUpload($this, implode(',', array_map(fn ($i) => "c{$i}", range(1, 100)))."\nx\n")->assertSessionHasNoErrors();
+});
+
+test('fix 3: Import refuses a file uploaded after the preview it was sent with', function () {
+    csvUpload($this, csvRows([csvLine('Previewed')]));
+    csvPreview($this)->assertSessionHasNoErrors();
+    $previewed = session('import_preview')['upload'];
+    expect($previewed)->toBe(session('import')['id']);
+
+    csvUpload($this, csvRows([csvLine('Swapped in'), csvLine('Never previewed')]));
+    csvImport($this, upload: $previewed)->assertSessionHasErrors(['file' => 'The file changed since the preview. Preview it again.']);
+    expect(Issue::count())->toBe(2);
+
+    csvImport($this)->assertSessionHasNoErrors();
+    expect(Issue::count())->toBe(4);
+});
+
+test('fix 4: a row that fails inside the import transaction is named by its 1-based row number', function () {
+    csvUpload($this, csvRows([csvLine('First'), csvLine('Second', 'In Review')]));
+    $inReview = $this->web->statuses()->get()->firstWhere('name', 'In Review')->id;
+    // Between the import's own re-check and the second create, In Review leaves the project.
+    Issue::created(fn () => DB::table('column_statuses')->where('status_id', $inReview)->delete());
+
+    csvImport($this)->assertSessionHasErrors(['rows' => '1 row has errors, so nothing was imported. Row 2: Unknown status "In Review". Valid statuses for WEB: To Do, In Progress, Done.']);
+    expect(Issue::count())->toBe(2);
+});
+
+test('fix 4: a label someone else creates meanwhile is reported on the first row that uses it', function () {
+    csvUpload($this, csvRows([csvLine('First', labels: 'alpha'), csvLine('Second', labels: 'beta')]));
+    Label::created(fn (Label $l) => $l->name === 'alpha' && DB::table('labels')->insert(['project_id' => $l->project_id, 'name' => 'beta', 'color' => '#6b7280', 'created_at' => now(), 'updated_at' => now()]));
+
+    csvImport($this)->assertSessionHasErrors(['rows' => '1 row has errors, so nothing was imported. Row 2: WEB already has a label named "beta".']);
+    expect(Issue::count())->toBe(2)->and($this->web->labels()->pluck('name')->all())->toBe(['ui']);
+});
+
+test('fix 6: a suspended workspace refuses upload, preview and import', function () {
+    csvUpload($this, csvRows([csvLine('A')]))->assertSessionHasNoErrors();
+    $this->ws->forceFill(['suspended_at' => now()])->save();
+    $message = 'This workspace is suspended. You can view and export, but not make changes.';
+
+    csvUpload($this, csvRows([csvLine('B')]))->assertSessionHas('warning', $message);
+    csvPreview($this)->assertSessionHas('warning', $message)->assertSessionMissing('import_preview');
+    csvImport($this)->assertSessionHas('warning', $message);
+    expect(Issue::count())->toBe(2)->and(AuditLog::where('action', 'issues.imported')->count())->toBe(0);
+});
+
+test('fix 7: the preview page carries the first 100 rows and the total, and every error', function () {
+    csvUpload($this, csvRows([...array_map(fn ($i) => csvLine("Row {$i}"), range(1, 149)), csvLine('Bad', 'Nope')]));
+    csvPreview($this);
+
+    $preview = session('import_preview');
+    expect($preview['items'])->toHaveCount(100)->and($preview['total'])->toBe(150)
+        ->and($preview['errors'])->toBe([['row' => 150, 'message' => 'Unknown status "Nope". Valid statuses for WEB: To Do, In Progress, In Review, Done.']]);
 });
