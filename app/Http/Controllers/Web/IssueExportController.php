@@ -24,13 +24,13 @@ class IssueExportController extends Controller
 
         return response()->streamDownload(function () use ($query, $cap) {
             $out = fopen('php://output', 'w');
-            fputcsv($out, ['Key', 'Title', 'Type', 'Status', 'Priority', 'Assignee', 'Points', 'Due', 'Created', 'Updated'], escape: '');
+            fputcsv($out, ['Key', 'Title', 'Type', 'Status', 'Priority', 'Assignee', 'Team', 'Points', 'Due', 'Created', 'Updated'], escape: '');
             for ($page = 0, $sent = 0; $sent < $cap; $page++) {
-                $issues = (clone $query)->with(['project', 'status', 'assignee'])->offset($page * self::CHUNK)->limit(min(self::CHUNK, $cap - $sent))->get();
+                $issues = (clone $query)->with(['project', 'status', 'assignee', 'group'])->offset($page * self::CHUNK)->limit(min(self::CHUNK, $cap - $sent))->get();
                 foreach ($issues as $issue) {
                     fputcsv($out, array_map(Csv::cell(...), [
                         $issue->key, $issue->title, $issue->type->value, $issue->status->name, $issue->priority->value,
-                        $issue->assignee?->name, $issue->story_points, $issue->due_date?->toDateString(),
+                        $issue->assignee?->name, $issue->group?->name, $issue->story_points, $issue->due_date?->toDateString(),
                         $issue->created_at->toIso8601String(), $issue->updated_at->toIso8601String(),
                     ]), escape: '');
                 }

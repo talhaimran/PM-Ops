@@ -31,8 +31,8 @@ test('it exports the lists columns for the current filter and sort', function ()
 
     $response->assertOk()->assertHeader('Content-Type', 'text/csv; charset=UTF-8')->assertHeaderMissing('X-Truncated');
     expect($response->headers->get('Content-Disposition'))->toContain('pmops-issues-'.now()->format('Y-m-d').'.csv')
-        ->and($rows[0])->toBe(['Key', 'Title', 'Type', 'Status', 'Priority', 'Assignee', 'Points', 'Due', 'Created', 'Updated'])
-        ->and(array_slice($rows[1], 0, 8))->toBe(['WEB-1', 'Alpha', 'bug', 'To Do', 'high', 'Ada Admin', '5', '2026-12-01'])
+        ->and($rows[0])->toBe(['Key', 'Title', 'Type', 'Status', 'Priority', 'Assignee', 'Team', 'Points', 'Due', 'Created', 'Updated'])
+        ->and(array_slice($rows[1], 0, 9))->toBe(['WEB-1', 'Alpha', 'bug', 'To Do', 'high', 'Ada Admin', '', '5', '2026-12-01'])
         ->and($rows[2][0])->toBe('WEB-2')
         ->and($rows)->toHaveCount(3);
 

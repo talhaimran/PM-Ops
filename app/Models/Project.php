@@ -60,6 +60,12 @@ class Project extends Model
         return $this->belongsToMany(User::class)->withPivot('role')->withTimestamps();
     }
 
+    /** The groups on this project (5-R9), each with its `role` on the pivot. */
+    public function groups(): BelongsToMany
+    {
+        return $this->belongsToMany(Group::class)->withPivot('role')->withTimestamps();
+    }
+
     public function columns(): HasMany
     {
         return $this->hasMany(Column::class)->orderBy('position');

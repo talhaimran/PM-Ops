@@ -18,6 +18,7 @@ export interface FilterOptions {
     labels: string[];
     sprints: string[];
     members: { name: string; email: string }[];
+    groups: string[];
     agents: { value: string; label: string }[];
 }
 
@@ -68,6 +69,7 @@ export const FIELD_DEFS: FieldDef[] = [
     list('reporter', 'Reporter', 'reporters', people()),
     list('watcher', 'Watcher', 'watchers', people()),
     list('mentioned', 'Mentioned', 'people', people()),
+    list('group', 'Team', 'teams', (o) => raw(o.groups)),
     date('created', 'Created'),
     date('updated', 'Updated'),
     date('resolved', 'Resolved'),

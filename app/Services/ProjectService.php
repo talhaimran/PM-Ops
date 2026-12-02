@@ -12,6 +12,7 @@ use App\Enums\SprintState;
 use App\Models\Agent;
 use App\Models\ApprovalRequest;
 use App\Models\Column;
+use App\Models\Group;
 use App\Models\Issue;
 use App\Models\Project;
 use App\Models\ProjectAgentSettings;
@@ -234,6 +235,12 @@ class ProjectService
             'labels' => $project->labels()->get(['id', 'name', 'color'])
                 ->map(fn ($l) => ['id' => $l->id, 'name' => $l->name, 'color' => $l->color])->all(),
             'sprints' => $project->sprints()->where('state', '!=', SprintState::Completed->value)->orderBy('id')->pluck('name')->all(),
+            // 5-R12/5-R13: the workspace's groups for the @ list; `team`: on this project, so the Team picker offers it.
+            // People counted as mentions reach them: through the workspace's members, so someone who left isn't counted.
+            'groups' => Group::where('workspace_id', $project->workspace_id)
+                ->withCount(['members' => fn ($q) => $q->whereIn('users.id', $project->loadMissing('workspace')->workspace->members()->select('users.id')->getQuery())])
+                ->withExists(['projects as team' => fn ($q) => $q->whereKey($project->id)])->orderBy('name')->orderBy('id')->get()
+                ->map(fn (Group $g) => ['name' => $g->name, 'handle' => $g->handle, 'people' => $g->members_count, 'team' => (bool) $g->team])->all(),
             'types' => IssueType::values(),
             'priorities' => IssuePriority::values(),
         ];

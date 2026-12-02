@@ -46,6 +46,8 @@ class UndoService
             'status' => $issue->status->name,
             'resolution' => $issue->resolution?->value,
             'assignee' => $issue->assignee?->email,
+            // The handle: unique in the workspace, where two groups may share a name.
+            'group' => $issue->group?->handle,
             'labels' => $issue->labels->pluck('name')->values()->all(),
             'story_points' => $issue->story_points,
             'start_date' => $issue->start_date?->format('Y-m-d'),

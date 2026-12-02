@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Group;
 use App\Models\Issue;
 use App\Models\Project;
 use App\Models\User;
@@ -22,8 +23,11 @@ class RenderedText
     /** Most distinct keys looked up per text. shortcut: later keys stay plain text, raise it if a text really names more. */
     private const MAX_KEYS = 50;
 
-    /** `@email` (not glued to a word or another email) or a key like WEB-12. */
-    private const TOKENS = '/(?<![\w@.+-])@(?<email>[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)|(?<![\w-])(?<key>[A-Z][A-Z0-9]{1,9}-\d+)(?![\w-])/';
+    /**
+     * `@email` (not glued to a word or another email), a group's `@handle` (5-R12: no `@` or `.` inside, so it never clashes
+     * with an email; a full stop may end the sentence after it) or a key like WEB-12.
+     */
+    private const TOKENS = '/(?<![\w@.+-])@(?:(?<email>[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)|(?<handle>[A-Za-z][A-Za-z0-9-]{1,29})(?![\w@-]|\.\w))|(?<![\w-])(?<key>[A-Z][A-Z0-9]{1,9}-\d+)(?![\w-])/';
 
     /** @return list<string> the lowercase emails @mentioned in $text, outside code and links, in order, once each */
     public function mentions(string $text): array
@@ -31,6 +35,14 @@ class RenderedText
         [, $sites] = $this->sites($this->load($this->markdown($text)));
 
         return collect($sites)->where('type', 'email')->pluck('value')->unique()->values()->all();
+    }
+
+    /** @return list<string> the lowercase group handles @mentioned in $text, outside code and links, in order, once each (5-R12) */
+    public function groupMentions(string $text): array
+    {
+        [, $sites] = $this->sites($this->load($this->markdown($text)));
+
+        return collect($sites)->where('type', 'handle')->pluck('value')->unique()->values()->all();
     }
 
     /** The page's HTML: mentions of $project's members as "@Name", keys of issues $viewer can see as links with hover data. */
@@ -59,11 +71,14 @@ class RenderedText
         $sites = collect($parsed)->filter()->flatMap(fn ($p) => $p[2]);
         $emails = $sites->where('type', 'email')->pluck('value')->unique()->all();
         $names = $emails ? $project->members()->whereIn('email', $emails)->pluck('users.name', 'users.email')->mapWithKeys(fn ($n, $e) => [strtolower($e) => $n])->all() : [];
+        // Only the project's own workspace's groups: another workspace's handle stays plain text.
+        $handles = $sites->where('type', 'handle')->pluck('value')->unique()->all();
+        $groups = $handles ? Group::where('workspace_id', $project->workspace_id)->whereIn('handle', $handles)->pluck('name', 'handle')->all() : [];
         // The cap is per text, as html() alone had it; the lookup is still one query for all of them.
         $keys = collect($parsed)->filter()->flatMap(fn ($p) => collect($p[2])->where('type', 'key')->pluck('value')->unique()->take(self::MAX_KEYS))->unique();
         $issues = $this->visibleIssues($viewer, $keys->values()->all());
 
-        return array_map(function (?array $p) use ($names, $issues) {
+        return array_map(function (?array $p) use ($names, $groups, $issues) {
             if ($p === null) {
                 return '';
             }
@@ -71,7 +86,7 @@ class RenderedText
             foreach (collect($sites)->groupBy(fn ($s) => spl_object_id($s['node'])) as $group) {
                 $node = $group[0]['node'];
                 if ($node instanceof DOMText) {
-                    $this->rewrite($doc, $node, $names, $issues);
+                    $this->rewrite($doc, $node, $names, $groups, $issues);
                 } elseif (isset($names[$group[0]['value']])) {
                     // An autolinked "@" + email: the "@" is the previous text's last character.
                     $previous = $node->previousSibling;
@@ -112,7 +127,11 @@ class RenderedText
         foreach ($xpath->query('//body//text()[not(ancestor::code or ancestor::pre or ancestor::a)]') as $node) {
             if (preg_match_all(self::TOKENS, $node->nodeValue, $matches, PREG_SET_ORDER)) {
                 foreach ($matches as $m) {
-                    $sites[] = isset($m['key']) && $m['key'] !== '' ? ['type' => 'key', 'value' => $m['key'], 'node' => $node] : ['type' => 'email', 'value' => strtolower($m['email']), 'node' => $node];
+                    $sites[] = match (true) {
+                        ($m['key'] ?? '') !== '' => ['type' => 'key', 'value' => $m['key'], 'node' => $node],
+                        ($m['handle'] ?? '') !== '' => ['type' => 'handle', 'value' => strtolower($m['handle']), 'node' => $node],
+                        default => ['type' => 'email', 'value' => strtolower($m['email']), 'node' => $node],
+                    };
                 }
             }
         }
@@ -127,8 +146,8 @@ class RenderedText
         return [$xpath->query('//body')->item(0), $sites];
     }
 
-    /** Swap the matches in one text node for spans and links; what isn't a member or a visible issue stays as text. */
-    private function rewrite(DOMDocument $doc, DOMText $node, array $names, array $issues): void
+    /** Swap the matches in one text node for spans and links; what isn't a member, a group or a visible issue stays as text. */
+    private function rewrite(DOMDocument $doc, DOMText $node, array $names, array $groups, array $issues): void
     {
         $text = $node->nodeValue;
         preg_match_all(self::TOKENS, $text, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
@@ -139,6 +158,9 @@ class RenderedText
             $replacement = null;
             if (($m['key'][0] ?? '') !== '') {
                 $replacement = isset($issues[$m['key'][0]]) ? $this->link($doc, $m['key'][0], $issues[$m['key'][0]]) : null;
+            } elseif (($m['handle'][0] ?? '') !== '') {
+                $name = $groups[strtolower($m['handle'][0])] ?? null;
+                $replacement = $name !== null ? $this->mention($doc, $name) : null;
             } else {
                 $name = $names[strtolower($m['email'][0])] ?? null;
                 $replacement = $name !== null ? $this->mention($doc, $name) : null;

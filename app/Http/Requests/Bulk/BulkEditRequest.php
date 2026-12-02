@@ -33,13 +33,15 @@ class BulkEditRequest extends FormRequest
             ? ['items' => ['required', 'array', 'min:1', $max], ...$items, 'confirm' => ['sometimes', 'boolean']]
             // The filter is checked by FilterService::normalize, which names the forms each field takes.
             : ['keys' => ['required_without:all', 'array', 'min:1', $max], 'keys.*' => ['string', $key], 'all' => ['sometimes', 'accepted'], 'filter' => ['sometimes', 'array']];
-        $fields = ['assignee', 'status', 'priority', 'labels_add', 'labels_remove', 'sprint', 'estimate'];
+        $fields = ['assignee', 'group', 'status', 'priority', 'labels_add', 'labels_remove', 'sprint', 'estimate'];
 
         return [
             ...$selection,
             'changes' => ['required', 'array:'.implode(',', [...$fields, 'delete'])],
             // null = unassigned.
             'changes.assignee' => ['nullable', 'string', 'max:255'],
+            // null = no team (5-R13).
+            'changes.group' => ['nullable', 'string', 'max:40'],
             'changes.status' => ['sometimes', 'string', 'max:100'],
             'changes.priority' => ['sometimes', Rule::enum(IssuePriority::class)],
             'changes.labels_add' => ['sometimes', 'array', 'max:20'],
@@ -61,7 +63,7 @@ class BulkEditRequest extends FormRequest
             'keys.max' => $tooMany,
             'items.max' => $tooMany,
             'changes.required' => 'Choose at least one change.',
-            'changes.array' => 'Changes can be: assignee, status, priority, labels_add, labels_remove, sprint, estimate or delete.',
+            'changes.array' => 'Changes can be: assignee, group, status, priority, labels_add, labels_remove, sprint, estimate or delete.',
             'changes.delete.prohibits' => 'Delete goes on its own, without other changes.',
             'changes.priority.enum' => 'The priority must be one of: '.implode(', ', IssuePriority::values()).'.',
         ];

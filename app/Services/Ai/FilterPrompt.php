@@ -6,7 +6,7 @@ use App\Services\FilterService;
 
 /**
  * Step 4 (4-R20, 4-R21, 4-D4): what plain-English search sends. The person's text plus the field options they can see:
- * enums, status, label and open sprint names and project keys from their projects, people as display names (never
+ * enums, status, label, group and open sprint names and project keys from their projects, people as display names (never
  * emails), the relative date tokens and today's date. Nothing from issues, comments or descriptions.
  */
 class FilterPrompt
@@ -38,6 +38,7 @@ class FilterPrompt
             'resolutions' => $options['resolutions'],
             'statuses' => $options['statuses'],
             'labels' => $options['labels'],
+            'groups' => $options['groups'],
             'sprints' => [...$options['sprints'], 'current', 'open', 'backlog'],
             'people' => [...collect($options['members'])->pluck('name')->unique()->values()->all(), 'me', 'unassigned'],
             'dates' => ['today' => now()->utc()->toDateString(), 'relative' => ['today', '-7d', '+3d', '-2w']],

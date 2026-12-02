@@ -16,6 +16,7 @@ const options: FilterOptions = {
         { name: 'Talha', email: 't@example.com' },
         { name: 'Sam', email: 's@example.com' },
     ],
+    groups: ['QA'],
     agents: [{ value: 'Triage', label: 'Triage · Talha’s agent' }],
 };
 const chip = (field: string, value: unknown) => chipValue(def(field)!, value as never, options);
@@ -28,6 +29,7 @@ test('a chip lists up to two values by name, then counts them', () => {
     assert.equal(chip('status', ['a', 'b', 'c']), '3 statuses');
     assert.equal(chip('category', ['in_progress']), 'In progress');
     assert.equal(chip('resolution', ['wont_do']), 'Won’t do');
+    assert.equal(chip('group', ['QA', 'Design', 'Ops']), '3 teams');
     assert.equal(chip('by_agent', ['Triage']), 'Triage · Talha’s agent');
 });
 

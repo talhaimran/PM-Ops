@@ -10,7 +10,7 @@ import { router } from '@inertiajs/react';
 import { X } from 'lucide-react';
 import { PropsWithChildren, useState } from 'react';
 
-type Field = 'status' | 'assignee' | 'priority' | 'labels_add' | 'labels_remove' | 'sprint' | 'estimate' | 'delete';
+type Field = 'status' | 'assignee' | 'group' | 'priority' | 'labels_add' | 'labels_remove' | 'sprint' | 'estimate' | 'delete';
 type Skip = { key: string; reason: string };
 type Preview = { items: { key: string; version: number }[]; skipped: Skip[]; unchanged: string[]; warned: { key: string; message: string }[] };
 type Bulk = { preview?: Preview; result?: { applied: string[]; skipped: Skip[]; unchanged: string[] } };
@@ -18,6 +18,7 @@ type Bulk = { preview?: Preview; result?: { applied: string[]; skipped: Skip[]; 
 const FIELDS: { value: Field; label: string; noun: string }[] = [
     { value: 'status', label: 'Status', noun: 'status' },
     { value: 'assignee', label: 'Assignee', noun: 'assignee' },
+    { value: 'group', label: 'Team', noun: 'team' },
     { value: 'priority', label: 'Priority', noun: 'priority' },
     { value: 'labels_add', label: 'Add label', noun: 'labels' },
     { value: 'labels_remove', label: 'Remove label', noun: 'labels' },
@@ -66,6 +67,7 @@ export default function BulkEditBar({
     const choices: Partial<Record<Field, { value: string; label: string }[]>> = {
         status: options.statuses.map((s) => ({ value: s, label: s })),
         assignee: [{ value: '', label: 'Unassigned' }, ...options.members.map((m) => ({ value: m.email, label: m.name }))],
+        group: [{ value: '', label: 'No team' }, ...options.groups.map((g) => ({ value: g, label: g }))],
         priority: options.priorities.map((p) => ({ value: p, label: p[0].toUpperCase() + p.slice(1) })),
         labels_add: options.labels.map((l) => ({ value: l, label: l })),
         labels_remove: options.labels.map((l) => ({ value: l, label: l })),

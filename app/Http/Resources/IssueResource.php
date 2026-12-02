@@ -39,6 +39,8 @@ class IssueResource extends JsonResource
             'resolution' => $this->resolution?->value,
             'resolved_at' => $this->resolved_at?->toIso8601String(),
             'assignee' => self::user($this->assignee),
+            // 5-D4: the Team, a group on the project.
+            'group' => $this->group ? ['name' => $this->group->name, 'handle' => $this->group->handle] : null,
             'reporter' => self::user($this->reporter),
             'labels' => $this->labels->pluck('name')->all(),
             'story_points' => $this->story_points,
