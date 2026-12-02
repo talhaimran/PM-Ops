@@ -5,7 +5,6 @@ namespace App\Services;
 use App\Enums\SprintState;
 use App\Events\ProjectChanged;
 use App\Exceptions\EditConflict;
-use App\Models\Group;
 use App\Models\Issue;
 use App\Models\Project;
 use App\Models\Status;
@@ -321,8 +320,12 @@ class BulkEditService
         if (isset($changes['assignee']) && ! $project->members()->where('email', strtolower(trim($changes['assignee'])))->exists()) {
             return ["{$changes['assignee']} isn't a member of {$project->key}.", null];
         }
-        if (isset($changes['group']) && ! Group::visibleIn($project)->where(fn ($q) => $q->where('groups.name', trim($changes['group']))->orWhere('groups.handle', strtolower(trim($changes['group']))))->exists()) {
-            return ["{$changes['group']} is not a team on {$project->key}.", null];
+        if (isset($changes['group'])) {
+            try {
+                $this->issues->resolveTeamId($project, $changes['group']);
+            } catch (ValidationException $e) {
+                return [collect($e->errors())->flatten()->first(), null];
+            }
         }
 
         return [null, $status];

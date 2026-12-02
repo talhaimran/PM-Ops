@@ -671,7 +671,7 @@ class IssueService
             $attributes['assignee_id'] = $data['assignee'] === null ? null : $this->resolveAssigneeId($project, $data['assignee']);
         }
         if (array_key_exists('group', $data)) {
-            $attributes['group_id'] = $data['group'] === null ? null : $this->resolveTeamId($project, $data['group']);
+            $attributes['group_id'] = $data['group'] === null ? null : $this->resolveTeamId($project, $data['group'], $issue?->group);
         }
         if (array_key_exists('sprint', $data)) {
             $attributes['sprint_id'] = $data['sprint'] === null ? null : $this->resolveOpenSprintId($project, (string) $data['sprint']);
@@ -850,12 +850,24 @@ class IssueService
         return $id;
     }
 
-    /** 5-R13: the Team is a group on $project, by name (case-insensitive) or handle; otherwise the error lists the ones that are. */
-    private function resolveTeamId(Project $project, string $name): int
+    /**
+     * 5-R13: the Team is a group on $project, by handle or by name (case-insensitive); otherwise the error lists the ones that
+     * are, and a name two of them share lists their handles. $current (the issue's team) is accepted as it is even after its
+     * group left the project, so re-sending an unchanged field never fails. Bulk edit calls it too.
+     */
+    public function resolveTeamId(Project $project, string $name, ?Group $current = null): int
     {
         $name = trim($name);
-        $teams = Group::visibleIn($project)->orderBy('groups.name')->orderBy('groups.id')->get(['groups.id', 'groups.name', 'groups.handle']);
-        $team = $teams->firstWhere('handle', strtolower(ltrim($name, '@'))) ?? $teams->first(fn (Group $g) => Str::lower($g->name) === Str::lower($name));
+        $handle = strtolower(ltrim($name, '@'));
+        if ($current && ($current->handle === $handle || Str::lower($current->name) === Str::lower($name))) {
+            return $current->id;
+        }
+        $teams = Group::visibleIn($project)->orderBy('groups.name')->orderBy('groups.handle')->get();
+        $named = $teams->filter(fn (Group $g) => Str::lower($g->name) === Str::lower($name));
+        $team = $teams->firstWhere('handle', $handle) ?? ($named->count() === 1 ? $named->first() : null);
+        if (! $team && $named->count() > 1) {
+            throw ValidationException::withMessages(['group' => "More than one team on {$project->key} is named {$name}. Use its handle: ".$named->map(fn (Group $g) => "@{$g->handle}")->implode(', ').'.']);
+        }
 
         if (! $team) {
             throw ValidationException::withMessages(['group' => "{$name} is not a team on {$project->key}. ".($teams->isEmpty()

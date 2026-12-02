@@ -113,7 +113,7 @@ test('bulk edit sets Team, skips a project the group is not on, and its Undo put
     makeIssue($this->ops, $this->owner, ['title' => 'Ops']);
     $this->actingAs($this->owner)->from(w('/search'))->post(w('/bulk-edit/preview'), ['keys' => ['WEB-1', 'WEB-2', 'OPS-1'], 'changes' => ['group' => 'QA']])->assertSessionHasNoErrors();
     $preview = session('bulk')['preview'];
-    expect($preview['skipped'])->toBe([['key' => 'OPS-1', 'reason' => 'QA is not a team on OPS.']]);
+    expect($preview['skipped'])->toBe([['key' => 'OPS-1', 'reason' => 'QA is not a team on OPS. OPS has no teams yet; a project Admin adds groups in its settings.']]);
 
     $this->flushSession();
     $this->from(w('/search'))->post(w('/bulk-edit/apply'), ['items' => $preview['items'], 'changes' => ['group' => 'QA']])->assertSessionHasNoErrors();
@@ -176,4 +176,27 @@ test('web: the create dialog sends a Team', function () {
     $this->actingAs($this->owner)->post(w('/projects/WEB/issues'), ['title' => 'Two', 'group' => 'qa'])->assertRedirect()->assertSessionHasNoErrors();
 
     expect(tfIssue('WEB-2')->group_id)->toBe($this->qa->id);
+});
+
+// Fix round 2.
+
+test('re-sending the current team is accepted after its group left the project; another one off the project is not', function () {
+    app(IssueService::class)->update(tfIssue(), $this->owner, ['group' => 'QA']);
+    app(GroupService::class)->detach($this->web, $this->qa, $this->owner);
+    apiAs($this->owner, AgentLevel::Write);
+
+    $this->patchJson('/api/v1/issues/WEB-1', ['title' => 'Renamed', 'group' => 'QA', 'version' => tfIssue()->version])->assertOk()->assertJsonPath('data.group.name', 'QA');
+    $this->patchJson('/api/v1/issues/WEB-1', ['group' => 'Design', 'version' => tfIssue()->version])->assertUnprocessable()
+        ->assertJsonPath('errors.group.0', 'Design is not a team on WEB. Use one of: Platform.');
+});
+
+test('a name two groups on the project share is refused with their handles; the handle picks one', function () {
+    foreach (['qa-east', 'qa-west'] as $handle) {
+        app(GroupService::class)->attach($this->web, app(GroupService::class)->create($this->ws, $this->owner, ['name' => 'Testers', 'handle' => $handle]), ProjectRole::Member, $this->owner);
+    }
+    apiAs($this->owner, AgentLevel::Write);
+
+    $this->patchJson('/api/v1/issues/WEB-1', ['group' => 'testers', 'version' => 1])->assertUnprocessable()
+        ->assertJsonPath('errors.group.0', 'More than one team on WEB is named testers. Use its handle: @qa-east, @qa-west.');
+    $this->patchJson('/api/v1/issues/WEB-1', ['group' => '@qa-west', 'version' => 1])->assertOk()->assertJsonPath('data.group.handle', 'qa-west');
 });

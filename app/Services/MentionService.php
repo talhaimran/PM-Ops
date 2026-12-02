@@ -38,12 +38,14 @@ class MentionService
         $now = $this->text->mentions($new);
         $handlesBefore = $old === null ? [] : $this->text->groupMentions($old);
         $handles = $this->text->groupMentions($new);
-        // An edit that drops a mention takes its row back (no notice either way): the issue leaves their Waiting on you.
-        if ($dropped = array_diff($before, $now)) {
-            Mention::where($where)->whereNull('group_id')->whereIn('mentioned_user_id', User::whereIn('email', $dropped)->select('id'))->delete();
-        }
-        if ($droppedHandles = array_diff($handlesBefore, $handles)) {
-            Mention::where($where)->whereIn('group_id', Group::where('workspace_id', $project->workspace_id)->whereIn('handle', $droppedHandles)->select('id'))->delete();
+        // An edit that drops a mention takes back the rows of people it no longer names (no notice either way): the issue leaves
+        // their Waiting on you. A person has one row however they were named, so it stays while an email or a group they can see still names them.
+        if (array_diff($before, $now) || array_diff($handlesBefore, $handles)) {
+            $kept = User::whereIn('email', $now)->pluck('id')->all();
+            foreach ($this->groupPeople($project, $handles) as [, $seeing]) {
+                array_push($kept, ...array_map(fn (User $u) => $u->id, $seeing));
+            }
+            Mention::where($where)->whereNotIn('mentioned_user_id', $kept)->delete();
         }
         $added = array_values(array_diff($now, $before));
         $addedHandles = array_values(array_diff($handles, $handlesBefore));

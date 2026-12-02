@@ -143,3 +143,22 @@ test('editing a group mention out takes its rows back', function () {
 
     expect(Mention::pluck('mentioned_user_id')->all())->toBe([$this->sam->id]);
 });
+
+// Fix round 2: one row per person, kept while any mention still names them.
+
+test('named by group then by email, dropping the group keeps the row and tells no one again', function () {
+    $comment = app(CommentService::class)->add($this->issue, $this->owner, 'Hi @qa');
+    $comment = app(CommentService::class)->update($comment, 'Hi @qa and @sam@example.com', $comment->version);
+    app(CommentService::class)->update($comment, 'Hi @sam@example.com', $comment->version);
+
+    expect(Mention::pluck('mentioned_user_id')->all())->toBe([$this->sam->id])->and(gmNotices($this->sam))->toBe(1);
+});
+
+test('named by email then by group, dropping the email keeps the row and tells no one again', function () {
+    $comment = app(CommentService::class)->add($this->issue, $this->owner, 'Hi @sam@example.com');
+    $comment = app(CommentService::class)->update($comment, 'Hi @sam@example.com and @qa', $comment->version);
+    app(CommentService::class)->update($comment, 'Hi @qa', $comment->version);
+
+    expect(Mention::pluck('mentioned_user_id')->sort()->values()->all())->toEqual([$this->sam->id, $this->alex->id])
+        ->and(gmNotices($this->sam))->toBe(1)->and(gmNotices($this->alex))->toBe(1);
+});
