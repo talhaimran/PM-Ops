@@ -81,9 +81,18 @@ class ResolveWorkspace
         // 3-R17: every page of an archived workspace; its Owners get Restore (not staff in a support session).
         $support = (bool) $session;
         if ($workspace->archived_at) {
+            // 5-R18: its Owners and Admins can still export every project (that one route goes through).
+            $exports = ! $support && $user->can('viewAllProjects', $workspace);
+            if ($exports && $request->route()?->named('projects.export')) {
+                return null;
+            }
+
             return Inertia::render('Workspaces/Archived', [
                 'name' => $workspace->name,
                 'restoreUrl' => ! $support && $user->can('delete', $workspace) ? route('workspaces.restore', $workspace->slug) : null,
+                'exports' => $exports ? $workspace->projects()->orderBy('key')->get(['key', 'name'])->map(fn ($p) => [
+                    'key' => $p->key, 'name' => $p->name, 'url' => route('projects.export', ['workspace' => $workspace->slug, 'project' => $p->key]),
+                ])->all() : [],
             ])->toResponse($request)->setStatusCode(403);
         }
 

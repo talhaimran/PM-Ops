@@ -1,0 +1,169 @@
+<?php
+
+namespace App\Services;
+
+use App\Enums\LinkType;
+use App\Http\Resources\IssueResource;
+use App\Models\Activity;
+use App\Models\Agent;
+use App\Models\Comment;
+use App\Models\Issue;
+use App\Models\IssueLink;
+use App\Models\Project;
+use App\Models\Status;
+use App\Models\User;
+use Generator;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Spec 7.15, 5-R18: a project's full JSON export, streamed in chunks of `pm.export_chunk` issues. Only what $viewer may see:
+ * non-deleted issues and comments, links whose other end is visible (by key), activity through Activity::visibleTo. Never
+ * tokens, AI settings, agent run contents (B-D6), approval notes, saved filters or inbox items. People appear as
+ * {name, email}; an agent as "{Owner}'s agent" next to its owner.
+ * shortcut: JSON only, a zip with files when attachments land in step 6.
+ */
+class ProjectExportService
+{
+    private const FLAGS = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR;
+
+    /** @return Generator<int, string> fragments that together are one JSON document */
+    public function stream(Project $project, User $viewer): Generator
+    {
+        $head = json_encode($this->head($project), self::FLAGS);
+        yield substr($head, 0, -1).',"issues":[';
+
+        $statuses = Status::where('workspace_id', $project->workspace_id)->pluck('name', 'id');
+        $sprints = $project->sprints()->pluck('name', 'id');
+        $chunk = max(1, (int) config('pm.export_chunk'));
+        $first = true;
+        $query = $project->issues()->with(['status', 'assignee', 'group', 'reporter', 'labels', 'epic', 'parent', 'sprint']);
+        foreach ($query->lazyById($chunk)->chunk($chunk) as $issues) {
+            foreach ($this->issues($project, $viewer, $issues->collect()->values(), $statuses, $sprints) as $issue) {
+                yield ($first ? '' : ',').json_encode($issue, self::FLAGS);
+                $first = false;
+            }
+        }
+
+        yield ']}';
+    }
+
+    private function head(Project $project): array
+    {
+        $project->loadMissing(['category', 'agentSettings']);
+        $deactivated = DB::table('workspace_user')->where('workspace_id', $project->workspace_id)->whereNotNull('deactivated_at')->pluck('user_id')->flip();
+
+        return [
+            'project' => [
+                'key' => $project->key, 'name' => $project->name, 'description' => $project->description,
+                'agent_instructions' => $project->agentSettings?->instructions, 'category' => $project->category?->name,
+                'archived_at' => $project->archived_at?->toIso8601String(),
+            ],
+            'columns' => $project->columns()->with('statuses')->get()->map(fn ($c) => [
+                'name' => $c->name,
+                'statuses' => $c->statuses->map(fn ($s) => ['name' => $s->name, 'category' => $s->category->value, 'color' => $s->color])->all(),
+            ])->all(),
+            'labels' => $project->labels()->get()->map(fn ($l) => ['name' => $l->name, 'color' => $l->color])->all(),
+            'groups' => $project->groups()->orderBy('name')->get()->map(fn ($g) => ['name' => $g->name, 'handle' => $g->handle, 'role' => $g->pivot->role])->all(),
+            // Everyone with a role here: direct_role is null when only a group gives it. Deactivated people stay, marked (5-D1).
+            'members' => $project->members()->withPivot('direct_role')->orderBy('name')->get()->map(fn ($u) => [
+                'name' => $u->name, 'email' => $u->email, 'role' => $u->pivot->role, 'direct_role' => $u->pivot->direct_role, 'deactivated' => $deactivated->has($u->id),
+            ])->all(),
+            'sprints' => $project->sprints()->orderBy('id')->get()->map(fn ($s) => [
+                'name' => $s->name, 'goal' => $s->goal, 'state' => $s->state->value, 'start_date' => $s->start_date?->format('Y-m-d'), 'end_date' => $s->end_date?->format('Y-m-d'),
+                'started_at' => $s->started_at?->toIso8601String(), 'completed_at' => $s->completed_at?->toIso8601String(),
+            ])->all(),
+        ];
+    }
+
+    /**
+     * One chunk: every child read in one query per kind.
+     *
+     * @param  Collection<int, Issue>  $issues
+     * @return list<array<string, mixed>>
+     */
+    private function issues(Project $project, User $viewer, Collection $issues, Collection $statuses, Collection $sprints): array
+    {
+        $issues->each->setRelation('project', $project);
+        $ids = $issues->pluck('id')->all();
+
+        $comments = Comment::with('reactions')->whereIn('issue_id', $ids)->orderBy('id')->get();
+        $activity = Activity::whereIn('issue_id', $ids)->visibleTo($viewer)->orderBy('id')->get();
+        ActivityLogger::hideUnseenOriginals($activity, $viewer);
+        $status = DB::table('issue_status_history')->whereIn('issue_id', $ids)->orderBy('id')->get();
+        $estimates = DB::table('estimate_history')->whereIn('issue_id', $ids)->orderBy('id')->get();
+        $scope = DB::table('sprint_scope_events')->whereIn('issue_id', $ids)->orderBy('id')->get();
+        $watchers = DB::table('issue_watchers')->join('users', 'users.id', '=', 'issue_watchers.user_id')->whereIn('issue_id', $ids)
+            ->orderBy('users.email')->get(['issue_id', 'users.email'])->groupBy('issue_id');
+        $links = $this->links($ids, $viewer);
+
+        // Everyone named in this chunk, in two queries.
+        $rows = collect([$comments, $comments->flatMap->reactions, $activity, $status, $estimates, $scope])->flatten(1);
+        $people = User::whereIn('id', $rows->pluck('user_id')->filter()->unique())->get(['id', 'name', 'email'])->keyBy('id');
+        $agents = Agent::with('owner:id,name')->whereIn('id', $rows->pluck('agent_id')->filter()->unique())->get()->keyBy('id');
+        $who = fn ($row) => [
+            'by' => ($p = $people->get($row->user_id)) ? ['name' => $p->name, 'email' => $p->email] : null,
+            'agent' => ($a = $agents->get($row->agent_id)) ? ActivityLogger::agentLabel($a) : null,
+        ];
+        $at = fn ($value) => $value ? now()->parse($value)->toIso8601String() : null;
+
+        $comments = $comments->groupBy('issue_id');
+        $activity = $activity->groupBy('issue_id');
+        $status = $status->groupBy('issue_id');
+        $estimates = $estimates->groupBy('issue_id');
+        $scope = $scope->groupBy('issue_id');
+
+        return $issues->map(fn (Issue $issue) => [
+            ...(new IssueResource($issue))->resolve(),
+            'links' => $links->get($issue->id, []),
+            'watchers' => $watchers->get($issue->id, collect())->pluck('email')->all(),
+            'comments' => $comments->get($issue->id, collect())->map(fn ($c) => [
+                'body' => $c->body, ...$who($c), 'created_at' => $at($c->created_at), 'updated_at' => $at($c->updated_at),
+                'reactions' => $c->reactions->map(fn ($r) => ['emoji' => $r->emoji, ...$who($r)])->all(),
+            ])->all(),
+            // Not token_name or agent_run_id: run contents stay with their starter (B-D6).
+            'activity' => $activity->get($issue->id, collect())->map(fn ($a) => [
+                'action' => $a->action, 'changes' => $a->changes, 'via' => $a->via, ...$who($a), 'created_at' => $at($a->created_at),
+            ])->all(),
+            'status_history' => $status->get($issue->id, collect())->map(fn ($h) => [
+                'from' => $statuses->get($h->from_status_id), 'to' => $statuses->get($h->to_status_id), 'to_category' => $h->to_category,
+                ...$who($h), 'via' => $h->via, 'created_at' => $at($h->created_at),
+            ])->all(),
+            'sprint_scope_events' => $scope->get($issue->id, collect())->map(fn ($e) => [
+                'sprint' => $sprints->get($e->sprint_id), 'event' => $e->event, 'estimate' => $e->estimate, ...$who($e), 'via' => $e->via, 'created_at' => $at($e->created_at),
+            ])->all(),
+            'estimate_history' => $estimates->get($issue->id, collect())->map(fn ($e) => [
+                'from' => $e->from_estimate, 'to' => $e->to_estimate, ...$who($e), 'via' => $e->via, 'created_at' => $at($e->created_at),
+            ])->all(),
+        ])->all();
+    }
+
+    /**
+     * Each issue's links as read from it ("is blocked by"), the other end by key, only where $viewer can see it (2-D2).
+     *
+     * @param  list<int>  $ids
+     * @return Collection<int, list<array{type: string, issue: string}>>
+     */
+    private function links(array $ids, User $viewer): Collection
+    {
+        $rows = IssueLink::whereIn('source_issue_id', $ids)->orWhereIn('target_issue_id', $ids)->orderBy('id')->get();
+        $others = $rows->flatMap(fn ($l) => [$l->source_issue_id, $l->target_issue_id])->unique()->values();
+        $keys = Issue::visibleTo($viewer)->whereIn('issues.id', $others)->with('project:id,key')->get(['id', 'project_id', 'number'])
+            ->mapWithKeys(fn (Issue $i) => [$i->id => $i->key]);
+        $in = array_flip($ids);
+
+        $out = [];
+        foreach ($rows as $link) {
+            /** @var LinkType $type */
+            $type = $link->type;
+            if (isset($in[$link->source_issue_id]) && $keys->has($link->target_issue_id)) {
+                $out[$link->source_issue_id][] = ['type' => $type->value, 'issue' => $keys[$link->target_issue_id]];
+            }
+            if (isset($in[$link->target_issue_id]) && $keys->has($link->source_issue_id)) {
+                $out[$link->target_issue_id][] = ['type' => $type->reverse(), 'issue' => $keys[$link->source_issue_id]];
+            }
+        }
+
+        return collect($out);
+    }
+}

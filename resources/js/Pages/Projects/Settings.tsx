@@ -1,4 +1,4 @@
-import { Archive, Trash2, X } from 'lucide-react';
+import { Archive, Download, Trash2, X } from 'lucide-react';
 import ColumnStatusAdder from '@/Components/ColumnStatusAdder';
 import Checkbox from '@/Components/Checkbox';
 import DangerButton from '@/Components/DangerButton';
@@ -42,7 +42,7 @@ export default function Settings({
     groups: { id: number; name: string; handle: string; role: ProjectRole; members: number }[];
     workspaceGroups: { id: number; name: string; handle: string }[];
     access: Record<number, { direct: ProjectRole | null; groups: string[] }>;
-    can: { manage: boolean; contribute: boolean; archive: boolean };
+    can: { manage: boolean; contribute: boolean; archive: boolean; export: boolean };
 }) {
     const { errors: pageErrors } = usePage().props as { errors: Record<string, string> };
     const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -605,6 +605,24 @@ export default function Settings({
                                 ))}
                             </ul>
                         )}
+                    </section>
+                )}
+
+                {can.export && (
+                    <section className={card}>
+                        <h3 className={heading}>Export project</h3>
+                        <p className="mt-1 text-sm text-muted">
+                            Downloads {project.key} as JSON: its settings, members, sprints and every issue with comments, links and history. Deleted issues are left out.
+                        </p>
+                        {/* A plain link: the JSON is a download, not an Inertia visit. */}
+                        <a
+                            href={route('projects.export', project.key)}
+                            download
+                            className="mt-4 inline-flex h-control-h items-center gap-1.5 rounded-ctl border border-line-2 bg-card px-4 text-md text-text hover:bg-card-2"
+                        >
+                            <Download className="h-4 w-4" aria-hidden="true" />
+                            Export project
+                        </a>
                     </section>
                 )}
 

@@ -115,7 +115,7 @@ class ProjectController extends Controller
             'library' => $canManage ? $workspace->statuses()->orderBy('name')->get()->map(fn ($s) => ['id' => $s->id, ...(new StatusResource($s))->resolve()])->all() : [],
             // Admin-only (spec 5.1): restore from here until issues:purge removes them after 30 days.
             'deletedIssues' => $canManage ? app(IssueService::class)->deleted($project) : [],
-            'can' => ['manage' => $canManage, 'contribute' => $request->user()->can('contribute', $project), 'archive' => $request->user()->can('archive', $project)],
+            'can' => ['manage' => $canManage, 'contribute' => $request->user()->can('contribute', $project), 'archive' => $request->user()->can('archive', $project), 'export' => $request->user()->can('export', $project)],
         ]);
     }
 
