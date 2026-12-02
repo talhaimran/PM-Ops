@@ -22,6 +22,8 @@ class StoreIssueRequest extends FormRequest
             'resolution' => ['nullable', Rule::enum(Resolution::class)],
             'duplicate_of' => ['nullable', 'string', 'max:30'],
             'assignee' => ['nullable', 'string', 'max:255'],
+            // 5-R13: the Team, a group on the project by name (or handle); null clears it.
+            'group' => ['nullable', 'string', 'max:40'],
             'labels' => ['nullable', 'array', 'max:20'],
             'labels.*' => ['string', 'max:50'],
             'story_points' => ['nullable', 'integer', 'min:0', 'max:1000'],

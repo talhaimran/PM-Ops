@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Enums\SprintState;
 use App\Events\ProjectChanged;
 use App\Exceptions\EditConflict;
+use App\Models\Group;
 use App\Models\Issue;
 use App\Models\Project;
 use App\Models\Status;
@@ -26,7 +27,7 @@ use Illuminate\Validation\ValidationException;
 class BulkEditService
 {
     /** Change => the issue field it writes (UndoService::forUpdate's names). */
-    private const FIELDS = ['assignee' => 'assignee', 'status' => 'status', 'priority' => 'priority', 'labels_add' => 'labels', 'labels_remove' => 'labels', 'sprint' => 'sprint', 'estimate' => 'story_points'];
+    private const FIELDS = ['assignee' => 'assignee', 'group' => 'group', 'status' => 'status', 'priority' => 'priority', 'labels_add' => 'labels', 'labels_remove' => 'labels', 'sprint' => 'sprint', 'estimate' => 'story_points'];
 
     /** update()'s answer when the issue already had every value (IssueService::update left its version alone). */
     private const UNCHANGED = 'unchanged';
@@ -58,7 +59,7 @@ class BulkEditService
 
         $out = ['items' => [], 'skipped' => [], 'unchanged' => [], 'warned' => []];
         $check = $this->checker($user, $changes);
-        foreach ($query->with(['project', 'status', 'labels', 'assignee', 'sprint'])->get() as $issue) {
+        foreach ($query->with(['project', 'status', 'labels', 'assignee', 'group', 'sprint'])->get() as $issue) {
             [$reason, $status] = $check($issue);
             if ($reason) {
                 $out['skipped'][] = ['key' => $issue->key, 'reason' => $reason];
@@ -200,7 +201,7 @@ class BulkEditService
     /** One issue: all fields in one update with the version read at preview; its Undo data goes in $undo. Null, UNCHANGED, or why it was skipped. */
     private function update(User $user, Issue $issue, int $version, array $changes, bool $confirm, array &$undo): ?string
     {
-        $data = collect($changes)->only(['assignee', 'status', 'priority', 'sprint'])->all();
+        $data = collect($changes)->only(['assignee', 'group', 'status', 'priority', 'sprint'])->all();
         if (array_key_exists('estimate', $changes)) {
             $data['story_points'] = $changes['estimate'];
         }
@@ -240,6 +241,7 @@ class BulkEditService
 
         return empty($changes['delete'])
             && (! array_key_exists('assignee', $changes) || $same($issue->assignee?->email, $changes['assignee']))
+            && (! array_key_exists('group', $changes) || $same($issue->group?->name, $changes['group']) || $same($issue->group?->handle, $changes['group']))
             && (! $status || $status->id === $issue->status_id)
             && (! isset($changes['priority']) || $issue->priority->value === $changes['priority'])
             && (! array_key_exists('sprint', $changes) || $same($issue->sprint?->name, $changes['sprint']))
@@ -277,7 +279,7 @@ class BulkEditService
 
     /**
      * fn (Issue) => [skip reason or null, the target Status or null]: the policy and the project rules (status, open sprint,
-     * labels, assignee), worked out once per project.
+     * labels, assignee, team), worked out once per project.
      */
     private function checker(User $user, array $changes): \Closure
     {
@@ -318,6 +320,9 @@ class BulkEditService
         }
         if (isset($changes['assignee']) && ! $project->members()->where('email', strtolower(trim($changes['assignee'])))->exists()) {
             return ["{$changes['assignee']} isn't a member of {$project->key}.", null];
+        }
+        if (isset($changes['group']) && ! Group::visibleIn($project)->where(fn ($q) => $q->where('groups.name', trim($changes['group']))->orWhere('groups.handle', strtolower(trim($changes['group']))))->exists()) {
+            return ["{$changes['group']} is not a team on {$project->key}.", null];
         }
 
         return [null, $status];

@@ -12,6 +12,7 @@ use App\Enums\StatusCategory;
 use App\Exceptions\EditConflict;
 use App\Models\Activity;
 use App\Models\Column;
+use App\Models\Group;
 use App\Models\Issue;
 use App\Models\IssueLink;
 use App\Models\Project;
@@ -29,7 +30,7 @@ use Illuminate\Validation\ValidationException;
 class IssueService
 {
     /** Relations needed to render an issue (IssueResource) and its activity diff. */
-    public const DISPLAY = ['project', 'status', 'assignee', 'reporter', 'epic', 'parent', 'labels', 'sprint'];
+    public const DISPLAY = ['project', 'status', 'assignee', 'group', 'reporter', 'epic', 'parent', 'labels', 'sprint'];
 
     public function __construct(
         private ProjectService $projects,
@@ -669,6 +670,9 @@ class IssueService
         if (array_key_exists('assignee', $data)) {
             $attributes['assignee_id'] = $data['assignee'] === null ? null : $this->resolveAssigneeId($project, $data['assignee']);
         }
+        if (array_key_exists('group', $data)) {
+            $attributes['group_id'] = $data['group'] === null ? null : $this->resolveTeamId($project, $data['group']);
+        }
         if (array_key_exists('sprint', $data)) {
             $attributes['sprint_id'] = $data['sprint'] === null ? null : $this->resolveOpenSprintId($project, (string) $data['sprint']);
         }
@@ -846,6 +850,22 @@ class IssueService
         return $id;
     }
 
+    /** 5-R13: the Team is a group on $project, by name (case-insensitive) or handle; otherwise the error lists the ones that are. */
+    private function resolveTeamId(Project $project, string $name): int
+    {
+        $name = trim($name);
+        $teams = Group::visibleIn($project)->orderBy('groups.name')->orderBy('groups.id')->get(['groups.id', 'groups.name', 'groups.handle']);
+        $team = $teams->firstWhere('handle', strtolower(ltrim($name, '@'))) ?? $teams->first(fn (Group $g) => Str::lower($g->name) === Str::lower($name));
+
+        if (! $team) {
+            throw ValidationException::withMessages(['group' => "{$name} is not a team on {$project->key}. ".($teams->isEmpty()
+                ? "{$project->key} has no teams yet; a project Admin adds groups in its settings."
+                : 'Use one of: '.$teams->pluck('name')->unique()->implode(', ').'.')]);
+        }
+
+        return $team->id;
+    }
+
     /** @return list<int> */
     private function resolveLabelIds(Project $project, array $names): array
     {
@@ -891,6 +911,7 @@ class IssueService
             'status' => $issue->status->name,
             'resolution' => $issue->resolution?->value,
             'assignee' => $issue->assignee?->email,
+            'group' => $issue->group?->name,
             'labels' => $issue->labels->pluck('name')->sort()->values()->implode(', ') ?: null,
             'story_points' => $issue->story_points,
             'due_date' => $issue->due_date?->format('Y-m-d'),

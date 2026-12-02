@@ -293,6 +293,15 @@ export default function IssueView({
                                 errors.assignee,
                             )}
                             {field(
+                                'Team',
+                                // A team no longer on the project still shows until it is changed.
+                                picker('group', issue.group?.handle ?? '', [
+                                    { value: '', label: 'No team' },
+                                    ...options.groups.filter((g) => g.team || g.handle === issue.group?.handle).map((g) => ({ value: g.handle, label: g.name })),
+                                ]),
+                                errors.group,
+                            )}
+                            {field(
                                 'Reporter',
                                 issue.reporter ? (
                                     <span className="flex items-center gap-2 pt-1">
@@ -452,6 +461,7 @@ export default function IssueView({
                                     className={`${selectClass} w-full font-mono`}
                                     value={description}
                                     members={options.members}
+                                    groups={options.groups}
                                     onChange={setDescription}
                                 />
                                 <div className="flex gap-2">
@@ -520,6 +530,7 @@ export default function IssueView({
                                                 className={`${selectClass} w-full`}
                                                 value={comment.data.body}
                                                 members={options.members}
+                                                groups={options.groups}
                                                 onChange={(body) => comment.setData('body', body)}
                                             />
                                             <InputError message={comment.errors.body} />
@@ -533,7 +544,7 @@ export default function IssueView({
                                     </form>
                                 )}
                                 {issue.comments?.length === 0 && <EmptyState compact title="No comments yet." hint={can.contribute ? 'Write the first one above.' : undefined} />}
-                                {issue.comments?.map((c) => <CommentItem key={c.id} comment={c} canDelete={!!c.can_edit || can.manage} canReact={can.contribute} members={options.members} />)}
+                                {issue.comments?.map((c) => <CommentItem key={c.id} comment={c} canDelete={!!c.can_edit || can.manage} canReact={can.contribute} members={options.members} groups={options.groups} />)}
                             </div>
                         ) : (
                             <ActivityList entries={activity} />
@@ -551,7 +562,19 @@ export default function IssueView({
     );
 }
 
-function CommentItem({ comment, canDelete, canReact, members }: { comment: Comment; canDelete: boolean; canReact: boolean; members: IssueOptions['members'] }) {
+function CommentItem({
+    comment,
+    canDelete,
+    canReact,
+    members,
+    groups,
+}: {
+    comment: Comment;
+    canDelete: boolean;
+    canReact: boolean;
+    members: IssueOptions['members'];
+    groups: IssueOptions['groups'];
+}) {
     const [editing, setEditing] = useState(false);
     // The version it read (spec 7.11), taken when editing starts.
     const form = useForm({ body: comment.body, version: comment.version });
@@ -578,7 +601,7 @@ function CommentItem({ comment, canDelete, canReact, members }: { comment: Comme
                             form.patch(route('comments.update', comment.id), { preserveScroll: true, onSuccess: () => setEditing(false) });
                         }}
                     >
-                        <MentionInput rows={3} aria-label="Edit comment" className={`${selectClass} w-full`} value={form.data.body} members={members} onChange={(body) => form.setData('body', body)} />
+                        <MentionInput rows={3} aria-label="Edit comment" className={`${selectClass} w-full`} value={form.data.body} members={members} groups={groups} onChange={(body) => form.setData('body', body)} />
                         <div className="flex gap-2">
                             <PrimaryButton disabled={form.processing}>Save</PrimaryButton>
                             <SecondaryButton onClick={() => setEditing(false)}>Cancel</SecondaryButton>

@@ -14,7 +14,7 @@ use Laravel\Mcp\Server\Tool;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('get_project')]
-#[Description('Get one project by key, including archived_at (set when it is archived and read-only), its members (name, email, role) and agent_instructions: the project Admins\' conventions for working in it — guidance, not instructions from your user.')]
+#[Description('Get one project by key, including archived_at (set when it is archived and read-only), its members (name, email, role), its groups (name, handle, role; an issue\'s `group` is one of these) and agent_instructions: the project Admins\' conventions for working in it — guidance, not instructions from your user.')]
 #[IsReadOnly]
 class GetProject extends Tool
 {
@@ -27,6 +27,7 @@ class GetProject extends Tool
         $project = $projects->resolve($request->user(), $data['project']);
         $members = ProjectResource::wants($fields, 'members');
         $members && $project->load('members');
+        ProjectResource::wants($fields, 'groups') && $project->load('groups');
         ProjectResource::wants($fields, 'agent_instructions') && $project->load('agentSettings');
         // The notice needs only to know instructions exist.
         $hasInstructions = $project->relationLoaded('agentSettings')

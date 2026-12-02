@@ -13,13 +13,14 @@ trait IssueFields
     protected function issueFields(JsonSchema $schema): array
     {
         return [
-            'description' => $schema->string()->description('Markdown description. @ plus a project member\'s email mentions and notifies them; the response may carry `warnings` (`mention_not_member`, `mention_rate_limited`).'),
+            'description' => $schema->string()->description('Markdown description. @ plus a project member\'s email mentions and notifies them; @ plus a group\'s handle (e.g. @qa) notifies each of its people who can see the issue. The response may carry `warnings` (`mention_not_member`, `mention_group_hidden`, `mention_rate_limited`).'),
             'type' => $schema->string()->enum(IssueType::class)->description('Default task.'),
             'priority' => $schema->string()->enum(IssuePriority::class)->description('Default medium.'),
             'status' => $schema->string()->description('Status name, e.g. "To Do", "In Progress" (a column name works when the column has one status). Case-insensitive.'),
             'resolution' => $schema->string()->enum(Resolution::class)->description('How a Done-category issue ended; only with a Done status (or on an issue already Done). Default done when moving into one. duplicate needs duplicate_of.'),
             'duplicate_of' => $schema->string()->description('Key of the original issue, required with resolution duplicate, e.g. WEB-3.'),
             'assignee' => $schema->string()->nullable()->description('Assignee email (must be a project member); null to unassign.'),
+            'group' => $schema->string()->nullable()->description('Team: the name (or handle) of a group on the project (get_project lists them); null to clear. Changing it notifies nobody.'),
             'labels' => $schema->array()->items($schema->string())->description('Label names; replaces the current labels. Labels must exist.'),
             'story_points' => $schema->integer()->min(0)->max(1000)->nullable(),
             'due_date' => $schema->string()->format('date')->nullable()->description('YYYY-MM-DD.'),

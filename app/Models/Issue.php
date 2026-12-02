@@ -19,7 +19,7 @@ use Illuminate\Support\Collection;
 
 #[Fillable([
     'project_id', 'number', 'title', 'description', 'type', 'priority', 'status_id', 'resolution', 'resolved_at',
-    'assignee_id', 'reporter_id', 'story_points', 'due_date', 'start_date', 'epic_id', 'parent_id', 'sprint_id', 'rank',
+    'assignee_id', 'group_id', 'reporter_id', 'story_points', 'due_date', 'start_date', 'epic_id', 'parent_id', 'sprint_id', 'rank',
 ])]
 class Issue extends Model
 {
@@ -87,6 +87,12 @@ class Issue extends Model
     public function assignee(): BelongsTo
     {
         return $this->belongsTo(User::class, 'assignee_id');
+    }
+
+    /** 5-D4: the Team, a group on the issue's project. */
+    public function group(): BelongsTo
+    {
+        return $this->belongsTo(Group::class);
     }
 
     public function reporter(): BelongsTo

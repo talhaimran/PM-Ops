@@ -92,13 +92,15 @@ trait PresentsIssue
     protected function mentionFlash(array $warnings, Project $project): array
     {
         $emails = collect($warnings)->where('code', 'mention_not_member')->pluck('email')->all();
+        // 5-R12: a group's people who can't see the project, counted only.
+        $groups = collect($warnings)->where('code', 'mention_group_hidden')->pluck('message');
         if (! $emails) {
-            return [];
+            return $groups->isEmpty() ? [] : ['warning' => $groups->implode(' ')];
         }
 
         return auth()->user()->can('manage', $project)
-            ? ['mention_invite' => ['project' => $project->key, 'emails' => $emails]]
-            : ['warning' => collect($emails)->map(fn ($e) => "{$e} can't see this issue.")->implode(' ')];
+            ? ['mention_invite' => ['project' => $project->key, 'emails' => $emails], ...($groups->isEmpty() ? [] : ['warning' => $groups->implode(' ')])]
+            : ['warning' => collect($emails)->map(fn ($e) => "{$e} can't see this issue.")->merge($groups)->implode(' ')];
     }
 
     /** The `peek` page prop: the issue named by ?issue=, or null when there is none the user can see. */

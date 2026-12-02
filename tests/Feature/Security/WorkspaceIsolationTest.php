@@ -32,6 +32,7 @@ use App\Services\CommentService;
 use App\Services\CurrentWorkspace;
 use App\Services\GroupService;
 use App\Services\InvitationService;
+use App\Services\IssueService;
 use App\Services\LabelService;
 use App\Services\NotificationService;
 use App\Services\SprintService;
@@ -759,5 +760,36 @@ test('a filter shared with a project of B is never listed or run from A', functi
     $run = $this->withToken($this->annA[1])->getJson("/api/v1/saved-filters/{$shared->id}/issues")->assertNotFound();
 
     expect($list->getContent().$run->getContent())->not->toContain(B_MARKER)->and($list->json('data'))->toBe([]);
+    expect(workspaceSnapshot($this->b))->toBe($before);
+});
+
+test('a group of B never resolves from A: not as an @handle, a Team, a group filter, an issue option or in get_project', function () {
+    // bob is in B's group and on A's WEB too: only the workspace boundary keeps @bsecret from reaching him.
+    joinWorkspace($this->bob);
+    $web = Project::where('workspace_id', $this->a->id)->where('key', 'WEB')->sole();
+    addMember($web, $this->bob, ProjectRole::Member);
+    // ann (in B's group) is WEB-1's assignee, so a filter that resolved B's group would match it.
+    app(IssueService::class)->update(Issue::where('project_id', $web->id)->sole(), $this->ann, ['assignee' => $this->ann->email]);
+    $before = workspaceSnapshot($this->b);
+    $api = fn () => test()->flushHeaders()->withToken($this->annA[1]);
+
+    $api()->postJson('/api/v1/issues/WEB-1/comments', ['body' => 'cc @bsecret'])->assertCreated()->assertJsonMissingPath('data.warnings');
+    expect(DB::table('mentions')->count())->toBe(0)->and(DB::table('notifications')->where('user_id', $this->bob->id)->where('workspace_id', $this->a->id)->count())->toBe(0);
+
+    // A Team named by B's group answers like a group that doesn't exist.
+    foreach (['B-SECRET group', 'bsecret'] as $name) {
+        $answers = collect([$name, 'No such group'])->map(fn ($n) => str_replace($n, '§', $api()->patchJson('/api/v1/issues/WEB-1', ['group' => $n, 'version' => Issue::where('project_id', $web->id)->sole()->version])->assertUnprocessable()->getContent()));
+        expect($answers[0])->toBe($answers[1])->not->toContain(B_MARKER);
+    }
+    expect($api()->getJson('/api/v1/issues?group=B-SECRET%20group')->assertOk()->json('data'))->toBe([]);
+
+    $project = $api()->getJson('/api/v1/projects/WEB')->assertOk();
+    // The issue page's @ list and Team picker; its comment above says @bsecret, so only the options are checked for the handle.
+    $page = $this->actingAs($this->ann)->get('/alpha/issues/WEB-1')->assertOk()->assertInertia(fn ($p) => $p->where('options.groups', [])->etc());
+    expect($project->getContent().$page->getContent())->not->toContain(B_MARKER)->and($project->json('data.groups'))->toBe([]);
+    Auth::setUser($this->ann->fresh()->withAccessToken($this->annA[0]->token()->sole()));
+    app(CurrentWorkspace::class)->set($this->a);
+    $text = (fn () => json_encode($this->content()))->call(PmServer::tool(Tools\GetProject::class, ['project' => 'WEB']));
+    expect($text)->not->toContain(B_MARKER)->not->toContain('bsecret');
     expect(workspaceSnapshot($this->b))->toBe($before);
 });

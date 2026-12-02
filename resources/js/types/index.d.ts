@@ -140,6 +140,8 @@ export interface Issue {
     resolution: Resolution | null;
     resolved_at: string | null;
     assignee: UserSummary | null;
+    /** 5-D4: the Team, a group on the project. */
+    group: { name: string; handle: string } | null;
     reporter: UserSummary | null;
     labels: string[];
     story_points: number | null;
@@ -206,10 +208,19 @@ export interface ActivityEntry {
     created_at: string;
 }
 
+export interface MentionGroup {
+    name: string;
+    handle: string;
+    people: number;
+    team: boolean;
+}
+
 export interface IssueOptions {
     /** The project's statuses in board order. */
     statuses: { name: string; category: StatusCategory; color: string | null }[];
     members: { name: string; email: string }[];
+    /** The workspace's groups for the @ list; `team`: on this project, so the Team picker offers it. */
+    groups: MentionGroup[];
     labels: Label[];
     types: string[];
     priorities: string[];

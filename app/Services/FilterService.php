@@ -11,6 +11,7 @@ use App\Enums\StatusCategory;
 use App\Models\Activity;
 use App\Models\Agent;
 use App\Models\Comment;
+use App\Models\Group;
 use App\Models\Issue;
 use App\Models\IssueLink;
 use App\Models\IssueWatcher;
@@ -35,7 +36,7 @@ class FilterService
     /** Every field, in canonical order (4-R2). */
     public const FIELDS = [
         'project', 'type', 'status', 'category', 'resolution', 'priority', 'label',
-        'assignee', 'reporter', 'watcher', 'mentioned',
+        'assignee', 'reporter', 'watcher', 'mentioned', 'group',
         'created', 'updated', 'resolved', 'due', 'start', 'overdue',
         'sprint', 'parent', 'epic', 'estimate',
         'blocked', 'blocked_by', 'predecessors_open', 'linked_to',
@@ -134,7 +135,13 @@ class FilterService
             ->when(($f['watching'] ?? null) === false, fn ($q) => $q->whereNotIn('issues.id', IssueWatcher::where('user_id', $viewer->id)->select('issue_id')))
             // A mention in a deleted comment doesn't count.
             ->when($f['mentioned'] ?? null, fn ($q, $v) => $q->whereIn('issues.id', Mention::whereIn('mentioned_user_id', $ids($v))
-                ->where(fn ($m) => $m->whereNull('comment_id')->orWhereIn('comment_id', Comment::select('id')))->select('issue_id')));
+                ->where(fn ($m) => $m->whereNull('comment_id')->orWhereIn('comment_id', Comment::select('id')))->select('issue_id')))
+            // 5-D4: the team is one of these groups, or the assignee is in one. Groups of the current workspace only.
+            ->when($f['group'] ?? null, function ($q, $v) {
+                $groups = Group::where('workspace_id', app(CurrentWorkspace::class)->id() ?? 0)->whereIn('name', $v)->select('id');
+                $q->where(fn ($w) => $w->whereIn('issues.group_id', $groups)
+                    ->orWhereIn('issues.assignee_id', DB::table('group_user')->whereIn('group_id', $groups)->select('user_id')));
+            });
 
         foreach (self::DATES as $field => $column) {
             $query->when($f[$field] ?? null, fn ($q, $range) => $q
@@ -220,6 +227,7 @@ class FilterService
                 'reporter' => $list('Member email or "me".'),
                 'watcher' => $list('Member email or "me".'),
                 'mentioned' => $list('Member email or "me": mentioned in the description or a comment.'),
+                'group' => $list('Group name: the issue\'s team is that group, or its assignee is in it.'),
                 'created' => $range('Created between.'),
                 'updated' => $range('Last updated between.'),
                 'resolved' => $range('Resolved between.'),
@@ -270,6 +278,7 @@ class FilterService
             'sprints' => Sprint::whereIn('project_id', $ids)->where('state', '!=', SprintState::Completed)->distinct()->orderBy('name')->limit($limit)->pluck('name')->all(),
             'members' => User::whereIn('id', DB::table('project_user')->whereIn('project_id', $ids)->select('user_id'))->orderBy('name')->limit($limit)->get(['name', 'email'])
                 ->map(fn ($u) => ['name' => $u->name, 'email' => $u->email])->all(),
+            'groups' => Group::where('workspace_id', $project?->workspace_id ?? app(CurrentWorkspace::class)->id() ?? 0)->orderBy('name')->limit($limit)->pluck('name')->unique()->values()->all(),
             'agents' => $agents->map(fn ($a) => ['value' => $a->name, 'label' => $a->name.' · '.explode(' ', $a->owner->name)[0].'’s agent'])->all(),
         ];
     }
@@ -283,7 +292,7 @@ class FilterService
         return [
             'project' => 'a project key', 'type' => IssueType::values(), 'status' => 'a status name', 'category' => StatusCategory::values(),
             'resolution' => Resolution::values(), 'priority' => IssuePriority::values(), 'label' => 'a label name',
-            'assignee' => 'an email, me or unassigned', 'reporter' => $person, 'watcher' => $person, 'mentioned' => $person,
+            'assignee' => 'an email, me or unassigned', 'reporter' => $person, 'watcher' => $person, 'mentioned' => $person, 'group' => 'a group name',
             'sprint' => 'current, open, backlog or a sprint name', 'parent' => $key, 'epic' => $key, 'blocked_by' => $key, 'linked_to' => $key,
             'via' => self::VIA, 'by_agent' => 'an agent name',
         ];
