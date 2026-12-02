@@ -19,6 +19,7 @@ class ProjectExportController extends Controller
         abort_if($request->attributes->has('support_session'), 403);
         Gate::authorize('export', $project);
         $user = $request->user();
+        // `issues`: how many there were when the export started (the file is not a snapshot).
         $audit->log('project.exported', $project, ['key' => $project->key, 'issues' => $project->issues()->count()]);
 
         // shortcut: headers (200) go out before the body, so a failure mid-stream leaves a truncated file the JSON parser rejects;

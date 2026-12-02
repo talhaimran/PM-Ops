@@ -54,6 +54,9 @@ class ProjectExportService
         $deactivated = DB::table('workspace_user')->where('workspace_id', $project->workspace_id)->whereNotNull('deactivated_at')->pluck('user_id')->flip();
 
         return [
+            // shortcut: not a point-in-time snapshot (issues are read batch by batch, so an edit made during a long export can land
+            // between batches, and the audit row counts issues when it started); a queued snapshot export in spec 10 Deferred fixes it.
+            'exported_at' => now()->toIso8601String(),
             'project' => [
                 'key' => $project->key, 'name' => $project->name, 'description' => $project->description,
                 'agent_instructions' => $project->agentSettings?->instructions, 'category' => $project->category?->name,

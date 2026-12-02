@@ -80,9 +80,12 @@ test('the export has every part of the project and of an issue (5-R18)', functio
     [$agent] = makeAgent($this->sam);
     Comment::create(['issue_id' => $one->id, 'user_id' => $this->sam->id, 'agent_id' => $agent->id, 'body' => 'Agent note']);
 
+    $this->freezeSecond();
     $data = exportJson(exportAs($this, $this->pat));
 
-    expect(array_keys($data))->toBe(['project', 'columns', 'labels', 'groups', 'members', 'sprints', 'issues'])
+    // PR 70 review: not a snapshot, so the file says when it was started.
+    expect(array_keys($data))->toBe(['exported_at', 'project', 'columns', 'labels', 'groups', 'members', 'sprints', 'issues'])
+        ->and($data['exported_at'])->toBe(now()->toIso8601String())
         ->and($data['project'])->toMatchArray(['key' => 'WEB', 'name' => 'Website', 'description' => 'The site', 'agent_instructions' => 'Be brief', 'category' => null, 'archived_at' => null])
         ->and($data['columns'][0]['name'])->toBe('To Do')
         ->and($data['columns'][0]['statuses'][0])->toMatchArray(['name' => 'To Do', 'category' => 'to_do'])
