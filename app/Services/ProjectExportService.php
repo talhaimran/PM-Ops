@@ -39,7 +39,7 @@ class ProjectExportService
         $first = true;
         $query = $project->issues()->with(['status', 'assignee', 'group', 'reporter', 'labels', 'epic', 'parent', 'sprint']);
         foreach ($query->lazyById($chunk)->chunk($chunk) as $issues) {
-            foreach ($this->issues($project, $viewer, $issues->collect()->values(), $statuses, $sprints) as $issue) {
+            foreach ($this->issues($project, $viewer, $issues->collect(), $statuses, $sprints) as $issue) {
                 yield ($first ? '' : ',').json_encode($issue, self::FLAGS);
                 $first = false;
             }

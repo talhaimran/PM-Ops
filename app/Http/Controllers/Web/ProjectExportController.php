@@ -21,6 +21,8 @@ class ProjectExportController extends Controller
         $user = $request->user();
         $audit->log('project.exported', $project, ['key' => $project->key, 'issues' => $project->issues()->count()]);
 
+        // shortcut: headers (200) go out before the body, so a failure mid-stream leaves a truncated file the JSON parser rejects;
+        // build the file in a queued job and offer it when done if projects grow past what one request streams reliably.
         return response()->streamDownload(function () use ($export, $project, $user) {
             foreach ($export->stream($project, $user) as $part) {
                 echo $part;

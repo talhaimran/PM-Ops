@@ -232,8 +232,14 @@ test('review focus 5: 1,500 issues stream in chunks without loading them all', f
     $service = app(ProjectExportService::class);
     $this->actingAs($this->pat);
 
-    $peak = function (int $chunk) use ($service) {
+    // Per run: issue pages read (the lazyById selects, the only issue queries with a limit), issues written, peak growth.
+    $pages = 0;
+    DB::listen(function ($q) use (&$pages) {
+        $pages += (int) (str_starts_with($q->sql, 'select * from `issues`') && str_contains($q->sql, ' limit '));
+    });
+    $run = function (int $chunk) use ($service, &$pages) {
         config(['pm.export_chunk' => $chunk]);
+        $pages = 0;
         gc_collect_cycles();
         $before = memory_get_usage();
         memory_reset_peak_usage();
@@ -241,14 +247,37 @@ test('review focus 5: 1,500 issues stream in chunks without loading them all', f
         foreach ($service->stream($this->web->fresh(), $this->pat) as $part) {
             $issues += substr_count($part, '"key":"WEB-');
         }
+        $peak = memory_get_peak_usage() - $before;
 
-        return [memory_get_peak_usage() - $before, $issues];
+        return [$pages, $issues, $peak];
     };
 
-    [$all, $count] = $peak(1500);
-    [$chunked, $countChunked] = $peak(100);
+    [$pages100, $issues100, $peak100] = $run(100);
+    [$pages500, $issues500] = $run(500);
 
-    expect($count)->toBe(1500)->and($countChunked)->toBe(1500)
-        // A fifth of loading everything at once, so it grows with the chunk, not the project.
-        ->and($chunked)->toBeLessThan(intdiv($all, 5));
+    // 15 full pages and the empty one that ends it; reading grows with the chunk, not the project.
+    expect([$pages100, $issues100])->toBe([16, 1500])
+        ->and([$pages500, $issues500])->toBe([4, 1500])
+        // Loose: a chunk of 100 measured about 1 MB here; all 1,500 at once about 17 MB.
+        ->and($peak100)->toBeLessThan(8 * 1024 * 1024);
+});
+
+test('an export in an archived workspace still needs a sign-in method the workspace allows (spec 7.0f)', function () {
+    makeIssue($this->web, $this->pat, ['title' => 'One']);
+    $this->ws->forceFill(['archived_at' => now(), 'settings' => [...$this->ws->settings ?? [], 'sign_in_methods' => ['google']]])->save();
+
+    $response = $this->actingAs($this->owner)->withSession(['auth.method' => 'password'])->get(w('/projects/WEB/export.json'));
+
+    $response->assertForbidden()->assertInertia(fn (Assert $page) => $page->component('Workspaces/NoAccess'));
+    expect($response->headers->get('Content-Disposition'))->toBeNull()
+        ->and(AuditLog::where('action', 'project.exported')->exists())->toBeFalse();
+});
+
+test('the export ignores ?fields=: every issue field is always there', function () {
+    makeIssue($this->web, $this->pat, ['title' => 'One']);
+
+    $this->actingAs($this->pat);
+    $issue = json_decode($this->get(w('/projects/WEB/export.json?fields=title'))->streamedContent(), true)['issues'][0];
+
+    expect($issue)->toHaveKeys(['key', 'title', 'description', 'status', 'assignee', 'labels', 'comments', 'activity', 'links']);
 });
