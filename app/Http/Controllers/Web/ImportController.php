@@ -29,7 +29,7 @@ class ImportController extends Controller
 
         return Inertia::render('Projects/Import', [
             'project' => (new ProjectResource($project))->resolve(),
-            'upload' => $this->import->pending($project),
+            'upload' => $this->import->pending($project, $request->user()),
             'preview' => $request->session()->get('import_preview'),
             'limits' => ['rows' => (int) config('pm.import_rows'), 'mb' => round(config('pm.import_kb') / 1024, 1)],
         ]);
@@ -38,7 +38,7 @@ class ImportController extends Controller
     public function upload(UploadCsvRequest $request, Project $project): RedirectResponse
     {
         Gate::authorize('contribute', $project);
-        $this->import->read($project, $request->file('file'));
+        $this->import->read($project, $request->user(), $request->file('file'));
 
         return redirect()->route('projects.import', $project->key);
     }
@@ -47,7 +47,7 @@ class ImportController extends Controller
     {
         Gate::authorize('contribute', $project);
         $mapping = $request->validated('mapping');
-        $preview = $this->import->preview($project, $mapping);
+        $preview = $this->import->preview($project, $request->user(), $mapping);
         // Flashed for one page view: every error, the first SHOWN rows with descriptions shortened (the page shows their start).
         $items = array_map(fn ($item) => isset($item['description']) ? [...$item, 'description' => Str::limit($item['description'], 80)] : $item, array_slice($preview['items'], 0, self::SHOWN));
 

@@ -6,14 +6,16 @@ use App\Http\Requests\Issues\StoreIssueRequest;
 use App\Models\Project;
 use App\Models\User;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Spec 7.15 CSV import (5-D7, 5-R17), web and people only: read() keeps the upload in the person's session (never on disk or
- * in a log), preview() checks every row the way create_issue does, import() creates them all through
+ * Spec 7.15 CSV import (5-D7, 5-R17), web and people only: read() keeps the upload in the cache for 30 minutes, per person
+ * and project (owner-approved change to 5-R17: not the session, which the database driver rewrites on every request; never
+ * on disk or in a log), preview() checks every row the way create_issue does, import() creates them all through
  * IssueService::createMany in one transaction, or nothing. The reporter is always the importer; keys are assigned.
  */
 class CsvImportService
@@ -35,39 +37,36 @@ class CsvImportService
         'parent' => ['parent'],
     ];
 
-    private const SESSION = 'import';
-
     /** Columns one file may have: the mapping page lists each in 13 selects. */
     private const MAX_COLUMNS = 100;
 
     public function __construct(private IssueService $issues, private LabelService $labels, private AuditLogger $audit) {}
 
     /**
-     * Check the upload and keep it in the session for $project, replacing any earlier one.
+     * Check the upload and keep it for $user and $project, replacing any earlier one.
      *
      * @return array{headers: list<string>, sample: list<list<string>>, rows: int}
      */
-    public function read(Project $project, UploadedFile $file): array
+    public function read(Project $project, User $user, UploadedFile $file): array
     {
         $csv = (string) file_get_contents($file->getRealPath());
         $csv = str_starts_with($csv, "\u{FEFF}") ? substr($csv, 3) : $csv;
-        session()->forget(self::SESSION);
+        Cache::forget($this->key($project, $user));
         // A NUL byte means UTF-16 (or binary) even when every byte is otherwise valid UTF-8.
         if (! mb_check_encoding($csv, 'UTF-8') || str_contains($csv, "\0")) {
             throw ValidationException::withMessages(['file' => 'Save the file as CSV UTF-8 and upload it again.']);
         }
         [$headers, $rows] = $this->parse($csv);
         // `id` binds a preview to this upload: Import refuses another file (one uploaded after the preview, in another tab).
-        session()->put(self::SESSION, ['project' => $project->id, 'id' => hash('sha256', $csv), 'name' => Str::limit($file->getClientOriginalName(), 200), 'csv' => $csv]);
+        Cache::put($this->key($project, $user), ['id' => hash('sha256', $csv), 'name' => Str::limit($file->getClientOriginalName(), 200), 'rows' => count($rows), 'csv' => $csv], now()->addMinutes(30));
 
         return ['headers' => $headers, 'sample' => array_slice($rows, 0, 5), 'rows' => count($rows)];
     }
 
     /** The upload waiting for $project (its name, read() result and a mapping suggested by header name), or null. */
-    public function pending(Project $project): ?array
+    public function pending(Project $project, User $user): ?array
     {
-        $upload = session(self::SESSION);
-        if (($upload['project'] ?? null) !== $project->id) {
+        if (! $upload = Cache::get($this->key($project, $user))) {
             return null;
         }
         [$headers, $rows] = $this->parse($upload['csv']);
@@ -83,9 +82,9 @@ class CsvImportService
      *
      * @return array{items: list<array>, errors: list<array{row: int, message: string}>, labels: list<string>, upload: string}
      */
-    public function preview(Project $project, array $mapping): array
+    public function preview(Project $project, User $user, array $mapping): array
     {
-        $upload = $this->upload($project);
+        $upload = $this->upload($project, $user);
         [$headers, $rows] = $this->parse($upload['csv']);
         foreach ($mapping as $field => $column) {
             if ($column !== null && $column >= count($headers)) {
@@ -125,12 +124,12 @@ class CsvImportService
      */
     public function import(Project $project, User $actor, array $mapping, string $previewed): int
     {
-        $upload = $this->upload($project);
+        $upload = $this->upload($project, $actor);
         if (! hash_equals($upload['id'], $previewed)) {
             throw ValidationException::withMessages(['file' => 'The file changed since the preview. Preview it again.']);
         }
         $name = $upload['name'];
-        $preview = $this->preview($project, $mapping);
+        $preview = $this->preview($project, $actor, $mapping);
         if ($errors = $preview['errors']) {
             throw $this->refused(count(array_unique(array_column($errors, 'row'))), $errors[0]['row'], $errors[0]['message']);
         }
@@ -158,7 +157,7 @@ class CsvImportService
 
             return $count;
         });
-        session()->forget(self::SESSION);
+        Cache::forget($this->key($project, $actor));
 
         return $count;
     }
@@ -168,15 +167,15 @@ class CsvImportService
         return ValidationException::withMessages(['rows' => ($rows === 1 ? '1 row has' : "{$rows} rows have")." errors, so nothing was imported. Row {$row}: {$message}"]);
     }
 
-    /** @return array{project: int, id: string, name: string, csv: string} */
-    private function upload(Project $project): array
+    /** @return array{id: string, name: string, rows: int, csv: string} */
+    private function upload(Project $project, User $user): array
     {
-        $upload = session(self::SESSION);
-        if (($upload['project'] ?? null) !== $project->id) {
-            throw ValidationException::withMessages(['file' => 'Upload a CSV file first.']);
-        }
+        return Cache::get($this->key($project, $user)) ?? throw ValidationException::withMessages(['file' => 'Upload a CSV file first.']);
+    }
 
-        return $upload;
+    private function key(Project $project, User $user): string
+    {
+        return "pm:import:{$project->workspace_id}:{$user->id}:{$project->id}";
     }
 
     /**

@@ -6,11 +6,14 @@ use App\Enums\ProjectRole;
 use App\Models\AuditLog;
 use App\Models\Issue;
 use App\Models\Label;
+use App\Models\Project;
 use App\Models\User;
+use App\Services\CurrentWorkspace;
 use App\Services\GroupService;
 use App\Services\ProjectService;
 use App\Services\WorkspaceMemberService;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -63,7 +66,15 @@ function csvPreview($t, array $mapping = CSV_MAPPING, ?User $as = null)
 function csvImport($t, array $mapping = CSV_MAPPING, ?User $as = null, ?string $upload = null)
 {
     return $t->actingAs($as ?? $t->sam)->from(w('/projects/WEB/import'))
-        ->post(w('/projects/WEB/import'), ['mapping' => $mapping, 'upload' => $upload ?? session('import')['id'] ?? str_repeat('0', 64)]);
+        ->post(w('/projects/WEB/import'), ['mapping' => $mapping, 'upload' => $upload ?? csvPending($as ?? $t->sam)['id'] ?? str_repeat('0', 64)]);
+}
+
+/** The upload waiting in the cache for $user and the project (owner-approved change to 5-R17: cache, not session). */
+function csvPending(User $user, string $key = 'WEB'): ?array
+{
+    $project = Project::where('workspace_id', app(CurrentWorkspace::class)->id())->where('key', $key)->sole();
+
+    return Cache::get("pm:import:{$project->workspace_id}:{$user->id}:{$project->id}");
 }
 
 function csvLine(string $title, string $status = '', string $labels = ''): array
@@ -125,7 +136,7 @@ test('every field maps through the shared input shape; all good imports N issues
     expect($audit->target_id)->toBe($this->web->id)->and($audit->actor_user_id)->toBe($this->sam->id)
         ->and($audit->metadata)->toEqual(['count' => 3, 'file' => 'issues.csv']);
     // The session copy is gone: a second Import has nothing to import.
-    expect(session('import'))->toBeNull();
+    expect(csvPending($this->sam))->toBeNull();
     csvImport($this)->assertSessionHasErrors(['file' => 'Upload a CSV file first.']);
     expect(Issue::count())->toBe(5);
 });
@@ -185,7 +196,7 @@ test('Review Focus 4: a formula cell is imported as text and the CSV export give
 test('Review Focus 4: a big, long, empty, Latin-1 or duplicated-header file is refused at upload and nothing is kept', function (string $content, string $message) {
     csvUpload($this, $content)->assertSessionHasErrors(['file' => $message]);
 
-    expect(session('import'))->toBeNull();
+    expect(csvPending($this->sam))->toBeNull();
     csvPreview($this, ['title' => 0])->assertSessionHasErrors(['file' => 'Upload a CSV file first.']);
     expect(Issue::count())->toBe(2);
 })->with([
@@ -200,7 +211,7 @@ test('Review Focus 4: a big, long, empty, Latin-1 or duplicated-header file is r
 
 test('a file that is not .csv is refused', function () {
     csvUpload($this, "Title\nx\n", name: 'issues.xlsx')->assertSessionHasErrors('file');
-    expect(session('import'))->toBeNull();
+    expect(csvPending($this->sam))->toBeNull();
 });
 
 test('the mapping needs a title column and columns that exist; unknown fields are refused', function () {
@@ -216,7 +227,7 @@ test('a Viewer, an archived project and an agent token never reach the import', 
     $csv = csvRows([['A', '', '', '', '', '', '', '', '', '', '', '', '']]);
     $this->actingAs($this->vic)->get(w('/projects/WEB/import'))->assertForbidden();
     csvUpload($this, $csv, $this->vic)->assertForbidden();
-    expect(session('import'))->toBeNull();
+    expect(csvPending($this->vic))->toBeNull();
 
     csvUpload($this, $csv)->assertSessionHasNoErrors();
     csvPreview($this, as: $this->vic)->assertForbidden();
@@ -243,7 +254,7 @@ test('an upload for one project is not offered or imported in another', function
     csvUpload($this, csvRows([['A', '', '', '', '', '', '', '', '', '', '', '', '']]), $this->owner);
 
     $this->actingAs($this->owner)->get(w('/projects/OPS/import'))->assertOk()->assertInertia(fn (Assert $p) => $p->where('upload', null));
-    $this->actingAs($this->owner)->from(w('/projects/OPS/import'))->post(w('/projects/OPS/import'), ['mapping' => ['title' => 0], 'upload' => session('import')['id']])
+    $this->actingAs($this->owner)->from(w('/projects/OPS/import'))->post(w('/projects/OPS/import'), ['mapping' => ['title' => 0], 'upload' => csvPending($this->owner)['id']])
         ->assertSessionHasErrors(['file' => 'Upload a CSV file first.']);
     expect(Issue::count())->toBe(2);
 });
@@ -260,7 +271,7 @@ test('fix 1: more new labels than pm.import_new_labels refuses the preview and t
 test('fix 2: a header row with more than 100 columns is refused at upload', function () {
     csvUpload($this, implode(',', array_map(fn ($i) => "c{$i}", range(1, 101)))."\n".str_repeat(',', 100)."x\n")
         ->assertSessionHasErrors(['file' => 'The file has 101 columns; an import reads at most 100. Remove the columns you don\'t need.']);
-    expect(session('import'))->toBeNull();
+    expect(csvPending($this->sam))->toBeNull();
 
     csvUpload($this, implode(',', array_map(fn ($i) => "c{$i}", range(1, 100)))."\nx\n")->assertSessionHasNoErrors();
 });
@@ -269,7 +280,7 @@ test('fix 3: Import refuses a file uploaded after the preview it was sent with',
     csvUpload($this, csvRows([csvLine('Previewed')]));
     csvPreview($this)->assertSessionHasNoErrors();
     $previewed = session('import_preview')['upload'];
-    expect($previewed)->toBe(session('import')['id']);
+    expect($previewed)->toBe(csvPending($this->sam)['id']);
 
     csvUpload($this, csvRows([csvLine('Swapped in'), csvLine('Never previewed')]));
     csvImport($this, upload: $previewed)->assertSessionHasErrors(['file' => 'The file changed since the preview. Preview it again.']);
@@ -315,4 +326,24 @@ test('fix 7: the preview page carries the first 100 rows and the total, and ever
     $preview = session('import_preview');
     expect($preview['items'])->toHaveCount(100)->and($preview['total'])->toBe(150)
         ->and($preview['errors'])->toBe([['row' => 150, 'message' => 'Unknown status "Nope". Valid statuses for WEB: To Do, In Progress, In Review, Done.']]);
+});
+
+test('fix 2: the upload waits in the cache, not the session, keyed per person and project, for 30 minutes', function () {
+    csvUpload($this, csvRows([csvLine('CACHE-ONLY-MARKER')]))->assertSessionHasNoErrors();
+
+    expect(json_encode(session()->all()))->not->toContain('CACHE-ONLY-MARKER')
+        ->and(csvPending($this->sam))->toMatchArray(['name' => 'issues.csv', 'rows' => 1])
+        ->and(csvPending($this->sam)['csv'])->toContain('CACHE-ONLY-MARKER');
+
+    // Olive is an Admin of WEB: she still neither sees nor imports Sam's upload.
+    $this->actingAs($this->owner)->get(w('/projects/WEB/import'))->assertOk()->assertInertia(fn (Assert $p) => $p->where('upload', null));
+    csvPreview($this, as: $this->owner)->assertSessionHasErrors(['file' => 'Upload a CSV file first.']);
+    csvImport($this, as: $this->owner, upload: csvPending($this->sam)['id'])->assertSessionHasErrors(['file' => 'Upload a CSV file first.']);
+    expect(Issue::count())->toBe(2)->and(csvPending($this->sam))->not->toBeNull();
+
+    // Expired: the same answer as never uploaded.
+    csvPreview($this)->assertSessionHasNoErrors();
+    $this->travel(31)->minutes();
+    csvImport($this, upload: session('import_preview')['upload'] ?? str_repeat('0', 64))->assertSessionHasErrors(['file' => 'Upload a CSV file first.']);
+    expect(Issue::count())->toBe(2);
 });
