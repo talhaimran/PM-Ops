@@ -60,8 +60,8 @@ class WorkspaceMemberService
     }
 
     /**
-     * Takes $member out of the workspace, every project and every group in it (5-R11), and revokes their agents there. Anyone may leave; removing
-     * someone else needs an Owner or Admin. $newAdmins (project key => email) names a new Admin for each project
+     * Takes $member (active or deactivated) out of the workspace, every project and every group in it (5-R11), and revokes their agents there.
+     * Anyone may leave; removing someone else needs an Owner or Admin. Removing someone deactivated needs no seat. $newAdmins (project key => email) names a new Admin for each project
      * $member is the only Admin of.
      *
      * @param  array<string, string>  $newAdmins
@@ -69,14 +69,14 @@ class WorkspaceMemberService
     public function remove(Workspace $workspace, User $actor, User $member, array $newAdmins = []): void
     {
         $this->entitlements->lockedAfter($workspace, $this->projectsOf($workspace, $member), function () use ($workspace, $actor, $member, $newAdmins) {
-            [$role, $keys] = $this->handOver($workspace, $actor, $member, $newAdmins);
+            [$role, $keys] = $this->handOver($workspace, $actor, $member, $newAdmins, deactivated: null);
 
             $billed = $this->usage->memberBilled($workspace, $member->email) === true;
             $member->projects()->detach($workspace->projects()->pluck('id'));
             $this->groups->leaveAll($workspace, $member);
             $this->agents->revokeAllOf($member, $workspace);
             $member->tokens()->where('workspace_id', $workspace->id)->delete();
-            $workspace->members()->detach($member->id);
+            $workspace->allMembers()->detach($member->id);
             $this->audit->log('member.removed', $member, [...array_filter(['role' => $role->value, 'new_admins' => $newAdmins ? array_intersect_key($newAdmins, array_flip($keys)) : null]), 'billed' => $billed], $workspace, $actor);
         });
     }
@@ -248,7 +248,7 @@ class WorkspaceMemberService
      *
      * @return array{0: WorkspaceRole, 1: list<string>}
      */
-    private function handOver(Workspace $workspace, User $actor, User $member, array $newAdmins): array
+    private function handOver(Workspace $workspace, User $actor, User $member, array $newAdmins, ?bool $deactivated = false): array
     {
         // Spec 7.0c: new project admins who are Viewers become billed; the member's seat (if billed) frees one.
         $newlyBilled = collect($newAdmins)->filter()->map(fn ($e) => strtolower(trim($e)))->unique()
@@ -258,7 +258,7 @@ class WorkspaceMemberService
             $this->entitlements->ensure($workspace, Entitlement::BilledUsers, $adding);
         }
 
-        $role = $this->lockAndCheck($workspace, $actor, $member, false, 'member');
+        $role = $this->lockAndCheck($workspace, $actor, $member, false, 'member', $deactivated);
         if ($role === WorkspaceRole::Owner) {
             $this->ensureAnotherOwner($workspace, $member, 'member');
         }
@@ -289,14 +289,18 @@ class WorkspaceMemberService
         return ['assignee' => [$member->email], 'category' => [StatusCategory::ToDo->value, StatusCategory::InProgress->value]];
     }
 
-    /** Locks the workspace, then checks the rules on fresh roles; returns $member's current role ($deactivated: their kept one). */
-    private function lockAndCheck(Workspace $workspace, User $actor, User $member, bool $makesOwner, string $field, bool $deactivated = false): WorkspaceRole
+    /**
+     * Locks the workspace, then checks the rules on fresh roles; returns $member's current role. $deactivated: false finds an
+     * active member, true a deactivated one (their kept role), null either.
+     */
+    private function lockAndCheck(Workspace $workspace, User $actor, User $member, bool $makesOwner, string $field, ?bool $deactivated = false): WorkspaceRole
     {
         Workspace::whereKey($workspace->id)->lockForUpdate()->first();
         $actorRole = $actor->workspaceRole($workspace);
-        $memberRole = $deactivated
-            ? WorkspaceRole::tryFrom((string) $workspace->allMembers()->wherePivotNotNull('deactivated_at')->whereKey($member->id)->value('workspace_user.role'))
-            : $member->workspaceRole($workspace);
+        $rows = $deactivated ? $workspace->allMembers()->wherePivotNotNull('deactivated_at') : $workspace->allMembers();
+        $memberRole = $deactivated === false
+            ? $member->workspaceRole($workspace)
+            : WorkspaceRole::tryFrom((string) $rows->whereKey($member->id)->value('workspace_user.role'));
 
         $deny = fn (string $message, int $status = 422) => ValidationException::withMessages([$field => $message])->status($status);
         if (! $memberRole) {

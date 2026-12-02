@@ -112,7 +112,7 @@ class WorkspaceUsage
     /**
      * @return array<string, bool> lower-case email => billed
      *
-     * shortcut: loads every member and invitation of the workspace (three queries); move to SQL if workspaces grow past a few thousand people.
+     * shortcut: loads every member and invitation of the workspace (four queries); move to SQL if workspaces grow past a few thousand people.
      */
     public function people(Workspace $workspace, bool $withInvitations = true): array
     {
@@ -129,9 +129,14 @@ class WorkspaceUsage
             return $people;
         }
 
+        // 5-D2: a deactivated person isn't counted, and their pending invitation can't be accepted (InvitationService::refusal).
+        $deactivated = $workspace->allMembers()->wherePivotNotNull('deactivated_at')->pluck('email')->map(fn ($e) => strtolower($e))->flip();
         // Only pending ones: an expired invitation can't be accepted until it is resent, which checks again.
         foreach ($workspace->invitations()->where('expires_at', '>', now())->get(['email', 'role', 'project_role']) as $invitation) {
             $email = strtolower($invitation->email);
+            if ($deactivated->has($email)) {
+                continue;
+            }
             // Accepting keeps a member's workspace role, so only the project role can make them billed.
             $wouldBe = in_array($invitation->project_role?->value, $billedProjectRoles, true)
                 || (! isset($people[$email]) && $invitation->role === WorkspaceRole::Admin);

@@ -210,6 +210,9 @@ export default function Members({
                                         >
                                             Reactivate
                                         </SecondaryButton>
+                                        <SecondaryButton className="w-24 justify-center" disabled={m.role === 'owner' && !can.manageOwners} onClick={() => ask(m, false)}>
+                                            Remove
+                                        </SecondaryButton>
                                     </>
                                 ) : (
                                     <>

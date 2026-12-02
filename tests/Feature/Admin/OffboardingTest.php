@@ -13,10 +13,13 @@ use App\Models\SupportSession;
 use App\Models\SystemEvent;
 use App\Models\User;
 use App\Models\WorkspaceInvitation;
+use App\Services\BulkEditService;
 use App\Services\CommentService;
 use App\Services\Entitlements;
 use App\Services\GroupService;
 use App\Services\InvitationService;
+use App\Services\IssueService;
+use App\Services\MembershipService;
 use App\Services\ProjectService;
 use App\Services\SupportSessionService;
 use App\Services\WorkspaceMemberService;
@@ -24,6 +27,7 @@ use App\Services\WorkspaceUsage;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use Inertia\Testing\AssertableInertia as Assert;
 use JsonSchema\Validator;
 
 // Spec 7.15 offboarding (5-D1, 5-D2, 5-R14..5-R16): deactivate signs a person out, revokes their agents and tokens,
@@ -89,6 +93,7 @@ test('review focus 1: every way back in is refused after deactivation, and their
     $remember = fn () => test()->withCookie(Auth::guard('web')->getRecallerName(), "{$this->sam->id}|{$this->sam->remember_token}|{$this->sam->password}");
     $oldRemember = $this->sam->remember_token;
     $channel = "workspace.{$this->ws->id}.project.{$this->web->id}";
+    $billed = app(WorkspaceUsage::class)->billedUsers($this->ws);
 
     // Each way in works first.
     $this->flushHeaders();
@@ -101,6 +106,8 @@ test('review focus 1: every way back in is refused after deactivation, and their
 
     offDeactivate($this, $this->sam)->assertSessionHasNoErrors()->assertRedirect();
 
+    // Fix round 1: their seat frees although an invitation for them is still pending (it can't be accepted).
+    expect(app(WorkspaceUsage::class)->billedUsers($this->ws))->toBe($billed - 1);
     expect(DB::table('sessions')->pluck('id')->all())->toBe(['olive-tab'])
         ->and($this->sam->fresh()->remember_token)->not->toBe($oldRemember);
     // The test's session store still holds the login the cookie made above: start from none, as a new visit would.
@@ -372,4 +379,80 @@ test('task 4 carry-over: a deactivated member of @qa is not told, gets no row, i
     app(CommentService::class)->add($this->issue, $this->owner, 'Again @qa');
     expect(Mention::where('mentioned_user_id', $this->sam->id)->count())->toBe(1)
         ->and(InboxItem::where('user_id', $this->sam->id)->where('event', 'mention')->count())->toBe(1);
+});
+
+test('fix 1: a deactivated Admin keeps no project managed: the last active Admin cannot leave, be demoted or lose Admin through a group', function () {
+    $api = makeProject($this->owner, 'API');
+    $ops = makeProject($this->owner, 'OPS');
+    addMember($api, $this->sam, ProjectRole::Admin);
+    addMember($api, $this->alex, ProjectRole::Admin);
+    addMember($ops, $this->sam, ProjectRole::Admin);
+    $groups = app(GroupService::class);
+    $leads = $groups->create($this->ws, $this->owner, ['name' => 'Leads', 'handle' => 'leads']);
+    $groups->addMembers($leads, $this->owner, ['alex@example.com']);
+    $groups->attach($ops, $leads, ProjectRole::Admin, $this->owner);
+    DB::table('project_user')->whereIn('project_id', [$api->id, $ops->id])->where('user_id', $this->owner->id)->delete();
+    $this->members->deactivate($this->ws, $this->owner, $this->sam);
+    $memberships = app(MembershipService::class);
+
+    expect(fn () => $memberships->remove($api, $this->alex))->toThrow(ValidationException::class, sprintf(GroupService::NO_ADMIN, 'API'))
+        ->and(fn () => $memberships->changeRole($api, $this->alex, ProjectRole::Member))->toThrow(ValidationException::class, sprintf(GroupService::NO_ADMIN, 'API'))
+        ->and(fn () => $groups->removeMember($leads, $this->owner, $this->alex))->toThrow(ValidationException::class, sprintf(GroupService::NO_ADMIN, 'OPS'));
+    expect($api->roleFor($this->alex))->toBe(ProjectRole::Admin)->and($ops->roleFor($this->alex))->toBe(ProjectRole::Admin);
+});
+
+test('fix 3: a deactivated person can be removed, with no seat needed on a full workspace', function () {
+    $groups = app(GroupService::class);
+    $qa = $groups->create($this->ws, $this->owner, ['name' => 'QA', 'handle' => 'qa']);
+    $groups->addMembers($qa, $this->owner, ['sam@example.com']);
+    app(Entitlements::class)->set($this->ws, Entitlement::BilledUsers, '3', 'override');
+    offDeactivate($this, $this->sam)->assertSessionHasNoErrors();
+    addMember($this->web, offPerson($this, 'kim'), ProjectRole::Member);
+    AuditLog::query()->toBase()->delete();
+
+    $this->actingAs($this->owner)->from(w('/settings/members'))->delete(w("/settings/members/{$this->sam->id}"))->assertSessionHasNoErrors();
+
+    expect(DB::table('workspace_user')->where('user_id', $this->sam->id)->exists())->toBeFalse()
+        ->and(DB::table('project_user')->where('user_id', $this->sam->id)->exists())->toBeFalse()
+        ->and(DB::table('group_user')->where('user_id', $this->sam->id)->exists())->toBeFalse()
+        ->and(AuditLog::where('action', 'member.removed')->sole()->metadata)->toEqual(['role' => 'member', 'billed' => false])
+        ->and(AuditLog::where('action', 'plan_limit.reached')->count())->toBe(0);
+    // The address can be invited again.
+    $this->actingAs($this->owner)->from(w('/settings/members'))->post(w('/settings/members/invitations'), ['email' => 'sam@example.com', 'role' => 'member'])
+        ->assertSessionHasNoErrors();
+});
+
+test('fix 4: new work is not assigned to a deactivated person on REST, MCP, web create and bulk; the current assignee re-sent and Undo still work', function () {
+    offDeactivate($this, $this->sam)->assertSessionHasNoErrors();
+    $refused = 'sam@example.com is deactivated in Acme. Assign one of: alex@example.com, olive@example.com.';
+    [, $token] = makeAgent($this->owner, AgentLevel::Write);
+
+    asToken($token)->postJson('/api/v1/projects/WEB/issues', ['title' => 'New', 'assignee' => 'sam@example.com'])
+        ->assertUnprocessable()->assertJsonPath('errors.assignee.0', $refused);
+    $mcp = asToken($token, ['Accept' => 'application/json, text/event-stream'])->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+        'params' => ['name' => 'create_issue', 'arguments' => ['project' => 'WEB', 'title' => 'New', 'assignee' => 'sam@example.com']]])->assertOk()->json('result');
+    expect($mcp['isError'])->toBeTrue()->and(json_encode($mcp))->toContain('is deactivated in Acme');
+
+    // WEB-1 is Sam's: sending it back unchanged with another edit works.
+    asToken($token)->patchJson('/api/v1/issues/WEB-1', ['title' => 'Renamed', 'assignee' => 'sam@example.com', 'version' => $this->issue->fresh()->version])->assertOk();
+
+    $other = makeIssue($this->web, $this->owner, ['title' => 'Unassigned']);
+    $preview = app(BulkEditService::class)->preview($this->owner, ['keys' => [$other->key]], ['assignee' => 'sam@example.com']);
+    expect($preview['items'])->toBe([])->and($preview['skipped'][0]['reason'])->toBe("sam@example.com isn't a member of WEB.");
+
+    // Undo (web only) puts them back after a reassignment.
+    $issues = app(IssueService::class);
+    $issue = $issues->update($this->issue->fresh(), $this->owner, ['assignee' => 'alex@example.com']);
+    expect(fn () => $issues->update($issue->fresh(), $this->owner, ['assignee' => 'sam@example.com']))->toThrow(ValidationException::class, $refused);
+    $issues->update($issue->fresh(), $this->owner, ['assignee' => 'sam@example.com', 'version' => $issue->fresh()->version], 'undid');
+    expect($this->issue->fresh()->assignee_id)->toBe($this->sam->id);
+});
+
+test('fix 5: the no-access page tells a deactivated person an admin can reactivate them', function () {
+    offDeactivate($this, $this->sam)->assertSessionHasNoErrors();
+
+    $this->flushHeaders();
+    app('auth')->forgetGuards();
+    $this->actingAs($this->sam->fresh())->get('/workspaces/no-access')->assertOk()
+        ->assertInertia(fn (Assert $page) => $page->where('message', 'Your access to Acme was deactivated. Ask an Owner or Admin to reactivate you.')->etc());
 });

@@ -223,7 +223,8 @@ class GroupService
      */
     public function keepingAdmins(array $projectIds, string $field, Closure $write): mixed
     {
-        $admins = fn () => DB::table('project_user')->whereIn('project_id', $projectIds)->where('role', ProjectRole::Admin->value);
+        // 5-D1: a deactivated Admin manages nothing, so they don't keep a project managed.
+        $admins = fn () => DB::table('project_user')->whereIn('project_id', $projectIds)->where('role', ProjectRole::Admin->value)->whereNotExists(Project::deactivatedRow());
         // Locked, so two changes removing different Admins can't both pass.
         $before = $admins()->lockForUpdate()->pluck('project_id')->unique();
         $result = $write();
@@ -263,7 +264,7 @@ class GroupService
     /** change()'s work under its locks: the write, the role sync, the last-Admin and billed-seat checks, and the audit. */
     private function recompute(Group $group, EloquentCollection $projects, User $actor, string $field, Closure $write, Workspace $workspace): void
     {
-        // Only with a billed limit: counting people with pending invitations takes three more queries.
+        // Only with a billed limit: counting people with pending invitations takes more queries.
         $limited = $this->entitlements->get($workspace, Entitlement::BilledUsers) !== null;
         $counted = $limited ? $this->usage->people($workspace) : [];
         $before = $this->usage->people($workspace, withInvitations: false);

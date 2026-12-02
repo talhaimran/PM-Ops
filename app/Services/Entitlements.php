@@ -75,7 +75,7 @@ class Entitlements
      */
     public function ensure(Workspace $workspace, Entitlement $key, int $adding = 1): void
     {
-        // Only count when there is a limit: counting people takes three queries.
+        // Only count when there is a limit: counting people takes four queries.
         if ($this->get($workspace, $key) !== null) {
             $this->ensureCount($workspace, $key, $this->usage->current($workspace, $key), $adding);
         }

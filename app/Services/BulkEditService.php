@@ -317,7 +317,8 @@ class BulkEditService
         if ($missing = $labels->first(fn ($n) => ! $have->contains(Str::lower(trim($n))))) {
             return ["{$project->key} has no label \"{$missing}\".", null];
         }
-        if (isset($changes['assignee']) && ! $project->members()->where('email', strtolower(trim($changes['assignee'])))->exists()) {
+        // 5-R14: someone deactivated takes no new work (the batch Undo goes through IssueService, which lets it put them back).
+        if (isset($changes['assignee']) && ! $project->activeMembers()->where('email', strtolower(trim($changes['assignee'])))->exists()) {
             return ["{$changes['assignee']} isn't a member of {$project->key}.", null];
         }
         if (isset($changes['group'])) {

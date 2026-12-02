@@ -226,7 +226,7 @@ class IssueService
             $before = $this->snapshot($issue);
             [$fromStatus, $fromSprint] = [$issue->status, $issue->sprint];
             $wasDone = $issue->status->isDone();
-            [$attributes, $labelIds, $status] = $this->resolveInput($issue->project, $data, $issue);
+            [$attributes, $labelIds, $status] = $this->resolveInput($issue->project, $data, $issue, restoring: $action === 'undid');
             [$resolution, $original] = $this->resolution($issue->project, $issue, $status, $data, $actor);
             $this->checkDates($attributes, $issue);
             if ($action === 'updated' && $status && empty($data['confirm']) && $warnings = $this->links->warnings($issue, $status, $actor)) {
@@ -652,7 +652,7 @@ class IssueService
      *
      * @return array{0: array<string, mixed>, 1: ?list<int>, 2: ?Status} the status when `status` was given
      */
-    private function resolveInput(Project $project, array $data, ?Issue $issue): array
+    private function resolveInput(Project $project, array $data, ?Issue $issue, bool $restoring = false): array
     {
         $attributes = collect($data)->only(['title', 'description', 'story_points', 'due_date', 'start_date'])->all();
         $labelIds = $status = null;
@@ -668,7 +668,7 @@ class IssueService
             $attributes['status_id'] = $status->id;
         }
         if (array_key_exists('assignee', $data)) {
-            $attributes['assignee_id'] = $data['assignee'] === null ? null : $this->resolveAssigneeId($project, $data['assignee']);
+            $attributes['assignee_id'] = $data['assignee'] === null ? null : $this->resolveAssigneeId($project, $data['assignee'], $issue?->assignee_id, $restoring);
         }
         if (array_key_exists('group', $data)) {
             $attributes['group_id'] = $data['group'] === null ? null : $this->resolveTeamId($project, $data['group'], $issue?->group);
@@ -836,18 +836,21 @@ class IssueService
         return $sprint->id;
     }
 
-    private function resolveAssigneeId(Project $project, string $email): int
+    /**
+     * 5-R14: someone deactivated in the workspace takes no new work; their issue's current assignee re-sent unchanged, and an
+     * Undo ($restoring) putting them back, still resolve. The error lists active members only.
+     */
+    private function resolveAssigneeId(Project $project, string $email, ?int $current = null, bool $restoring = false): int
     {
         $id = $project->members()->where('email', strtolower(trim($email)))->value('users.id');
-
-        if (! $id) {
-            $emails = $project->members()->orderBy('email')->limit(50)->pluck('email')->implode(', ');
-            throw ValidationException::withMessages([
-                'assignee' => "{$email} is not a member of {$project->key}. Assign one of: {$emails}.",
-            ]);
+        if ($id && ($restoring || $id === $current || $project->activeMembers()->whereKey($id)->exists())) {
+            return $id;
         }
 
-        return $id;
+        $emails = $project->activeMembers()->orderBy('email')->limit(50)->pluck('email')->implode(', ');
+        $why = $id ? "is deactivated in {$project->loadMissing('workspace')->workspace->name}" : "is not a member of {$project->key}";
+
+        throw ValidationException::withMessages(['assignee' => "{$email} {$why}. Assign one of: {$emails}."]);
     }
 
     /**

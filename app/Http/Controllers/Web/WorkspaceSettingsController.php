@@ -234,7 +234,8 @@ class WorkspaceSettingsController extends Controller
     {
         $workspace = $this->current->get();
         Gate::authorize('manageMembers', $workspace);
-        $this->members->remove($workspace, $request->user(), $this->member($workspace, $user), array_change_key_case($request->validated('new_admins') ?? [], CASE_UPPER));
+        // A deactivated person can be removed too (no seat needed).
+        $this->members->remove($workspace, $request->user(), $this->member($workspace, $user, deactivated: null), array_change_key_case($request->validated('new_admins') ?? [], CASE_UPPER));
 
         return back();
     }
@@ -284,8 +285,15 @@ class WorkspaceSettingsController extends Controller
         ]) : $back;
     }
 
-    private function member(Workspace $workspace, int $id, bool $deactivated = false): User
+    /** $deactivated: false an active member, true a deactivated one, null either. */
+    private function member(Workspace $workspace, int $id, ?bool $deactivated = false): User
     {
-        return ($deactivated ? $workspace->allMembers()->wherePivotNotNull('deactivated_at') : $workspace->members())->findOrFail($id);
+        $members = match ($deactivated) {
+            false => $workspace->members(),
+            true => $workspace->allMembers()->wherePivotNotNull('deactivated_at'),
+            null => $workspace->allMembers(),
+        };
+
+        return $members->findOrFail($id);
     }
 }
