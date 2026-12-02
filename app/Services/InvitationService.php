@@ -32,6 +32,8 @@ class InvitationService
 
     public const REPLACED = 'This invitation was replaced by a newer one. Use the link in the latest email.';
 
+    public const DEACTIVATED = 'Your access to this workspace was deactivated. Ask an Owner or Admin to reactivate you.';
+
     /** A project invitation is a Member invitation to the project's workspace. */
     public function invite(Workspace $workspace, User $inviter, string $email, WorkspaceRole $role, ?Project $project = null, ?ProjectRole $projectRole = null): WorkspaceInvitation
     {
@@ -39,6 +41,10 @@ class InvitationService
 
         if ($role === WorkspaceRole::Owner) {
             throw ValidationException::withMessages(['role' => 'Invite as Admin or Member. Make someone an Owner from Members once they have joined.']);
+        }
+        // 5-R14: their roles are kept for Reactivate; an invitation would make a second membership.
+        if ($workspace->hasDeactivated($email)) {
+            throw ValidationException::withMessages(['email' => "{$email} is already a deactivated member of {$workspace->name}. Reactivate them in Members instead."]);
         }
         if ($project?->members()->where('email', $email)->exists()) {
             throw ValidationException::withMessages([
@@ -142,6 +148,8 @@ class InvitationService
             // 3-R16/3-R17: joining adds a member, so a suspended or archived workspace refuses it like any write.
             ! $invitation->workspace->isWritable() => EnsureWorkspaceWritable::refusal($invitation->workspace)['message'],
             $user && strtolower($user->email) !== $invitation->email => self::OTHER_EMAIL,
+            // 5-R14: an invitation sent before they were deactivated doesn't bring them back.
+            $user && $invitation->workspace->hasDeactivated($user->email) => self::DEACTIVATED,
             default => null,
         };
     }

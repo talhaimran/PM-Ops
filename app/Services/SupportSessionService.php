@@ -49,7 +49,7 @@ class SupportSessionService
     {
         return DB::transaction(function () use ($token) {
             $session = SupportSession::with(['workspace', 'target'])->where('token_hash', hash('sha256', $token))->lockForUpdate()->first();
-            abort_unless($session && ! $session->used_at && $session->url_expires_at->isFuture() && $session->ends_at->isFuture()
+            abort_unless($session && ! $session->used_at && ! $session->ended_at && $session->url_expires_at->isFuture() && $session->ends_at->isFuture()
                 && $session->target->workspaceRole($session->workspace), 404);
             $session->forceFill(['used_at' => now()])->save();
 

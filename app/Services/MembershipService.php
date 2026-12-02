@@ -119,7 +119,9 @@ class MembershipService
         return $user->projects()
             ->when($workspace, fn ($q) => $q->where('projects.workspace_id', $workspace->id))
             ->wherePivot('role', ProjectRole::Admin->value)
-            ->withCount(['members as admin_count' => fn ($q) => $q->where('project_user.role', ProjectRole::Admin->value)])
+            // 5-D1: a deactivated Admin doesn't manage the project (nor is $user the only one while deactivated there).
+            ->whereNotExists(Project::deactivatedRow())
+            ->withCount(['activeMembers as admin_count' => fn ($q) => $q->where('project_user.role', ProjectRole::Admin->value)])
             ->orderBy('key')
             ->get()
             ->where('admin_count', 1)

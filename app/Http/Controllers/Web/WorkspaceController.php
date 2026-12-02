@@ -48,9 +48,12 @@ class WorkspaceController extends Controller
         }
 
         return Inertia::render('Workspaces/NoAccess', [
-            'message' => $left
-                ? "You are no longer a member of {$left->name}. Ask an admin to invite you again."
-                : 'You are not a member of any workspace yet. Ask an admin to invite you.',
+            'message' => match (true) {
+                // 5-R14: an invitation would be refused; Reactivate brings them back.
+                (bool) $left?->hasDeactivated($user->email) => "Your access to {$left->name} was deactivated. Ask an Owner or Admin to reactivate you.",
+                (bool) $left => "You are no longer a member of {$left->name}. Ask an admin to invite you again.",
+                default => 'You are not a member of any workspace yet. Ask an admin to invite you.',
+            },
             'canCreate' => config('pm.edition') === 'cloud',
             'restoreUrl' => null,
         ]);

@@ -68,7 +68,8 @@ class User extends Authenticatable
 
     public function workspaces(): BelongsToMany
     {
-        return $this->belongsToMany(Workspace::class, 'workspace_user')->withPivot('role', 'last_active_at')->withTimestamps();
+        // 5-D1: a workspace that deactivated them isn't theirs until they're reactivated.
+        return $this->belongsToMany(Workspace::class, 'workspace_user')->withPivot('role', 'last_active_at')->withTimestamps()->wherePivotNull('deactivated_at');
     }
 
     public function workspaceRole(Workspace $workspace): ?WorkspaceRole

@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\ProjectRole;
 use App\Services\CurrentWorkspace;
+use Closure;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -58,6 +59,22 @@ class Project extends Model
     public function members(): BelongsToMany
     {
         return $this->belongsToMany(User::class)->withPivot('role')->withTimestamps();
+    }
+
+    /**
+     * members() without the people deactivated in the project's workspace (5-D1: their rows stay for Reactivate, and they stay
+     * assignable so history and Undo work). Pickers, mentions and "only Admin" counts use this.
+     */
+    public function activeMembers(): BelongsToMany
+    {
+        return $this->members()->whereNotExists(self::deactivatedRow());
+    }
+
+    /** For whereNotExists on any query over project_user: the row's person is deactivated in the project's workspace (5-D1). */
+    public static function deactivatedRow(): Closure
+    {
+        return fn ($q) => $q->from('workspace_user')->join('projects as deactivated_in', 'deactivated_in.workspace_id', '=', 'workspace_user.workspace_id')
+            ->whereColumn('deactivated_in.id', 'project_user.project_id')->whereColumn('workspace_user.user_id', 'project_user.user_id')->whereNotNull('workspace_user.deactivated_at');
     }
 
     /** The groups on this project (5-R9), each with its `role` on the pivot. */

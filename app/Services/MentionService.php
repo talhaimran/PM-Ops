@@ -52,7 +52,7 @@ class MentionService
         if ((! $added && ! $addedHandles) || ! $notify) {
             return [];
         }
-        $members = $added ? $project->members()->whereIn('email', $added)->get()->keyBy(fn (User $u) => strtolower($u->email)) : collect();
+        $members = $added ? $project->activeMembers()->whereIn('email', $added)->get()->keyBy(fn (User $u) => strtolower($u->email)) : collect();
         $agent = $actor->agent();
         $via = ActivityLogger::via($actor);
 

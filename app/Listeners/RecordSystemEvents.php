@@ -51,7 +51,9 @@ class RecordSystemEvents
                 'user' => $this->user($log->target_id, $log->target_label), 'role' => $meta['role'] ?? null,
                 'billed' => $workspace ? $this->usage->memberBilled($workspace, $log->target_label) === true : false,
             ]],
-            'member.removed' => ['member.removed', ['user' => $this->user($log->target_id, $log->target_label), 'role' => $meta['role'] ?? null, 'billed' => $meta['billed'] ?? false]],
+            // 5-D2: deactivating frees the seat and Reactivate takes one, so billing hears them as removed and added.
+            'member.removed', 'member.deactivated' => ['member.removed', ['user' => $this->user($log->target_id, $log->target_label), 'role' => $meta['role'] ?? null, 'billed' => $meta['billed'] ?? false]],
+            'member.reactivated' => ['member.added', ['user' => $this->user($log->target_id, $log->target_label), 'role' => $meta['role'] ?? null, 'billed' => $meta['billed'] ?? false]],
             'member.role_changed' => ['member.role_changed', [
                 'user' => $this->user($log->target_id, $log->target_label), 'scope' => 'workspace', 'project' => null, 'roles' => $roles(),
                 'billed_change' => ['before' => $meta['billed_before'] ?? false, 'after' => $meta['billed_after'] ?? false],
