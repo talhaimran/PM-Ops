@@ -55,6 +55,7 @@ const sentences: Record<string, string> = {
     'member.deactivated': 'Deactivated',
     'member.reactivated': 'Reactivated',
     'issues.reassigned': 'Reassigned the open issues of',
+    'issues.imported': 'Imported issues into',
     'project.created': 'Created project',
     'project.deleted': 'Deleted project',
     'project.admin_joined': 'Joined as Admin:',

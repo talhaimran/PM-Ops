@@ -371,6 +371,13 @@ class IssueService
         ));
     }
 
+    /** create()'s input checks for $data, writing nothing: what the CSV import preview runs on each row (5-R17). */
+    public function check(Project $project, array $data): void
+    {
+        [$attributes] = $this->resolveInput($project, $data, null);
+        $this->checkDates($attributes, null);
+    }
+
     /**
      * Update several issues, each addressed by "key", in one transaction: all or nothing.
      * Each issue is authorized separately. Item errors are keyed "updates.{i}.{field}".
