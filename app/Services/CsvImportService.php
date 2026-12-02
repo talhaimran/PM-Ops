@@ -84,7 +84,12 @@ class CsvImportService
      */
     public function preview(Project $project, User $user, array $mapping): array
     {
-        $upload = $this->upload($project, $user);
+        return $this->check($project, $this->upload($project, $user), $mapping);
+    }
+
+    /** preview() for an upload already read, so import() reads the cache once. */
+    private function check(Project $project, array $upload, array $mapping): array
+    {
         [$headers, $rows] = $this->parse($upload['csv']);
         foreach ($mapping as $field => $column) {
             if ($column !== null && $column >= count($headers)) {
@@ -129,7 +134,7 @@ class CsvImportService
             throw ValidationException::withMessages(['file' => 'The file changed since the preview. Preview it again.']);
         }
         $name = $upload['name'];
-        $preview = $this->preview($project, $actor, $mapping);
+        $preview = $this->check($project, $upload, $mapping);
         if ($errors = $preview['errors']) {
             throw $this->refused(count(array_unique(array_column($errors, 'row'))), $errors[0]['row'], $errors[0]['message']);
         }

@@ -56,7 +56,17 @@ export default function Import({
 
     const send = (e: FormEvent) => {
         e.preventDefault();
-        if (file) router.post(route('projects.import.upload', project.key), { file }, { ...visit, onSuccess: () => (setChoosing(false), setPreviewed(null)) });
+        if (file)
+            router.post(route('projects.import.upload', project.key), { file }, {
+                ...visit,
+                // The visit keeps this component's state, so each new upload starts from its own suggested mapping here.
+                onSuccess: (page) => {
+                    const next = page.props.upload as typeof upload;
+                    if (next) setMapping(next.mapping);
+                    setChoosing(false);
+                    setPreviewed(null);
+                },
+            });
     };
     const check = () => router.post(route('projects.import.preview', project.key), { mapping }, { ...visit, preserveState: true, onSuccess: () => setPreviewed(mapping) });
     const run = () => current && router.post(route('projects.import.store', project.key), { mapping, upload: current.upload }, { ...visit, preserveState: true });
