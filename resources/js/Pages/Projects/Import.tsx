@@ -40,7 +40,7 @@ export default function Import({
     limits,
 }: {
     project: Project;
-    upload: { name: string; headers: string[]; sample: string[][]; rows: number; mapping: Mapping } | null;
+    upload: { name: string; headers: string[]; sample: string[][]; rows: number; delimiter: string; mapping: Mapping } | null;
     preview: { items: Item[]; total: number; errors: { row: number; message: string }[]; labels: string[]; upload: string; mapping: Mapping } | null;
     limits: { rows: number; mb: number };
 }) {
@@ -110,7 +110,10 @@ export default function Import({
                         <section className="space-y-4 rounded-card bg-card p-5 shadow sm:p-6">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                                 <h2 className="min-w-0 break-words text-lg text-text">
-                                    Map the columns of {upload.name} <span className="text-muted">· {plural(upload.rows, 'row')}</span>
+                                    Map the columns of {upload.name} <span className="text-muted">
+                                        · {plural(upload.rows, 'row')}
+                                        {upload.delimiter !== ',' && ` · ${upload.delimiter === ';' ? 'semicolon' : 'tab'}-separated`}
+                                    </span>
                                 </h2>
                                 <SecondaryButton onClick={() => setChoosing(true)}>Choose another file</SecondaryButton>
                             </div>

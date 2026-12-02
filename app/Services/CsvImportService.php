@@ -56,9 +56,10 @@ class CsvImportService
         if (! mb_check_encoding($csv, 'UTF-8') || str_contains($csv, "\0")) {
             throw ValidationException::withMessages(['file' => 'Save the file as CSV UTF-8 and upload it again.']);
         }
-        [$headers, $rows] = $this->parse($csv);
+        $delimiter = $this->delimiter($csv);
+        [$headers, $rows] = $this->parse($csv, $delimiter);
         // `id` binds a preview to this upload: Import refuses another file (one uploaded after the preview, in another tab).
-        Cache::put($this->key($project, $user), ['id' => hash('sha256', $csv), 'name' => Str::limit($file->getClientOriginalName(), 200), 'rows' => count($rows), 'csv' => $csv], now()->addMinutes(30));
+        Cache::put($this->key($project, $user), ['id' => hash('sha256', $csv), 'name' => Str::limit($file->getClientOriginalName(), 200), 'rows' => count($rows), 'delimiter' => $delimiter, 'csv' => $csv], now()->addMinutes(30));
 
         return ['headers' => $headers, 'sample' => array_slice($rows, 0, 5), 'rows' => count($rows)];
     }
@@ -69,11 +70,11 @@ class CsvImportService
         if (! $upload = Cache::get($this->key($project, $user))) {
             return null;
         }
-        [$headers, $rows] = $this->parse($upload['csv']);
+        [$headers, $rows] = $this->parse($upload['csv'], $upload['delimiter']);
         $names = array_map(fn ($h) => preg_replace('/[^a-z0-9]/', '', Str::lower($h)), $headers);
         $mapping = array_map(fn ($suggest) => array_key_first(array_intersect($names, $suggest)), self::FIELDS);
 
-        return ['name' => $upload['name'], 'headers' => $headers, 'sample' => array_slice($rows, 0, 5), 'rows' => count($rows), 'mapping' => $mapping];
+        return ['name' => $upload['name'], 'headers' => $headers, 'sample' => array_slice($rows, 0, 5), 'rows' => count($rows), 'delimiter' => $upload['delimiter'], 'mapping' => $mapping];
     }
 
     /**
@@ -90,7 +91,7 @@ class CsvImportService
     /** preview() for an upload already read, so import() reads the cache once. */
     private function check(Project $project, array $upload, array $mapping): array
     {
-        [$headers, $rows] = $this->parse($upload['csv']);
+        [$headers, $rows] = $this->parse($upload['csv'], $upload['delimiter']);
         foreach ($mapping as $field => $column) {
             if ($column !== null && $column >= count($headers)) {
                 throw ValidationException::withMessages(["mapping.{$field}" => 'Column '.($column + 1)." isn't in the file; it has ".count($headers).' columns.']);
@@ -172,7 +173,7 @@ class CsvImportService
         return ValidationException::withMessages(['rows' => ($rows === 1 ? '1 row has' : "{$rows} rows have")." errors, so nothing was imported. Row {$row}: {$message}"]);
     }
 
-    /** @return array{id: string, name: string, rows: int, csv: string} */
+    /** @return array{id: string, name: string, rows: int, delimiter: string, csv: string} */
     private function upload(Project $project, User $user): array
     {
         return Cache::get($this->key($project, $user)) ?? throw ValidationException::withMessages(['file' => 'Upload a CSV file first.']);
@@ -184,12 +185,35 @@ class CsvImportService
     }
 
     /**
-     * The header (trimmed) and the rows under it, blank lines skipped. shortcut: comma-separated only, add delimiter
-     * detection if people upload semicolon CSVs from Excel locales.
+     * PR 69: the separator Excel used (comma, or semicolon in many locales, or tab): whichever of the three appears most often in
+     * the header row outside double quotes. None, or a tie, is a comma (a one-column file reads the same either way).
+     */
+    private function delimiter(string $csv): string
+    {
+        $counts = [',' => 0, ';' => 0, "\t" => 0];
+        $quoted = false;
+        $header = ltrim($csv, "\u{FEFF}\r\n");
+        for ($i = 0, $n = strlen($header); $i < $n; $i++) {
+            $c = $header[$i];
+            if ($c === '"') {
+                $quoted = ! $quoted;
+            } elseif (! $quoted && ($c === "\n" || $c === "\r")) {
+                break;
+            } elseif (! $quoted && isset($counts[$c])) {
+                $counts[$c]++;
+            }
+        }
+        arsort($counts); // stable: on a tie the comma (listed first) stays first
+
+        return max($counts) > 0 ? array_key_first($counts) : ',';
+    }
+
+    /**
+     * The header (trimmed) and the rows under it, blank lines skipped, split on $delimiter (from delimiter()).
      *
      * @return array{0: list<string>, 1: list<list<string>>}
      */
-    private function parse(string $csv): array
+    private function parse(string $csv, string $delimiter): array
     {
         $max = (int) config('pm.import_rows');
         $handle = fopen('php://temp', 'r+');
@@ -197,7 +221,7 @@ class CsvImportService
         rewind($handle);
         $headers = null;
         $rows = [];
-        while (($row = fgetcsv($handle, escape: '')) !== false) {
+        while (($row = fgetcsv($handle, separator: $delimiter, escape: '')) !== false) {
             if ($row === [null]) {
                 continue;
             }

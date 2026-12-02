@@ -347,3 +347,40 @@ test('fix 2: the upload waits in the cache, not the session, keyed per person an
     csvImport($this, upload: session('import_preview')['upload'] ?? str_repeat('0', 64))->assertSessionHasErrors(['file' => 'Upload a CSV file first.']);
     expect(Issue::count())->toBe(2);
 });
+
+test('PR 69: a semicolon file is read by its delimiter, a quoted comma stays in its cell, and it previews and imports', function () {
+    csvUpload($this, "Summary;Description;Status;Labels\nLogin fails;\"Has, comma\";In Progress;ui\nSecond;;To Do;\n")->assertSessionHasNoErrors();
+
+    expect(csvPending($this->sam)['delimiter'])->toBe(';');
+    $this->actingAs($this->sam)->get(w('/projects/WEB/import'))->assertInertia(fn (Assert $p) => $p
+        ->where('upload.headers', ['Summary', 'Description', 'Status', 'Labels'])
+        ->where('upload.delimiter', ';')
+        ->where('upload.sample.0', ['Login fails', 'Has, comma', 'In Progress', 'ui'])
+        ->where('upload.mapping.title', 0)->where('upload.mapping.description', 1)->where('upload.mapping.status', 2)->where('upload.mapping.labels', 3));
+
+    $mapping = ['title' => 0, 'description' => 1, 'status' => 2, 'labels' => 3];
+    csvPreview($this, $mapping)->assertSessionHasNoErrors()->assertSessionHas('import_preview', fn ($p) => $p['errors'] === [] && $p['total'] === 2);
+    csvImport($this, $mapping)->assertSessionHasNoErrors();
+
+    $issues = Issue::where('number', '>', 2)->with('status')->orderBy('rank')->get();
+    expect($issues->pluck('title')->all())->toBe(['Login fails', 'Second'])
+        ->and($issues[0]->description)->toBe('Has, comma')
+        ->and($issues->map(fn ($i) => $i->status->name)->all())->toBe(['In Progress', 'To Do']);
+});
+
+test('PR 69: a tab-separated file is read by its delimiter and imports', function () {
+    csvUpload($this, "Title\tStatus\nTabbed one\tIn Progress\n")->assertSessionHasNoErrors();
+
+    expect(csvPending($this->sam)['delimiter'])->toBe("\t");
+    csvImport($this, ['title' => 0, 'status' => 1])->assertSessionHasNoErrors();
+    expect(Issue::where('number', 3)->with('status')->sole())->title->toBe('Tabbed one')->status->name->toBe('In Progress');
+});
+
+test('PR 69: a semicolon inside a quoted header keeps a comma file comma-separated; no delimiter at all is one column', function () {
+    csvUpload($this, "\"Title; long\",Status\nA,To Do\n")->assertSessionHasNoErrors();
+    expect(csvPending($this->sam)['delimiter'])->toBe(',');
+    $this->actingAs($this->sam)->get(w('/projects/WEB/import'))->assertInertia(fn (Assert $p) => $p->where('upload.headers', ['Title; long', 'Status']));
+
+    csvUpload($this, "Title\nOnly; one, column\n")->assertSessionHasNoErrors();
+    expect(csvPending($this->sam)['delimiter'])->toBe(',');
+});
