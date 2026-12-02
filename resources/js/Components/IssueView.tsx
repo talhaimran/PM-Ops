@@ -673,7 +673,7 @@ function ActivityList({ entries }: { entries: ActivityEntry[] }) {
                                                 <>Dates shifted because {show(c.to)} moved</>
                                             ) : (
                                                 <>
-                                                    <span className="font-medium capitalize">{name.replace('_', ' ')}</span>: {show(c.from)} → {show(c.to)}
+                                                    <span className="font-medium capitalize">{name === 'group' ? 'Team' : name.replace('_', ' ')}</span>: {show(c.from)} → {show(c.to)}
                                                 </>
                                             )}
                                         </li>

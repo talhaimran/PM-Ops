@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Services\GroupService;
 use App\Services\IssueService;
 use App\Services\WatcherService;
+use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 // Spec 7.15, 5-D4, 5-R13: an issue's Team is a group on its project, set by name on web, REST and MCP.
@@ -147,4 +148,32 @@ test('deleting the group clears the Team', function () {
     app(GroupService::class)->delete($this->qa, $this->owner);
 
     expect(tfIssue()->group_id)->toBeNull();
+});
+
+// Fix round 1.
+
+test('a group\'s people count on the issue page leaves out someone who left the workspace', function () {
+    $gone = User::factory()->create();
+    DB::table('group_user')->insert(['group_id' => $this->qa->id, 'user_id' => $gone->id, 'created_at' => now(), 'updated_at' => now()]);
+
+    $this->actingAs($this->sam)->get(w('/issues/WEB-1'))->assertOk()
+        ->assertInertia(fn ($page) => $page->where('options.groups.2', ['name' => 'QA', 'handle' => 'qa', 'people' => 1, 'team' => true])->etc());
+});
+
+test('filter group takes a handle too, with or without @', function () {
+    app(IssueService::class)->update(tfIssue(), $this->owner, ['group' => 'QA']);
+    makeIssue($this->web, $this->owner, ['title' => 'Sam\'s', 'assignee' => 'sam@example.com']);
+    makeIssue($this->web, $this->owner, ['title' => 'Other']);
+    apiAsPerson($this->owner);
+
+    foreach (['qa', '@qa', 'QA'] as $value) {
+        $res = $this->getJson('/api/v1/issues?group='.urlencode($value))->assertOk();
+        expect(collect($res->json('data'))->pluck('key')->sort()->values()->all())->toBe(['WEB-1', 'WEB-2']);
+    }
+});
+
+test('web: the create dialog sends a Team', function () {
+    $this->actingAs($this->owner)->post(w('/projects/WEB/issues'), ['title' => 'Two', 'group' => 'qa'])->assertRedirect()->assertSessionHasNoErrors();
+
+    expect(tfIssue('WEB-2')->group_id)->toBe($this->qa->id);
 });

@@ -781,7 +781,8 @@ test('a group of B never resolves from A: not as an @handle, a Team, a group fil
         $answers = collect([$name, 'No such group'])->map(fn ($n) => str_replace($n, '§', $api()->patchJson('/api/v1/issues/WEB-1', ['group' => $n, 'version' => Issue::where('project_id', $web->id)->sole()->version])->assertUnprocessable()->getContent()));
         expect($answers[0])->toBe($answers[1])->not->toContain(B_MARKER);
     }
-    expect($api()->getJson('/api/v1/issues?group=B-SECRET%20group')->assertOk()->json('data'))->toBe([]);
+    expect($api()->getJson('/api/v1/issues?group=B-SECRET%20group')->assertOk()->json('data'))->toBe([])
+        ->and($api()->getJson('/api/v1/issues?group=bsecret')->assertOk()->json('data'))->toBe([]);
 
     $project = $api()->getJson('/api/v1/projects/WEB')->assertOk();
     // The issue page's @ list and Team picker; its comment above says @bsecret, so only the options are checked for the handle.
@@ -792,4 +793,31 @@ test('a group of B never resolves from A: not as an @handle, a Team, a group fil
     $text = (fn () => json_encode($this->content()))->call(PmServer::tool(Tools\GetProject::class, ['project' => 'WEB']));
     expect($text)->not->toContain(B_MARKER)->not->toContain('bsecret');
     expect(workspaceSnapshot($this->b))->toBe($before);
+});
+
+test('MCP create_issue and update_issue and web bulk Team refuse a group of B like a missing one, and save nothing', function () {
+    $web = Project::where('workspace_id', $this->a->id)->where('key', 'WEB')->sole();
+    $before = [workspaceSnapshot($this->b), Issue::where('project_id', $web->id)->get()->toJson()];
+    $mcp = fn (string $tool, array $args) => asToken($this->annA[1], ['Accept' => 'application/json, text/event-stream'])
+        ->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => $tool, 'arguments' => $args]])
+        ->assertOk()->assertJsonPath('result.isError', true)->json('result.content.0.text');
+    $bulk = function (string $group) use ($web) {
+        $this->flushSession();
+        $this->actingAs($this->ann)->from('/alpha/search')->post('/alpha/bulk-edit/preview', ['keys' => ['WEB-1'], 'changes' => ['group' => $group]])->assertSessionHasNoErrors();
+        $preview = session('bulk')['preview'];
+        $this->flushSession();
+        $this->actingAs($this->ann)->from('/alpha/search')->post('/alpha/bulk-edit/apply', ['items' => [['key' => 'WEB-1', 'version' => Issue::where('project_id', $web->id)->sole()->version]], 'changes' => ['group' => $group]]);
+
+        return json_encode([$preview, session('bulk')]);
+    };
+
+    foreach (['B-SECRET group', 'bsecret'] as $name) {
+        $answers = collect([$name, 'No such group'])->map(fn ($n) => str_replace($n, '§', implode(' ', [
+            $mcp('create_issue', ['project' => 'WEB', 'title' => 'x', 'group' => $n]),
+            $mcp('update_issue', ['issue' => 'WEB-1', 'version' => Issue::where('project_id', $web->id)->sole()->version, 'group' => $n]),
+            $bulk($n),
+        ])));
+        expect($answers[0])->toBe($answers[1])->toContain('is not a team on WEB')->not->toContain(B_MARKER);
+    }
+    expect([workspaceSnapshot($this->b), Issue::where('project_id', $web->id)->get()->toJson()])->toBe($before);
 });

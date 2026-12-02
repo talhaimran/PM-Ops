@@ -31,6 +31,7 @@ export default function IssueFormModal({
         priority: 'medium',
         status: options.statuses[0]?.name ?? '',
         assignee: '',
+        group: '',
         labels: [] as string[],
         story_points: '',
         due_date: '',
@@ -42,6 +43,7 @@ export default function IssueFormModal({
         form.transform((d) => ({
             ...d,
             assignee: d.assignee || null,
+            group: d.group || null,
             story_points: d.story_points === '' ? null : Number(d.story_points),
             due_date: d.due_date || null,
             parent: d.parent || null,
@@ -134,6 +136,21 @@ export default function IssueFormModal({
                             ))}
                         </select>,
                         form.errors.assignee,
+                    )}
+                    {field(
+                        'Team',
+                        'group',
+                        <select id="group" className={`${selectClass} w-full`} value={form.data.group} onChange={(e) => form.setData('group', e.target.value)}>
+                            <option value="">No team</option>
+                            {options.groups
+                                .filter((g) => g.team)
+                                .map((g) => (
+                                    <option key={g.handle} value={g.handle}>
+                                        {g.name}
+                                    </option>
+                                ))}
+                        </select>,
+                        form.errors.group,
                     )}
                 </div>
 

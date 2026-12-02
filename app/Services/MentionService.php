@@ -71,6 +71,8 @@ class MentionService
                 $people = $hidden === 1 ? '1 person' : "{$hidden} people";
                 $warnings[] = ['code' => 'mention_group_hidden', 'message' => "{$people} in {$group->name} can't see {$project->key}, so they weren't notified."];
             }
+            // shortcut: a group's people are all told in this one request (a row, an inbox item and a watch each), however many;
+            // queue the notices if groups grow to hundreds and mentions slow the save.
             foreach ($seeing as $user) {
                 $recipients[$user->id] ??= [$user, $group->id];
             }
