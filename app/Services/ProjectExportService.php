@@ -78,6 +78,8 @@ class ProjectExportService
 
     /**
      * One chunk: every child read in one query per kind.
+     * shortcut: a chunk holds all its issues' comments and history in memory, so very large comments on one chunk can exhaust
+     * memory_limit (scan PR 70, LOW); move to the queued export in spec 10 Deferred when projects get that big.
      *
      * @param  Collection<int, Issue>  $issues
      * @return list<array<string, mixed>>
