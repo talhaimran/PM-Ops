@@ -35,6 +35,9 @@ return [
     'export_limit' => (int) env('PM_EXPORT_LIMIT', 10_000),
     // 4-D2: issues in one web bulk edit ("select all N matching" included).
     'bulk_limit' => (int) env('PM_BULK_LIMIT', 500),
+    // 5-D7: one CSV import takes at most this many rows and kilobytes (all or nothing).
+    'import_rows' => (int) env('PM_IMPORT_ROWS', 1_000),
+    'import_kb' => (int) env('PM_IMPORT_KB', 2_048),
 
     // At most this many sub-tasks, and separately this many links, are copied by one clone (spec 7.9).
     'clone_limit' => (int) env('PM_CLONE_LIMIT', 100),

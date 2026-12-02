@@ -7,6 +7,7 @@ import IssueTable from '@/Components/IssueTable';
 import Pagination, { Paginated } from '@/Components/Pagination';
 import PrimaryButton from '@/Components/PrimaryButton';
 import { ProjectHeader } from '@/Components/ProjectNav';
+import SecondaryButton from '@/Components/SecondaryButton';
 import { useCreateShortcut } from '@/Components/useCreateShortcut';
 import IssueDrawer from '@/Components/IssueDrawer';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
@@ -62,6 +63,7 @@ export default function Issues({
             project={project}
             header={
                 <ProjectHeader project={project} title="Issues">
+                    {can.contribute && <SecondaryButton onClick={() => router.get(route('projects.import', project.key))}>Import CSV</SecondaryButton>}
                     {can.contribute && <PrimaryButton onClick={openCreate}>Create issue</PrimaryButton>}
                 </ProjectHeader>
             }

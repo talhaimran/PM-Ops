@@ -228,6 +228,11 @@ function isolationRouteCases(): array
         // Spec 7.15: archiving and categories. B's project and category answer like missing ones.
         'POST {workspace}/projects/{project}/archive' => ['alpha/projects/{P}/archive', []],
         'POST {workspace}/projects/{project}/restore' => ['alpha/projects/{P}/restore', []],
+        // 5-R17: CSV import. B's project answers like a missing one before any upload is read or kept.
+        'GET {workspace}/projects/{project}/import' => ['alpha/projects/{P}/import', []],
+        'POST {workspace}/projects/{project}/import/upload' => ['alpha/projects/{P}/import/upload', []],
+        'POST {workspace}/projects/{project}/import/preview' => ['alpha/projects/{P}/import/preview', ['mapping' => ['title' => 0]]],
+        'POST {workspace}/projects/{project}/import' => ['alpha/projects/{P}/import', ['mapping' => ['title' => 0]]],
         'GET {workspace}/settings/projects' => ['alpha/settings/projects', []],
         'POST {workspace}/settings/categories' => ['alpha/settings/categories', ['name' => 'x'], false],
         'PATCH {workspace}/settings/categories/{category}' => ['alpha/settings/categories/{CAT}', ['name' => 'x']],
