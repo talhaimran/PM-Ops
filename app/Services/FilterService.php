@@ -136,10 +136,13 @@ class FilterService
             // A mention in a deleted comment doesn't count.
             ->when($f['mentioned'] ?? null, fn ($q, $v) => $q->whereIn('issues.id', Mention::whereIn('mentioned_user_id', $ids($v))
                 ->where(fn ($m) => $m->whereNull('comment_id')->orWhereIn('comment_id', Comment::select('id')))->select('issue_id')))
-            // 5-D4: the team is one of these groups, or the assignee is in one. Groups of the current workspace only.
+            // 5-D4: the team is one of these groups, or the assignee is in one. Groups of the current workspace only;
+            // "@qa" is the handle qa only, a plain value a name or a handle.
             ->when($f['group'] ?? null, function ($q, $v) {
+                [$handles, $plain] = collect($v)->partition(fn ($x) => str_starts_with($x, '@'));
                 $groups = Group::where('workspace_id', app(CurrentWorkspace::class)->id() ?? 0)
-                    ->where(fn ($g) => $g->whereIn('name', $v)->orWhereIn('handle', array_map('strtolower', $v)))->select('id');
+                    ->where(fn ($g) => $g->whereIn('handle', [...$handles->map(fn ($h) => substr($h, 1)), ...$plain->map(strtolower(...))])
+                        ->orWhereIn('name', $plain->all()))->select('id');
                 $q->where(fn ($w) => $w->whereIn('issues.group_id', $groups)
                     ->orWhereIn('issues.assignee_id', DB::table('group_user')->whereIn('group_id', $groups)->select('user_id')));
             });
@@ -228,7 +231,7 @@ class FilterService
                 'reporter' => $list('Member email or "me".'),
                 'watcher' => $list('Member email or "me".'),
                 'mentioned' => $list('Member email or "me": mentioned in the description or a comment.'),
-                'group' => $list('Group name or handle: the issue\'s team is that group, or its assignee is in it.'),
+                'group' => $list('Group name or handle ("@qa": that handle only): the issue\'s team is that group, or its assignee is in it.'),
                 'created' => $range('Created between.'),
                 'updated' => $range('Last updated between.'),
                 'resolved' => $range('Resolved between.'),
@@ -293,7 +296,7 @@ class FilterService
         return [
             'project' => 'a project key', 'type' => IssueType::values(), 'status' => 'a status name', 'category' => StatusCategory::values(),
             'resolution' => Resolution::values(), 'priority' => IssuePriority::values(), 'label' => 'a label name',
-            'assignee' => 'an email, me or unassigned', 'reporter' => $person, 'watcher' => $person, 'mentioned' => $person, 'group' => 'a group name or handle',
+            'assignee' => 'an email, me or unassigned', 'reporter' => $person, 'watcher' => $person, 'mentioned' => $person, 'group' => 'a group name, handle or @handle',
             'sprint' => 'current, open, backlog or a sprint name', 'parent' => $key, 'epic' => $key, 'blocked_by' => $key, 'linked_to' => $key,
             'via' => self::VIA, 'by_agent' => 'an agent name',
         ];
@@ -350,8 +353,8 @@ class FilterService
             $values = collect(is_array($value) ? $value : [$value])->map(fn ($v) => trim((string) $v))->filter(fn ($v) => $v !== '')
                 ->map(fn ($v) => match (true) {
                     in_array($field, ['project', 'parent', 'epic', 'blocked_by', 'linked_to'], true) => strtoupper($v),
-                    // A group by name or handle; "@qa" is the handle qa.
-                    $field === 'group' && str_starts_with($v, '@') => strtolower(substr($v, 1)),
+                    // "@qa" stays a handle (apply() matches it to handles only), in one case.
+                    $field === 'group' && str_starts_with($v, '@') => strtolower($v),
                     in_array(strtolower($v), ['me', 'unassigned'], true) && in_array($field, ['assignee', 'reporter', 'watcher', 'mentioned'], true) => strtolower($v),
                     // shortcut: a sprint literally named open, current or backlog can't be picked by name, add a by-id form if one turns up.
                     $field === 'sprint' && in_array(strtolower($v), ['current', 'open', 'backlog', 'active'], true) => strtolower($v) === 'active' ? 'current' : strtolower($v),

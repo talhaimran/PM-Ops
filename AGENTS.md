@@ -104,7 +104,7 @@ Permissions: **Admins** manage settings, members, columns and the project itself
 |---|---|
 | `project`, `type`, `status` (name), `category`, `resolution`, `priority`, `label` | values (enums as listed in the schema) |
 | `assignee`, `reporter`, `watcher`, `mentioned` | email or `me`; `assignee` also `unassigned` |
-| `group` | group name or handle (`qa` or `@qa`): the issue's Team is that group, or its assignee is in it |
+| `group` | group name or handle (`qa` matches either; `@qa` the handle only): the issue's Team is that group, or its assignee is in it |
 | `created`, `updated`, `resolved`, `due`, `start` | `{from, to}`, each `YYYY-MM-DD` or relative `today`, `-7d`, `+3d`, `-2w` (UTC days, inclusive) |
 | `overdue` | true: open and due before today |
 | `sprint` | `current` (active), `open` (planned or active), `backlog`, or a name |

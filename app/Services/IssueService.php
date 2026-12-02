@@ -851,20 +851,24 @@ class IssueService
     }
 
     /**
-     * 5-R13: the Team is a group on $project, by handle or by name (case-insensitive); otherwise the error lists the ones that
-     * are, and a name two of them share lists their handles. $current (the issue's team) is accepted as it is even after its
-     * group left the project, so re-sending an unchanged field never fails. Bulk edit calls it too.
+     * 5-R13: the Team is, in order: a group on $project with that handle; $current (the issue's team) by its handle or name,
+     * even after its group left the project or shares its name, so re-sending an unchanged field never fails; the one group on
+     * $project with that name (case-insensitive). A name two of them share lists their handles; otherwise the error lists the
+     * project's teams. Bulk edit calls it too.
      */
     public function resolveTeamId(Project $project, string $name, ?Group $current = null): int
     {
         $name = trim($name);
         $handle = strtolower(ltrim($name, '@'));
+        $teams = Group::visibleIn($project)->orderBy('groups.name')->orderBy('groups.handle')->get();
+        if ($team = $teams->firstWhere('handle', $handle)) {
+            return $team->id;
+        }
         if ($current && ($current->handle === $handle || Str::lower($current->name) === Str::lower($name))) {
             return $current->id;
         }
-        $teams = Group::visibleIn($project)->orderBy('groups.name')->orderBy('groups.handle')->get();
         $named = $teams->filter(fn (Group $g) => Str::lower($g->name) === Str::lower($name));
-        $team = $teams->firstWhere('handle', $handle) ?? ($named->count() === 1 ? $named->first() : null);
+        $team = $named->count() === 1 ? $named->first() : null;
         if (! $team && $named->count() > 1) {
             throw ValidationException::withMessages(['group' => "More than one team on {$project->key} is named {$name}. Use its handle: ".$named->map(fn (Group $g) => "@{$g->handle}")->implode(', ').'.']);
         }

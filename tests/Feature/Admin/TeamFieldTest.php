@@ -200,3 +200,26 @@ test('a name two groups on the project share is refused with their handles; the 
         ->assertJsonPath('errors.group.0', 'More than one team on WEB is named testers. Use its handle: @qa-east, @qa-west.');
     $this->patchJson('/api/v1/issues/WEB-1', ['group' => '@qa-west', 'version' => 1])->assertOk()->assertJsonPath('data.group.handle', 'qa-west');
 });
+
+// Fix round 3 (PR 67 review): a handle beats the current team's name, and @ in the filter means a handle only.
+
+test('a handle on the project wins over the current team\'s name', function () {
+    $old = app(GroupService::class)->create($this->ws, $this->owner, ['name' => 'qa', 'handle' => 'qa-old']);
+    app(GroupService::class)->attach($this->web, $old, ProjectRole::Member, $this->owner);
+    app(IssueService::class)->update(tfIssue(), $this->owner, ['group' => '@qa-old']);
+    apiAs($this->owner, AgentLevel::Write);
+
+    $this->patchJson('/api/v1/issues/WEB-1', ['group' => 'qa', 'version' => tfIssue()->version])->assertOk()->assertJsonPath('data.group.handle', 'qa');
+});
+
+test('filter @handle matches that handle only; a plain value matches names and handles', function () {
+    $old = app(GroupService::class)->create($this->ws, $this->owner, ['name' => 'qa', 'handle' => 'qa-old']);
+    app(GroupService::class)->attach($this->web, $old, ProjectRole::Member, $this->owner);
+    app(IssueService::class)->update(tfIssue(), $this->owner, ['group' => '@qa-old']);
+    makeIssue($this->web, $this->owner, ['title' => 'Two', 'group' => '@qa']);
+    apiAsPerson($this->owner);
+    $keys = fn (string $value) => collect($this->getJson('/api/v1/issues?group='.urlencode($value))->assertOk()->json('data'))->pluck('key')->sort()->values()->all();
+
+    expect($keys('@qa'))->toBe(['WEB-2'])->and($keys('qa'))->toBe(['WEB-1', 'WEB-2'])
+        ->and($this->getJson('/api/v1/issues?group=%40qa')->json('meta.filter.group'))->toBe(['@qa']);
+});
