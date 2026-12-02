@@ -87,11 +87,18 @@ class IssueController extends Controller
         Gate::authorize('update', $issue);
         $data = $request->validated();
         // overwrite (web only, spec 7.11): the conflict dialog's "Save mine over theirs", sent with the current version.
-        $flags = $request->validate(['undo_of' => ['nullable', 'integer', 'min:1'], 'overwrite' => ['sometimes', 'boolean'], 'remember_date_shift' => ['sometimes', 'boolean']]);
+        $flags = $request->validate([
+            'undo_of' => ['nullable', 'integer', 'min:1'], 'undo_sig' => ['nullable', 'string', 'max:128'],
+            'overwrite' => ['sometimes', 'boolean'], 'remember_date_shift' => ['sometimes', 'boolean'],
+        ]);
 
-        if ($flags['undo_of'] ?? null) {
-            // The undo sends the version right after the change; if the issue changed since, IssueService refuses it.
-            $this->issues->update($issue, $request->user(), $data, 'undid');
+        if ($undoOf = $flags['undo_of'] ?? null) {
+            // Only the toast's own data is an Undo: its signature binds this issue, that version and this person.
+            if (! hash_equals($this->undo->signature($issue, $request->user(), $undoOf), (string) ($flags['undo_sig'] ?? ''))) {
+                throw ValidationException::withMessages(['undo_of' => 'This undo is no longer valid. Make the change again.']);
+            }
+            // The version is the signed one; if the issue changed since, IssueService refuses it ("Can't undo: …").
+            $this->issues->update($issue, $request->user(), [...$data, 'version' => $undoOf], 'undid');
 
             return back();
         }
@@ -118,7 +125,7 @@ class IssueController extends Controller
                 'message' => $status !== null && $status !== $issue->status->name ? "{$issue->key} moved to {$issue->status->name}" : "{$issue->key} updated",
                 'method' => 'patch',
                 'url' => route('issues.update', $issue->key),
-                'data' => [...$before, 'version' => $token, 'undo_of' => $token],
+                'data' => [...$before, 'version' => $token, 'undo_of' => $token, 'undo_sig' => $this->undo->signature($issue, $request->user())],
             ]);
         }
 

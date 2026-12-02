@@ -22,6 +22,7 @@ use App\Services\IssueService;
 use App\Services\MembershipService;
 use App\Services\ProjectService;
 use App\Services\SupportSessionService;
+use App\Services\UndoService;
 use App\Services\WorkspaceMemberService;
 use App\Services\WorkspaceUsage;
 use Illuminate\Support\Facades\Auth;
@@ -457,14 +458,14 @@ test('fix 5: the no-access page tells a deactivated person an admin can reactiva
         ->assertInertia(fn (Assert $page) => $page->where('message', 'Your access to Acme was deactivated. Ask an Owner or Admin to reactivate you.')->etc());
 });
 
-test('fix round 2: a web PATCH sent as an Undo cannot assign a deactivated person who was not the assignee before the change undone', function () {
+test('fix round 2: an Undo cannot assign a deactivated person who was not the assignee before the change undone', function () {
     $other = makeIssue($this->web, $this->owner, ['title' => 'Alex has it', 'assignee' => 'alex@example.com']);
     offDeactivate($this, $this->sam)->assertSessionHasNoErrors();
     $version = $other->fresh()->version;
 
-    $this->actingAs($this->owner)->from(w('/issues/'.$other->key))
-        ->patch(w('/issues/'.$other->key), ['assignee' => 'sam@example.com', 'version' => $version, 'undo_of' => $version])
-        ->assertSessionHasErrors(['assignee' => 'sam@example.com is deactivated in Acme. Assign one of: alex@example.com, olive@example.com.']);
+    // The history rule behind the signed web Undo (fix round 3): defence in depth at the service.
+    expect(fn () => app(IssueService::class)->update($other->fresh(), $this->owner, ['assignee' => 'sam@example.com', 'version' => $version], 'undid'))
+        ->toThrow(ValidationException::class, 'sam@example.com is deactivated in Acme. Assign one of: alex@example.com, olive@example.com.');
     expect($other->fresh()->assignee_id)->toBe($this->alex->id)->and($other->fresh()->version)->toBe($version);
 
     // The real Undo of moving Sam's issue to Alex still puts Sam back.
@@ -492,4 +493,25 @@ test('fix round 2: Members counts open issues for every deactivated person witho
 
     expect($three)->toBe($one)
         ->and($members->pluck('open_issues', 'email')->all())->toEqual(['alex@example.com' => 1, 'kim@example.com' => 0, 'olive@example.com' => null, 'sam@example.com' => 1]);
+});
+
+test('fix round 3: a hand-made or another person\'s Undo marker is refused; the Undo from the toast restores a deactivated assignee', function () {
+    offDeactivate($this, $this->sam)->assertSessionHasNoErrors();
+    $patch = fn (array $data) => $this->actingAs($this->owner)->from(w('/issues/WEB-1'))->patch(w('/issues/WEB-1'), $data);
+    $patch(['assignee' => 'alex@example.com', 'version' => $this->issue->fresh()->version])->assertSessionHasNoErrors();
+    $undo = session('undo');
+    $version = $this->issue->fresh()->version;
+    $activities = DB::table('activities')->count();
+    $refused = ['undo_of' => 'This undo is no longer valid. Make the change again.'];
+
+    // Forged: the current version as undo_of (any editor can read it), with no signature.
+    $patch(['assignee' => 'sam@example.com', 'version' => $version, 'undo_of' => $version])->assertSessionHasErrors($refused);
+    // A signature made for someone else.
+    $patch([...$undo['data'], 'undo_sig' => app(UndoService::class)->signature($this->issue->fresh(), $this->alex)])->assertSessionHasErrors($refused);
+    expect($this->issue->fresh()->assignee_id)->toBe($this->alex->id)->and($this->issue->fresh()->version)->toBe($version)
+        ->and(DB::table('activities')->count())->toBe($activities);
+
+    // The toast's own data puts Sam back.
+    $this->actingAs($this->owner)->from(w('/issues/WEB-1'))->patch($undo['url'], $undo['data'])->assertSessionHasNoErrors();
+    expect($this->issue->fresh()->assignee_id)->toBe($this->sam->id);
 });

@@ -25,6 +25,17 @@ class UndoService
     }
 
     /**
+     * What an Undo of issues.update carries besides undo_of: an HMAC of the workspace, the issue, its version right after the change
+     * ($version, default now) and the person, so a hand-made undo_of (any editor can read the version) isn't an Undo.
+     */
+    public function signature(Issue $issue, User $user, ?int $version = null): string
+    {
+        $workspaceId = $issue->project()->value('workspace_id');
+
+        return hash_hmac('sha256', "{$workspaceId}|{$issue->id}|".($version ?? $issue->version)."|{$user->id}", (string) config('app.key'));
+    }
+
+    /**
      * Request data that puts $fields back to what they are on $issue now, in the shared input shape.
      * Call it before the update.
      * shortcut: undoing a due-date change restores only this issue, not the successors it shifted; carry the shifted
