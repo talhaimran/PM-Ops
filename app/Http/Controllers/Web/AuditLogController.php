@@ -35,7 +35,7 @@ class AuditLogController extends Controller
             'entries' => AuditLogResource::collection($this->query($workspace, $filters)->orderByDesc('id')->paginate(50)->withQueryString())->response()->getData(true),
             'filters' => (object) array_filter($filters),
             // Current members plus anyone with entries here, so former members' history stays filterable.
-            'actors' => User::whereIn('id', $workspace->members()->select('users.id'))
+            'actors' => User::whereIn('id', $workspace->allMembers()->select('users.id'))
                 ->orWhereIn('id', AuditLog::where('workspace_id', $workspace->id)->whereNotNull('actor_user_id')->select('actor_user_id'))
                 ->orderBy('name')->get(['id', 'name'])->map(fn ($u) => ['id' => $u->id, 'name' => $u->name])->all(),
             'groups' => AuditLog::where('workspace_id', $workspace->id)->selectRaw("distinct substring_index(action, '.', 1) as g")->orderBy('g')->pluck('g')->all(),

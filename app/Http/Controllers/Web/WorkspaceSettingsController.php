@@ -7,6 +7,7 @@ use App\Enums\WorkspaceRole;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Workspaces\DestroyWorkspaceRequest;
 use App\Http\Requests\Workspaces\InviteToWorkspaceRequest;
+use App\Http\Requests\Workspaces\ReassignIssuesRequest;
 use App\Http\Requests\Workspaces\RemoveWorkspaceMemberRequest;
 use App\Http\Requests\Workspaces\UpdateWorkspaceMemberRequest;
 use App\Http\Requests\Workspaces\UpdateWorkspaceRequest;
@@ -140,12 +141,13 @@ class WorkspaceSettingsController extends Controller
         $workspace = $this->current->get();
         Gate::authorize('manageMembers', $workspace);
 
-        $members = $workspace->members()
+        // 5-D1: deactivated people stay listed, with the roles Reactivate gives back.
+        $members = $workspace->allMembers()
             ->with(['projects' => fn ($q) => $q->where('projects.workspace_id', $workspace->id)->orderBy('key')])
             ->orderBy('name')->get();
         $billed = $usage->people($workspace, withInvitations: false);
         $projects = $workspace->projects()->orderBy('key')
-            ->with(['members' => fn ($q) => $q->where('project_user.role', ProjectRole::Admin->value)])->get();
+            ->with(['activeMembers' => fn ($q) => $q->where('project_user.role', ProjectRole::Admin->value)])->get();
 
         return Inertia::render('Workspaces/Settings/Members', [
             'members' => $members->map(fn (User $m) => [
@@ -153,7 +155,10 @@ class WorkspaceSettingsController extends Controller
                 'name' => $m->name,
                 'email' => $m->email,
                 'role' => $m->pivot->role,
-                'billed' => $billed[strtolower($m->email)],
+                'billed' => $billed[strtolower($m->email)] ?? false,
+                'deactivated' => $m->pivot->deactivated_at !== null,
+                // 5-R16: what the reassign dialog offers to move.
+                'open_issues' => $m->pivot->deactivated_at ? $this->members->openIssueCount($workspace, $m, $request->user()) : null,
                 'projects' => $m->projects->map(fn ($p) => ['key' => $p->key, 'role' => $p->pivot->role])->all(),
                 'last_active_at' => $m->pivot->last_active_at,
                 'two_factor' => $m->two_factor_confirmed_at !== null,
@@ -171,8 +176,8 @@ class WorkspaceSettingsController extends Controller
             // 5-R3: archived projects are left out of the picker; soleAdminOf still covers them.
             'projects' => $projects->filter->isWritable()->pluck('key')->values()->all(),
             // Who needs a new project admin picked before they can be removed.
-            'soleAdminOf' => (object) $projects->filter(fn ($p) => $p->members->count() === 1)
-                ->groupBy(fn ($p) => $p->members->first()->id)->map(fn ($ps) => $ps->pluck('key')->values()->all())->all(),
+            'soleAdminOf' => (object) $projects->filter(fn ($p) => $p->activeMembers->count() === 1)
+                ->groupBy(fn ($p) => $p->activeMembers->first()->id)->map(fn ($ps) => $ps->pluck('key')->values()->all())->all(),
             'can' => ['manageOwners' => $request->user()->can('manageOwners', $workspace)],
         ]);
     }
@@ -234,8 +239,53 @@ class WorkspaceSettingsController extends Controller
         return back();
     }
 
-    private function member(Workspace $workspace, int $id): User
+    /** 5-D1, 5-R14: deactivates; a sole project Admin needs new_admins like removeMember. */
+    public function deactivateMember(RemoveWorkspaceMemberRequest $request, int $user): RedirectResponse
     {
-        return $workspace->members()->findOrFail($id);
+        $workspace = $this->current->get();
+        Gate::authorize('manageMembers', $workspace);
+        $this->members->deactivate($workspace, $request->user(), $this->member($workspace, $user), array_change_key_case($request->validated('new_admins') ?? [], CASE_UPPER));
+
+        return back();
+    }
+
+    public function reactivateMember(Request $request, int $user): RedirectResponse
+    {
+        $workspace = $this->current->get();
+        Gate::authorize('manageMembers', $workspace);
+        $this->members->reactivate($workspace, $request->user(), $this->member($workspace, $user, deactivated: true));
+
+        return back();
+    }
+
+    /** 5-R16: the reassign dialog's preview, flashed like the bulk edit bar's. */
+    public function previewReassign(ReassignIssuesRequest $request, int $user): RedirectResponse
+    {
+        $workspace = $this->current->get();
+        Gate::authorize('manageMembers', $workspace);
+
+        return back()->with('bulk', ['preview' => $this->members->previewReassign($workspace, $request->user(), $this->member($workspace, $user, deactivated: true), $request->validated('to'))]);
+    }
+
+    public function reassign(ReassignIssuesRequest $request, int $user): RedirectResponse
+    {
+        $workspace = $this->current->get();
+        Gate::authorize('manageMembers', $workspace);
+        $result = $this->members->reassign($workspace, $request->user(), $this->member($workspace, $user, deactivated: true), $request->validated('to'), $request->validated('items'));
+        $count = count($result['applied']);
+        $back = back()->with('bulk', ['result' => ['applied' => $result['applied'], 'skipped' => $result['skipped'], 'unchanged' => $result['unchanged']]]);
+
+        // One Undo for the batch (BulkEditService::undo), as the bulk edit bar's.
+        return $result['undo'] ? $back->with('undo', [
+            'message' => 'Reassigned '.($count === 1 ? '1 issue' : "{$count} issues"),
+            'method' => 'post',
+            'url' => route('bulk-edit.undo'),
+            'data' => ['token' => $result['undo']],
+        ]) : $back;
+    }
+
+    private function member(Workspace $workspace, int $id, bool $deactivated = false): User
+    {
+        return ($deactivated ? $workspace->allMembers()->wherePivotNotNull('deactivated_at') : $workspace->members())->findOrFail($id);
     }
 }

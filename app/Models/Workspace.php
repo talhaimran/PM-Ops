@@ -35,9 +35,22 @@ class Workspace extends Model
         ];
     }
 
+    /** 5-D1: the active members. A deactivated person is left out, so every membership check refuses them. */
     public function members(): BelongsToMany
     {
-        return $this->belongsToMany(User::class, 'workspace_user')->withPivot('role', 'last_active_at')->withTimestamps();
+        return $this->allMembers()->wherePivotNull('deactivated_at');
+    }
+
+    /** Active and deactivated members: Settings → Members, the audit log's people, deactivate and reactivate only. */
+    public function allMembers(): BelongsToMany
+    {
+        return $this->belongsToMany(User::class, 'workspace_user')->withPivot('role', 'last_active_at', 'deactivated_at')->withTimestamps();
+    }
+
+    /** Whether $email belongs to someone deactivated here (5-R14: invitations name Reactivate instead). */
+    public function hasDeactivated(string $email): bool
+    {
+        return $this->allMembers()->wherePivotNotNull('deactivated_at')->where('email', strtolower(trim($email)))->exists();
     }
 
     public function owners(): BelongsToMany

@@ -193,6 +193,9 @@ class GroupService
             ->lockForUpdate()->get(['user_id', 'role', 'direct_role'])->keyBy('user_id');
         $groupRoles = DB::table('group_project')->join('group_user', 'group_user.group_id', '=', 'group_project.group_id')
             ->where('group_project.project_id', $project->id)->whereIn('group_user.user_id', $userIds)
+            // 5-R10: a deactivated person keeps only their direct role until Reactivate recomputes them.
+            ->whereNotExists(fn ($q) => $q->from('workspace_user')->whereColumn('workspace_user.user_id', 'group_user.user_id')
+                ->where('workspace_user.workspace_id', $project->workspace_id)->whereNotNull('workspace_user.deactivated_at'))
             ->sharedLock()->get(['group_user.user_id', 'group_project.role'])->groupBy('user_id');
 
         $changes = [];

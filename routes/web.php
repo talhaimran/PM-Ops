@@ -139,6 +139,11 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
     Route::delete('/settings/members/invitations/{invitation}', [WorkspaceSettingsController::class, 'revoke'])->name('settings.invitations.destroy')->whereNumber('invitation');
     Route::patch('/settings/members/{user}', [WorkspaceSettingsController::class, 'updateMember'])->name('settings.members.update')->whereNumber('user');
     Route::delete('/settings/members/{user}', [WorkspaceSettingsController::class, 'removeMember'])->name('settings.members.destroy')->whereNumber('user');
+    // Spec 7.15 offboarding (5-R14..5-R16): web only, Owners and Admins.
+    Route::post('/settings/members/{user}/deactivate', [WorkspaceSettingsController::class, 'deactivateMember'])->name('settings.members.deactivate')->whereNumber('user');
+    Route::post('/settings/members/{user}/reactivate', [WorkspaceSettingsController::class, 'reactivateMember'])->name('settings.members.reactivate')->whereNumber('user');
+    Route::post('/settings/members/{user}/reassign/preview', [WorkspaceSettingsController::class, 'previewReassign'])->name('settings.members.reassign.preview')->whereNumber('user');
+    Route::post('/settings/members/{user}/reassign', [WorkspaceSettingsController::class, 'reassign'])->name('settings.members.reassign')->whereNumber('user')->middleware('throttle:10,1,bulk');
 
     Route::get('/projects', [ProjectController::class, 'index'])->name('projects.index');
     Route::post('/projects', [ProjectController::class, 'store'])->name('projects.store');

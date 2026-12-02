@@ -1,0 +1,375 @@
+<?php
+
+use App\Enums\AgentLevel;
+use App\Enums\AgentStatus;
+use App\Enums\Entitlement;
+use App\Enums\ProjectRole;
+use App\Enums\WorkspaceRole;
+use App\Exceptions\PlanLimitReached;
+use App\Models\AuditLog;
+use App\Models\InboxItem;
+use App\Models\Mention;
+use App\Models\SupportSession;
+use App\Models\SystemEvent;
+use App\Models\User;
+use App\Models\WorkspaceInvitation;
+use App\Services\CommentService;
+use App\Services\Entitlements;
+use App\Services\GroupService;
+use App\Services\InvitationService;
+use App\Services\ProjectService;
+use App\Services\SupportSessionService;
+use App\Services\WorkspaceMemberService;
+use App\Services\WorkspaceUsage;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use JsonSchema\Validator;
+
+// Spec 7.15 offboarding (5-D1, 5-D2, 5-R14..5-R16): deactivate signs a person out, revokes their agents and tokens,
+// keeps their history and roles for Reactivate, and offers to reassign their open issues.
+
+beforeEach(function () {
+    $this->owner = User::factory()->create(['name' => 'Olive Owner', 'email' => 'olive@example.com']);
+    $this->ws = makeWorkspace($this->owner, 'acme');
+    $this->web = makeProject($this->owner, 'WEB');
+    $this->sam = addMember($this->web, User::factory()->create(['name' => 'Sam Smith', 'email' => 'sam@example.com']), ProjectRole::Member);
+    $this->alex = addMember($this->web, User::factory()->create(['name' => 'Alex', 'email' => 'alex@example.com']), ProjectRole::Member);
+    $this->issue = makeIssue($this->web, $this->sam, ['title' => 'Sam wrote this', 'assignee' => 'sam@example.com']);
+    $this->members = app(WorkspaceMemberService::class);
+});
+
+function offDeactivate($t, User $member, array $data = [], ?User $as = null)
+{
+    test()->flushHeaders();
+    app('auth')->forgetGuards();
+
+    return $t->actingAs($as ?? $t->owner)->from(w('/settings/members'))->post(w("/settings/members/{$member->id}/deactivate"), $data);
+}
+
+function offReactivate($t, User $member, ?User $as = null)
+{
+    test()->flushHeaders();
+    app('auth')->forgetGuards();
+
+    return $t->actingAs($as ?? $t->owner)->from(w('/settings/members'))->post(w("/settings/members/{$member->id}/reactivate"));
+}
+
+function offMcpList(string $token)
+{
+    return asToken($token)->withHeader('Accept', 'application/json, text/event-stream')
+        ->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list', 'params' => (object) []]);
+}
+
+function offPerson($t, string $name, WorkspaceRole $role = WorkspaceRole::Member): User
+{
+    $user = User::factory()->create(['name' => ucfirst($name), 'email' => "{$name}@example.com"]);
+    $t->ws->addMember($user, $role);
+    $user->forceFill(['current_workspace_id' => $t->ws->id])->save();
+
+    return $user;
+}
+
+test('review focus 1: every way back in is refused after deactivation, and their history keeps their name', function () {
+    useReverbForChannelAuth();
+    $api = makeProject($this->owner, 'API');
+    // A pending invitation for the same address (to another project).
+    $invitation = app(InvitationService::class)->invite($this->ws, $this->owner, 'sam@example.com', WorkspaceRole::Member, $api, ProjectRole::Member);
+    [$agent, $plain] = makeAgent($this->sam, AgentLevel::Write);
+    $oauth = oauthConnect($this->sam, $agent->id);
+    $support = app(SupportSessionService::class);
+    $open = basename($support->start($this->ws, $this->sam, ['name' => 'Staff', 'email' => 'staff@example.com'], 'Ticket 1', 30));
+    $support->consume($open);
+    $unused = basename($support->start($this->ws, $this->sam, ['name' => 'Staff', 'email' => 'staff@example.com'], 'Ticket 2', 30));
+    // An open browser tab (database sessions), and someone else's.
+    DB::table('sessions')->insert([
+        ['id' => 'sam-tab', 'user_id' => $this->sam->id, 'ip_address' => null, 'user_agent' => null, 'payload' => '', 'last_activity' => time()],
+        ['id' => 'olive-tab', 'user_id' => $this->owner->id, 'ip_address' => null, 'user_agent' => null, 'payload' => '', 'last_activity' => time()],
+    ]);
+    $remember = fn () => test()->withCookie(Auth::guard('web')->getRecallerName(), "{$this->sam->id}|{$this->sam->remember_token}|{$this->sam->password}");
+    $oldRemember = $this->sam->remember_token;
+    $channel = "workspace.{$this->ws->id}.project.{$this->web->id}";
+
+    // Each way in works first.
+    $this->flushHeaders();
+    app('auth')->forgetGuards();
+    $remember()->get('/profile')->assertOk();
+    $this->defaultCookies = [];
+    asToken($plain)->getJson('/api/v1/projects')->assertOk();
+    offMcpList($oauth['access_token'])->assertOk();
+    channelAuth($this->sam, $channel)->assertOk();
+
+    offDeactivate($this, $this->sam)->assertSessionHasNoErrors()->assertRedirect();
+
+    expect(DB::table('sessions')->pluck('id')->all())->toBe(['olive-tab'])
+        ->and($this->sam->fresh()->remember_token)->not->toBe($oldRemember);
+    // The test's session store still holds the login the cookie made above: start from none, as a new visit would.
+    $this->flushSession();
+    $this->flushHeaders();
+    app('auth')->forgetGuards();
+    $this->withCookie(Auth::guard('web')->getRecallerName(), "{$this->sam->id}|{$oldRemember}|{$this->sam->password}")->get('/profile')->assertRedirect('/login');
+    $this->defaultCookies = [];
+    // A session that somehow survives can't reach the workspace either.
+    $this->actingAs($this->sam)->get(w('/dashboard'))->assertNotFound();
+    asToken($plain)->getJson('/api/v1/projects')->assertUnauthorized();
+    offMcpList($oauth['access_token'])->assertUnauthorized();
+    channelAuth($this->sam, $channel)->assertForbidden();
+    expect($agent->fresh()->status)->toBe(AgentStatus::Revoked)
+        ->and(SupportSession::where('target_user_id', $this->sam->id)->whereNull('ended_at')->count())->toBe(0)
+        ->and(AuditLog::where('action', 'staff.support_session_ended')->count())->toBe(2);
+    $this->flushHeaders();
+    app('auth')->forgetGuards();
+    $this->get("/support/{$unused}")->assertNotFound();
+
+    $this->actingAs($this->sam)->post("/invitations/{$invitation->id}/accept")->assertSessionHasErrors('invitation');
+    expect($api->members()->whereKey($this->sam->id)->exists())->toBeFalse()
+        ->and(app(InvitationService::class)->refusal($invitation->fresh(), $this->sam))->toBe(InvitationService::DEACTIVATED);
+
+    // History still names them.
+    $this->flushHeaders();
+    app('auth')->forgetGuards();
+    apiAsPerson($this->owner);
+    $this->getJson('/api/v1/issues/WEB-1')->assertOk()
+        ->assertJsonPath('data.reporter.name', 'Sam Smith')->assertJsonPath('data.assignee.name', 'Sam Smith');
+    $this->getJson('/api/v1/issues/WEB-1/activity')->assertOk()->assertSee('Sam Smith');
+});
+
+test('deactivated people are listed as Deactivated with their roles, and left out of pickers, @ and usage', function () {
+    $billedBefore = app(WorkspaceUsage::class)->billedUsers($this->ws);
+    offDeactivate($this, $this->sam)->assertSessionHasNoErrors();
+
+    $members = collect($this->actingAs($this->owner)->get(w('/settings/members'))->assertOk()->viewData('page')['props']['members']);
+    expect($members->firstWhere('email', 'sam@example.com'))->toMatchArray(['deactivated' => true, 'billed' => false, 'projects' => [['key' => 'WEB', 'role' => 'member']]])
+        ->and($members->firstWhere('email', 'alex@example.com')['deactivated'])->toBeFalse()
+        ->and(app(WorkspaceUsage::class)->billedUsers($this->ws))->toBe($billedBefore - 1)
+        ->and(collect(app(ProjectService::class)->issueOptions($this->web)['members'])->pluck('email')->all())->not->toContain('sam@example.com');
+
+    $this->actingAs($this->owner)->getJson(w('/projects/WEB/mentionable'))->assertOk()->assertDontSee('sam@example.com');
+
+    $comment = app(CommentService::class)->add($this->issue, $this->owner, 'Ping @sam@example.com');
+    expect(Mention::where('mentioned_user_id', $this->sam->id)->count())->toBe(0)
+        ->and(InboxItem::where('user_id', $this->sam->id)->where('event', 'mention')->count())->toBe(0)
+        ->and($comment->warnings[0]['code'])->toBe('mention_not_member');
+});
+
+test('an Admin cannot deactivate an Owner, nobody deactivates themselves, Members cannot deactivate, and a deactivated Owner is not counted as one', function () {
+    $adam = offPerson($this, 'adam', WorkspaceRole::Admin);
+    $otto = offPerson($this, 'otto', WorkspaceRole::Owner);
+
+    offDeactivate($this, $this->owner, as: $adam)->assertSessionHasErrors(['member' => WorkspaceMemberService::OWNERS_ONLY]);
+    offDeactivate($this, $this->owner)->assertSessionHasErrors(['member' => "You can't deactivate yourself. Ask another Owner or Admin."]);
+    offDeactivate($this, $this->alex, as: $this->sam)->assertForbidden();
+    expect($this->owner->workspaceRole($this->ws))->toBe(WorkspaceRole::Owner);
+
+    offDeactivate($this, $otto)->assertSessionHasNoErrors();
+    expect(fn () => $this->members->changeRole($this->ws, $this->owner, $this->owner, WorkspaceRole::Admin))
+        ->toThrow(ValidationException::class, WorkspaceMemberService::LAST_OWNER);
+
+    // Admins reactivate Members and Admins, never Owners.
+    offReactivate($this, $otto, as: $adam)->assertSessionHasErrors(['member' => WorkspaceMemberService::OWNERS_ONLY]);
+    // Reactivating someone who is active is a 404.
+    offReactivate($this, $this->alex)->assertNotFound();
+});
+
+test('the only Admin of a project needs a new Admin picked first, who must be an active member', function () {
+    $api = makeProject($this->owner, 'API');
+    addMember($api, $this->sam, ProjectRole::Admin);
+    // Olive leaves API's admin to Sam alone.
+    DB::table('project_user')->where('project_id', $api->id)->where('user_id', $this->owner->id)->delete();
+    $kim = offPerson($this, 'kim');
+    offDeactivate($this, $kim)->assertSessionHasNoErrors();
+
+    offDeactivate($this, $this->sam)->assertSessionHasErrors(['new_admins' => 'sam@example.com is the only admin of API. Pick a new admin for each first.']);
+    offDeactivate($this, $this->sam, ['new_admins' => ['API' => 'kim@example.com']])->assertSessionHasErrors('new_admins.API');
+    expect($this->sam->workspaceRole($this->ws))->toBe(WorkspaceRole::Member);
+
+    offDeactivate($this, $this->sam, ['new_admins' => ['api' => 'alex@example.com']])->assertSessionHasNoErrors();
+    expect($api->roleFor($this->alex))->toBe(ProjectRole::Admin)
+        ->and($this->sam->workspaceRole($this->ws))->toBeNull()
+        // Their own role stays for Reactivate.
+        ->and(DB::table('project_user')->where('project_id', $api->id)->where('user_id', $this->sam->id)->value('role'))->toBe('admin');
+});
+
+test('a deactivated Admin of a project does not count as its Admin', function () {
+    $api = makeProject($this->owner, 'API');
+    addMember($api, $this->sam, ProjectRole::Admin);
+    addMember($api, $this->alex, ProjectRole::Admin);
+    DB::table('project_user')->where('project_id', $api->id)->where('user_id', $this->owner->id)->delete();
+    offDeactivate($this, $this->sam)->assertSessionHasNoErrors();
+
+    // Alex is now API's only active Admin.
+    offDeactivate($this, $this->alex)->assertSessionHasErrors('new_admins');
+    $this->actingAs($this->owner)->get(w('/settings/members'))->assertInertia(fn ($p) => $p->where("soleAdminOf.{$this->alex->id}", ['API'])->etc());
+});
+
+test('the seat frees at once and Reactivate needs one: a full workspace answers plan_limit', function () {
+    $usage = app(WorkspaceUsage::class);
+    app(Entitlements::class)->set($this->ws, Entitlement::BilledUsers, '3', 'override');
+    expect($usage->billedUsers($this->ws))->toBe(3);
+
+    offDeactivate($this, $this->sam)->assertSessionHasNoErrors();
+    expect($usage->billedUsers($this->ws))->toBe(2);
+    addMember($this->web, offPerson($this, 'kim'), ProjectRole::Member);
+
+    offReactivate($this, $this->sam)->assertSessionHasErrors('plan_limit');
+    expect($this->sam->workspaceRole($this->ws))->toBeNull()
+        ->and(AuditLog::where('action', 'plan_limit.reached')->count())->toBe(1);
+
+    app(Entitlements::class)->set($this->ws, Entitlement::BilledUsers, '4', 'override');
+    offReactivate($this, $this->sam)->assertSessionHasNoErrors();
+    expect($this->sam->workspaceRole($this->ws))->toBe(WorkspaceRole::Member)
+        ->and($usage->billedUsers($this->ws))->toBe(4);
+});
+
+test('a Viewer reactivated on a full Viewers limit is refused too', function () {
+    $vic = offPerson($this, 'vic');
+    app(Entitlements::class)->set($this->ws, Entitlement::Viewers, '1', 'override');
+    offDeactivate($this, $vic)->assertSessionHasNoErrors();
+    offPerson($this, 'val');
+
+    expect(fn () => $this->members->reactivate($this->ws, $this->owner, $vic))->toThrow(PlanLimitReached::class);
+});
+
+test('deactivate sends member.removed and reactivate member.added, both with billed and valid against the contract', function () {
+    config(['pm.system_events_url' => 'https://platform.example.test/events', 'pm.system_events_secret' => 'events-secret']);
+
+    offDeactivate($this, $this->sam)->assertSessionHasNoErrors();
+    offReactivate($this, $this->sam)->assertSessionHasNoErrors();
+
+    $removed = SystemEvent::where('type', 'member.removed')->sole();
+    $added = SystemEvent::where('type', 'member.added')->sole();
+    expect($removed->payload)->toMatchArray(['role' => 'member', 'billed' => true])
+        ->and($removed->payload['user'])->toEqual(['id' => $this->sam->id, 'email' => 'sam@example.com', 'name' => 'Sam Smith'])
+        ->and($added->payload)->toMatchArray(['role' => 'member', 'billed' => true])
+        ->and($removed->payload['usage']['billed_users'])->toBe($added->payload['usage']['billed_users'] - 1);
+    foreach ([$removed, $added] as $event) {
+        $validator = new Validator;
+        $payload = json_decode(json_encode($event->payload));
+        $validator->validate($payload, (object) ['$ref' => 'file://'.base_path('docs/contract/events/member.json')]);
+        expect($validator->getErrors())->toBe([]);
+    }
+});
+
+test('audit rows: member.deactivated and member.reactivated, and their agents are revoked as owner_deactivated and stay revoked', function () {
+    [$agent] = makeAgent($this->sam, AgentLevel::Write);
+    AuditLog::query()->toBase()->delete();
+
+    offDeactivate($this, $this->sam)->assertSessionHasNoErrors();
+    offReactivate($this, $this->sam)->assertSessionHasNoErrors();
+
+    $rows = AuditLog::whereIn('action', ['member.deactivated', 'member.reactivated'])->orderBy('id')->get();
+    expect($rows->pluck('action')->all())->toBe(['member.deactivated', 'member.reactivated'])
+        ->and($rows->pluck('actor_user_id')->unique()->all())->toBe([$this->owner->id])
+        ->and($rows->pluck('target_label')->unique()->all())->toBe(['sam@example.com'])
+        ->and($rows[0]->metadata)->toEqual(['role' => 'member', 'billed' => true])
+        ->and($rows[1]->metadata)->toEqual(['role' => 'member', 'billed' => true])
+        ->and(AuditLog::where('action', 'agent.revoked')->sole()->metadata)->toEqual(['by' => 'system', 'reason' => 'owner_deactivated'])
+        ->and($agent->fresh()->status)->toBe(AgentStatus::Revoked);
+});
+
+test('groups drop their roles while someone is deactivated and Reactivate brings them back', function () {
+    $api = makeProject($this->owner, 'API');
+    $groups = app(GroupService::class);
+    $qa = $groups->create($this->ws, $this->owner, ['name' => 'QA', 'handle' => 'qa']);
+    $groups->addMembers($qa, $this->owner, ['sam@example.com']);
+    $groups->attach($api, $qa, ProjectRole::Admin, $this->owner);
+    expect($api->roleFor($this->sam))->toBe(ProjectRole::Admin);
+
+    offDeactivate($this, $this->sam)->assertSessionHasNoErrors();
+    expect(DB::table('project_user')->where('project_id', $api->id)->where('user_id', $this->sam->id)->exists())->toBeFalse()
+        ->and($this->web->roleFor($this->sam))->toBe(ProjectRole::Member)
+        ->and($qa->members()->whereKey($this->sam->id)->exists())->toBeTrue();
+
+    // A group change meanwhile leaves them out too.
+    $groups->changeRole($api, $qa, ProjectRole::Member, $this->owner);
+    expect(DB::table('project_user')->where('project_id', $api->id)->where('user_id', $this->sam->id)->exists())->toBeFalse();
+
+    offReactivate($this, $this->sam)->assertSessionHasNoErrors();
+    expect($api->roleFor($this->sam))->toBe(ProjectRole::Member)->and($this->web->roleFor($this->sam))->toBe(ProjectRole::Member);
+});
+
+test('reassign moves only open issues in projects the Admin can edit, lists the rest, and one Undo puts them back', function () {
+    makeIssue($this->web, $this->owner, ['title' => 'Done one', 'assignee' => 'sam@example.com', 'status' => 'Done']);
+    $ops = makeProject($this->alex, 'OPS');
+    addMember($ops, $this->sam, ProjectRole::Member);
+    makeIssue($ops, $this->alex, ['title' => 'Elsewhere', 'assignee' => 'sam@example.com']);
+    useWorkspace($this->ws);
+    offDeactivate($this, $this->sam)->assertSessionHasNoErrors();
+
+    $members = collect($this->actingAs($this->owner)->get(w('/settings/members'))->viewData('page')['props']['members']);
+    expect($members->firstWhere('email', 'sam@example.com')['open_issues'])->toBe(1);
+
+    $this->actingAs($this->owner)->from(w('/settings/members'))->post(w("/settings/members/{$this->sam->id}/reassign/preview"), ['to' => 'alex@example.com'])
+        ->assertSessionHasNoErrors();
+    $preview = session('bulk.preview');
+    expect($preview['items'])->toBe([['key' => 'WEB-1', 'version' => $this->issue->fresh()->version]])
+        ->and($preview['skipped'])->toBe([['key' => 'OPS-1', 'reason' => "You can't edit OPS-1."]]);
+
+    // Keys the preview didn't offer are dropped.
+    $this->actingAs($this->owner)->from(w('/settings/members'))->post(w("/settings/members/{$this->sam->id}/reassign"), [
+        'to' => 'alex@example.com', 'items' => [...$preview['items'], ['key' => 'WEB-2', 'version' => 1]],
+    ])->assertSessionHasNoErrors()->assertSessionHas('bulk.result.applied', ['WEB-1']);
+    $token = session('undo.data.token');
+    expect($this->issue->fresh()->assignee_id)->toBe($this->alex->id)
+        ->and(DB::table('issues')->where('title', 'Done one')->value('assignee_id'))->toBe($this->sam->id)
+        ->and(DB::table('issues')->where('title', 'Elsewhere')->value('assignee_id'))->toBe($this->sam->id)
+        ->and(AuditLog::where('action', 'issues.reassigned')->sole()->metadata)->toEqual(['count' => 1, 'from' => 'sam@example.com', 'to' => 'alex@example.com']);
+
+    $this->actingAs($this->owner)->from(w('/settings/members'))->post(w('/bulk-edit/undo'), ['token' => $token])->assertSessionHasNoErrors();
+    expect($this->issue->fresh()->assignee_id)->toBe($this->sam->id);
+});
+
+test('reassign is for deactivated people, to an active member, by Owners and Admins only', function () {
+    $this->actingAs($this->owner)->post(w("/settings/members/{$this->alex->id}/reassign/preview"), ['to' => 'olive@example.com'])->assertNotFound();
+    offDeactivate($this, $this->sam)->assertSessionHasNoErrors();
+    $kim = offPerson($this, 'kim');
+    offDeactivate($this, $kim)->assertSessionHasNoErrors();
+
+    $this->actingAs($this->owner)->from(w('/settings/members'))->post(w("/settings/members/{$this->sam->id}/reassign/preview"), ['to' => 'kim@example.com'])
+        ->assertSessionHasErrors('to');
+    $this->actingAs($this->alex)->post(w("/settings/members/{$this->sam->id}/reassign/preview"), ['to' => 'alex@example.com'])->assertForbidden();
+});
+
+test('an invitation to a deactivated person is refused, naming Reactivate', function () {
+    offDeactivate($this, $this->sam)->assertSessionHasNoErrors();
+
+    $this->actingAs($this->owner)->from(w('/settings/members'))->post(w('/settings/members/invitations'), ['email' => 'SAM@example.com', 'role' => 'member'])
+        ->assertSessionHasErrors(['email' => 'sam@example.com is already a deactivated member of Acme. Reactivate them in Members instead.']);
+    expect(WorkspaceInvitation::count())->toBe(0);
+});
+
+test('someone deactivated in one workspace keeps their other workspaces', function () {
+    $beta = makeWorkspace($this->owner, 'beta');
+    $beta->addMember($this->sam, WorkspaceRole::Member);
+    useWorkspace($this->ws);
+    offDeactivate($this, $this->sam)->assertSessionHasNoErrors();
+
+    $this->flushHeaders();
+    app('auth')->forgetGuards();
+    $this->actingAs($this->sam->fresh())->get('/beta/dashboard')->assertOk();
+    expect($this->sam->workspaces()->pluck('slug')->all())->toBe(['beta']);
+});
+
+test('task 4 carry-over: a deactivated member of @qa is not told, gets no row, is not counted, and Reactivate makes them mentionable again', function () {
+    $groups = app(GroupService::class);
+    $qa = $groups->create($this->ws, $this->owner, ['name' => 'QA', 'handle' => 'qa']);
+    $pat = offPerson($this, 'pat');
+    $groups->addMembers($qa, $this->owner, ['sam@example.com', 'alex@example.com', 'pat@example.com']);
+    offDeactivate($this, $this->sam)->assertSessionHasNoErrors();
+    offDeactivate($this, $pat)->assertSessionHasNoErrors();
+    InboxItem::query()->delete();
+
+    expect(collect(app(ProjectService::class)->issueOptions($this->web)['groups'])->firstWhere('handle', 'qa')['people'])->toBe(1);
+    $comment = app(CommentService::class)->add($this->issue, $this->owner, 'Ready for @qa');
+    expect(Mention::where('mentioned_user_id', $this->sam->id)->count())->toBe(0)
+        ->and(InboxItem::where('user_id', $this->sam->id)->where('event', 'mention')->count())->toBe(0)
+        ->and(InboxItem::where('user_id', $this->alex->id)->where('event', 'mention')->count())->toBe(1)
+        // Pat can't see WEB, but is deactivated: not counted.
+        ->and($comment->warnings)->toBe([]);
+
+    offReactivate($this, $this->sam)->assertSessionHasNoErrors();
+    expect(collect(app(ProjectService::class)->issueOptions($this->web)['groups'])->firstWhere('handle', 'qa')['people'])->toBe(2);
+    app(CommentService::class)->add($this->issue, $this->owner, 'Again @qa');
+    expect(Mention::where('mentioned_user_id', $this->sam->id)->count())->toBe(1)
+        ->and(InboxItem::where('user_id', $this->sam->id)->where('event', 'mention')->count())->toBe(1);
+});

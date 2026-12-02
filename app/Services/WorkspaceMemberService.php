@@ -4,11 +4,16 @@ namespace App\Services;
 
 use App\Enums\Entitlement;
 use App\Enums\ProjectRole;
+use App\Enums\StatusCategory;
 use App\Enums\WorkspaceRole;
 use App\Models\Project;
+use App\Models\SupportSession;
 use App\Models\User;
 use App\Models\Workspace;
+use Closure;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -21,7 +26,10 @@ class WorkspaceMemberService
 
     public const OWNERS_ONLY = 'Only Owners can add, change or remove Owners.';
 
-    public function __construct(private MembershipService $memberships, private AuditLogger $audit, private Entitlements $entitlements, private WorkspaceUsage $usage, private AgentService $agents, private GroupService $groups) {}
+    public function __construct(
+        private MembershipService $memberships, private AuditLogger $audit, private Entitlements $entitlements, private WorkspaceUsage $usage,
+        private AgentService $agents, private GroupService $groups, private SupportSessionService $support, private IssueService $issues, private BulkEditService $bulk,
+    ) {}
 
     public function changeRole(Workspace $workspace, User $actor, User $member, WorkspaceRole $role): void
     {
@@ -60,40 +68,8 @@ class WorkspaceMemberService
      */
     public function remove(Workspace $workspace, User $actor, User $member, array $newAdmins = []): void
     {
-        // Their projects first (id order), then the workspace row: a new Admin's project_user row share-locks its project, and
-        // group changes take projects before the workspace. The sole-Admin projects are among them.
-        $theirProjects = fn () => Project::where('workspace_id', $workspace->id)
-            ->whereIn('id', DB::table('project_user')->where('user_id', $member->id)->select('project_id'))->orderBy('id')->lockForUpdate()->get();
-        $this->entitlements->lockedAfter($workspace, $theirProjects, function () use ($workspace, $actor, $member, $newAdmins) {
-            // Spec 7.0c: new project admins who are Viewers become billed; the removed member's seat (if billed) frees one.
-            $newlyBilled = collect($newAdmins)->filter()->map(fn ($e) => strtolower(trim($e)))->unique()
-                ->reject(fn ($e) => $e === strtolower($member->email) || $this->usage->isBilled($workspace, $e) !== false)->count();
-            $adding = $newlyBilled - ($this->usage->isBilled($workspace, $member->email) ? 1 : 0);
-            if ($adding > 0) {
-                $this->entitlements->ensure($workspace, Entitlement::BilledUsers, $adding);
-            }
-
-            $role = $this->lockAndCheck($workspace, $actor, $member, false, 'member');
-            if ($role === WorkspaceRole::Owner) {
-                $this->ensureAnotherOwner($workspace, $member, 'member');
-            }
-
-            $keys = $this->memberships->soleAdminProjectKeys($member, $workspace);
-            $missing = array_values(array_diff($keys, array_keys(array_filter($newAdmins))));
-            if ($missing) {
-                throw ValidationException::withMessages([
-                    'new_admins' => "{$member->email} is the only admin of ".implode(', ', $missing).'. Pick a new admin for each first.',
-                ]);
-            }
-            foreach ($keys as $key) {
-                $admin = $workspace->members()->where('email', strtolower(trim($newAdmins[$key])))->first();
-                if (! $admin || $admin->is($member)) {
-                    throw ValidationException::withMessages([
-                        "new_admins.{$key}" => "Pick a member of {$workspace->name} other than {$member->email} as the new admin of {$key}.",
-                    ]);
-                }
-                $this->memberships->add($workspace->projects()->firstWhere('key', $key), $admin, ProjectRole::Admin);
-            }
+        $this->entitlements->lockedAfter($workspace, $this->projectsOf($workspace, $member), function () use ($workspace, $actor, $member, $newAdmins) {
+            [$role, $keys] = $this->handOver($workspace, $actor, $member, $newAdmins);
 
             $billed = $this->usage->memberBilled($workspace, $member->email) === true;
             $member->projects()->detach($workspace->projects()->pluck('id'));
@@ -103,6 +79,109 @@ class WorkspaceMemberService
             $workspace->members()->detach($member->id);
             $this->audit->log('member.removed', $member, [...array_filter(['role' => $role->value, 'new_admins' => $newAdmins ? array_intersect_key($newAdmins, array_flip($keys)) : null]), 'billed' => $billed], $workspace, $actor);
         });
+    }
+
+    /**
+     * 5-D1, 5-R14, 5-R15: takes $member out of the workspace while keeping their row, roles and groups for reactivate(). Same rights,
+     * last-Owner and sole-Admin rules as remove(), but nobody deactivates themselves. Revokes their agents and tokens here, ends
+     * their support sessions, and signs them out everywhere (sessions aren't per workspace; they sign in again to their others).
+     * Their groups stop giving them roles (5-R10) and their seat frees (5-D2).
+     *
+     * @param  array<string, string>  $newAdmins  project key => email, as remove()
+     */
+    public function deactivate(Workspace $workspace, User $actor, User $member, array $newAdmins = []): void
+    {
+        if ($actor->is($member)) {
+            throw ValidationException::withMessages(['member' => "You can't deactivate yourself. Ask another Owner or Admin."]);
+        }
+        $this->entitlements->lockedAfter($workspace, $this->projectsOf($workspace, $member), function (Collection $projects) use ($workspace, $actor, $member, $newAdmins) {
+            [$role, $keys] = $this->handOver($workspace, $actor, $member, $newAdmins);
+
+            $billed = $this->usage->memberBilled($workspace, $member->email) === true;
+            $workspace->members()->updateExistingPivot($member->id, ['deactivated_at' => now()]);
+            $projects->each(fn (Project $project) => $this->groups->syncRoles($project, [$member->id]));
+            $this->agents->revokeAllOf($member, $workspace, 'owner_deactivated');
+            $member->tokens()->where('workspace_id', $workspace->id)->delete();
+            SupportSession::where('workspace_id', $workspace->id)->where('target_user_id', $member->id)->whereNull('ended_at')->get()
+                ->each(fn (SupportSession $session) => $this->support->end($session));
+            // shortcut: only database sessions can be ended here; with another SESSION_DRIVER an open tab stays signed in
+            // (still refused by every workspace check), so switch drivers only with a per-user session index.
+            DB::table('sessions')->where('user_id', $member->id)->delete();
+            $member->forceFill(['remember_token' => Str::random(60)])->save();
+            $this->audit->log('member.deactivated', $member, [...array_filter(['role' => $role->value, 'new_admins' => $newAdmins ? array_intersect_key($newAdmins, array_flip($keys)) : null]), 'billed' => $billed], $workspace, $actor);
+        });
+    }
+
+    /**
+     * Brings a deactivated member back with their role, project rows and groups' roles; their agents and tokens stay revoked.
+     * Needs a seat (5-D2): plan_limit when the workspace has none.
+     */
+    public function reactivate(Workspace $workspace, User $actor, User $member): void
+    {
+        // Their project rows and their groups' projects (id order) before the workspace row: syncRoles may insert project_user rows.
+        $projects = fn () => Project::where('workspace_id', $workspace->id)->where(fn ($q) => $q
+            ->whereIn('id', DB::table('project_user')->where('user_id', $member->id)->select('project_id'))
+            ->orWhereIn('id', DB::table('group_project')->join('group_user', 'group_user.group_id', '=', 'group_project.group_id')
+                ->where('group_user.user_id', $member->id)->select('group_project.project_id')))
+            ->orderBy('id')->lockForUpdate()->get();
+        $this->entitlements->lockedAfter($workspace, $projects, function (Collection $projects) use ($workspace, $actor, $member) {
+            $role = $this->lockAndCheck($workspace, $actor, $member, false, 'member', deactivated: true);
+            $before = $this->usage->people($workspace);
+
+            $workspace->allMembers()->updateExistingPivot($member->id, ['deactivated_at' => null]);
+            $projects->each(fn (Project $project) => $this->groups->syncRoles($project, [$member->id]));
+
+            // Entitlements::ensurePerson's rule, counted from before they came back (they count already).
+            $billed = $this->usage->memberBilled($workspace, $member->email) === true;
+            $now = $before[strtolower($member->email)] ?? null;
+            $billedCount = count(array_filter($before));
+            if ($billed && $now !== true) {
+                $this->entitlements->ensureCount($workspace, Entitlement::BilledUsers, $billedCount);
+            } elseif (! $billed && $now === null) {
+                $this->entitlements->ensureCount($workspace, Entitlement::Viewers, count($before) - $billedCount);
+            }
+            $this->audit->log('member.reactivated', $member, ['role' => $role->value, 'billed' => $billed], $workspace, $actor);
+        });
+    }
+
+    /** 5-R16: how many of $member's open issues $viewer could reassign: in active projects $viewer can edit. */
+    public function openIssueCount(Workspace $workspace, User $member, User $viewer): int
+    {
+        // shortcut: checks the projects once per person counted; cache them per viewer if Members lists many deactivated people.
+        $editable = $viewer->accessibleProjects()->where('projects.workspace_id', $workspace->id)->active()->get()
+            ->filter(fn (Project $project) => $viewer->can('contribute', $project))->modelKeys();
+
+        return $this->issues->query($viewer, null, $this->openIssues($member))->reorder()->whereIn('issues.project_id', $editable)->count();
+    }
+
+    /** 5-R16: step 4's bulk preview of moving a deactivated person's open issues to $to, as $actor (skips and versions come from there). */
+    public function previewReassign(Workspace $workspace, User $actor, User $member, string $to): array
+    {
+        if (! $workspace->hasDeactivated($member->email)) {
+            throw ValidationException::withMessages(['member' => "{$member->email} is not a deactivated member of {$workspace->name}."])->status(404);
+        }
+        if (! $workspace->members()->where('email', strtolower(trim($to)))->exists()) {
+            $emails = $workspace->members()->orderBy('email')->limit(50)->pluck('email')->implode(', ');
+            throw ValidationException::withMessages(['to' => "{$to} is not an active member of {$workspace->name}. Members: {$emails}."]);
+        }
+
+        return $this->bulk->preview($actor, ['filter' => $this->openIssues($member)], ['assignee' => $to]);
+    }
+
+    /**
+     * Applies the previewed $items (key, version) that are still among $member's open issues, as one bulk edit with one Undo,
+     * and logs issues.reassigned. Returns BulkEditService::apply's result.
+     */
+    public function reassign(Workspace $workspace, User $actor, User $member, string $to, array $items): array
+    {
+        $offered = array_column($this->previewReassign($workspace, $actor, $member, $to)['items'], 'key');
+        $items = array_values(array_filter($items, fn (array $item) => in_array(strtoupper($item['key']), $offered, true)));
+        $result = $this->bulk->apply($actor, $items, ['assignee' => $to], false);
+        if ($result['applied']) {
+            $this->audit->log('issues.reassigned', $member, ['count' => count($result['applied']), 'from' => $member->email, 'to' => strtolower(trim($to))], $workspace, $actor);
+        }
+
+        return $result;
     }
 
     /**
@@ -154,16 +233,74 @@ class WorkspaceMemberService
             ->orderBy('name')->get()->where('owner_count', 1)->pluck('name')->all();
     }
 
-    /** Locks the workspace, then checks the rules on fresh roles; returns $member's current role. */
-    private function lockAndCheck(Workspace $workspace, User $actor, User $member, bool $makesOwner, string $field): WorkspaceRole
+    /** $member's projects in $workspace, locked in id order: lockedAfter's first step for remove() and deactivate(). */
+    private function projectsOf(Workspace $workspace, User $member): Closure
+    {
+        // Their projects first (id order), then the workspace row: a new Admin's project_user row share-locks its project, and
+        // group changes take projects before the workspace. The sole-Admin projects are among them.
+        return fn () => Project::where('workspace_id', $workspace->id)
+            ->whereIn('id', DB::table('project_user')->where('user_id', $member->id)->select('project_id'))->orderBy('id')->lockForUpdate()->get();
+    }
+
+    /**
+     * remove() and deactivate()'s checks under the locks: billed seats for new project Admins, rights, the last Owner, and a new
+     * Admin for each project $member is the only Admin of (added here). Returns [$member's role, those project keys].
+     *
+     * @return array{0: WorkspaceRole, 1: list<string>}
+     */
+    private function handOver(Workspace $workspace, User $actor, User $member, array $newAdmins): array
+    {
+        // Spec 7.0c: new project admins who are Viewers become billed; the member's seat (if billed) frees one.
+        $newlyBilled = collect($newAdmins)->filter()->map(fn ($e) => strtolower(trim($e)))->unique()
+            ->reject(fn ($e) => $e === strtolower($member->email) || $this->usage->isBilled($workspace, $e) !== false)->count();
+        $adding = $newlyBilled - ($this->usage->isBilled($workspace, $member->email) ? 1 : 0);
+        if ($adding > 0) {
+            $this->entitlements->ensure($workspace, Entitlement::BilledUsers, $adding);
+        }
+
+        $role = $this->lockAndCheck($workspace, $actor, $member, false, 'member');
+        if ($role === WorkspaceRole::Owner) {
+            $this->ensureAnotherOwner($workspace, $member, 'member');
+        }
+
+        $keys = $this->memberships->soleAdminProjectKeys($member, $workspace);
+        $missing = array_values(array_diff($keys, array_keys(array_filter($newAdmins))));
+        if ($missing) {
+            throw ValidationException::withMessages([
+                'new_admins' => "{$member->email} is the only admin of ".implode(', ', $missing).'. Pick a new admin for each first.',
+            ]);
+        }
+        foreach ($keys as $key) {
+            $admin = $workspace->members()->where('email', strtolower(trim($newAdmins[$key])))->first();
+            if (! $admin || $admin->is($member)) {
+                throw ValidationException::withMessages([
+                    "new_admins.{$key}" => "Pick a member of {$workspace->name} other than {$member->email} as the new admin of {$key}.",
+                ]);
+            }
+            $this->memberships->add($workspace->projects()->firstWhere('key', $key), $admin, ProjectRole::Admin);
+        }
+
+        return [$role, $keys];
+    }
+
+    /** 5-R16: open means To do or In progress; the same filter for the count, the preview and the apply. */
+    private function openIssues(User $member): array
+    {
+        return ['assignee' => [$member->email], 'category' => [StatusCategory::ToDo->value, StatusCategory::InProgress->value]];
+    }
+
+    /** Locks the workspace, then checks the rules on fresh roles; returns $member's current role ($deactivated: their kept one). */
+    private function lockAndCheck(Workspace $workspace, User $actor, User $member, bool $makesOwner, string $field, bool $deactivated = false): WorkspaceRole
     {
         Workspace::whereKey($workspace->id)->lockForUpdate()->first();
         $actorRole = $actor->workspaceRole($workspace);
-        $memberRole = $member->workspaceRole($workspace);
+        $memberRole = $deactivated
+            ? WorkspaceRole::tryFrom((string) $workspace->allMembers()->wherePivotNotNull('deactivated_at')->whereKey($member->id)->value('workspace_user.role'))
+            : $member->workspaceRole($workspace);
 
         $deny = fn (string $message, int $status = 422) => ValidationException::withMessages([$field => $message])->status($status);
         if (! $memberRole) {
-            throw $deny("{$member->email} is not a member of {$workspace->name}.", 404);
+            throw $deny("{$member->email} is not a ".($deactivated ? 'deactivated ' : '')."member of {$workspace->name}.", 404);
         }
         $leaving = $field === 'member' && $actor->is($member);
         if (! $leaving && ! in_array($actorRole, [WorkspaceRole::Owner, WorkspaceRole::Admin], true)) {

@@ -12,8 +12,8 @@ import { PropsWithChildren, useState } from 'react';
 
 type Field = 'status' | 'assignee' | 'group' | 'priority' | 'labels_add' | 'labels_remove' | 'sprint' | 'estimate' | 'delete';
 type Skip = { key: string; reason: string };
-type Preview = { items: { key: string; version: number }[]; skipped: Skip[]; unchanged: string[]; warned: { key: string; message: string }[] };
-type Bulk = { preview?: Preview; result?: { applied: string[]; skipped: Skip[]; unchanged: string[] } };
+export type Preview = { items: { key: string; version: number }[]; skipped: Skip[]; unchanged: string[]; warned: { key: string; message: string }[] };
+export type Bulk = { preview?: Preview; result?: { applied: string[]; skipped: Skip[]; unchanged: string[] } };
 
 const FIELDS: { value: Field; label: string; noun: string }[] = [
     { value: 'status', label: 'Status', noun: 'status' },
@@ -30,10 +30,10 @@ const FIELDS: { value: Field; label: string; noun: string }[] = [
 // The "Choose…" placeholder's value; never sent.
 const NONE = '__none';
 
-const issues = (n: number) => `${n} ${n === 1 ? 'issue' : 'issues'}`;
+export const issues = (n: number) => `${n} ${n === 1 ? 'issue' : 'issues'}`;
 
 /** Issues that already have the chosen value, listed like skipped ones. */
-const alreadySet = (keys: string[]): Skip[] => keys.map((key) => ({ key, reason: `${key} already has this value.` }));
+export const alreadySet = (keys: string[]): Skip[] => keys.map((key) => ({ key, reason: `${key} already has this value.` }));
 
 /** Spec 5.1: "Change priority on 34 issues", "Delete 12 issues". */
 const title = (field: Field, n: number) => (field === 'delete' ? `Delete ${issues(n)}` : `Change ${FIELDS.find((f) => f.value === field)!.noun} on ${issues(n)}`);
@@ -249,7 +249,7 @@ export default function BulkEditBar({
     );
 }
 
-function Skipped({ items, heading }: { items: Skip[]; heading: string }) {
+export function Skipped({ items, heading }: { items: Skip[]; heading: string }) {
     if (!items.length) return null;
 
     return (

@@ -79,7 +79,7 @@ class ProjectController extends Controller
     {
         Gate::authorize('view', $project);
 
-        return response()->json(['members' => $project->members()->orderBy('name')->get(['users.name', 'users.email'])->map(fn ($u) => ['name' => $u->name, 'email' => $u->email])->all()]);
+        return response()->json(['members' => $project->activeMembers()->orderBy('name')->get(['users.name', 'users.email'])->map(fn ($u) => ['name' => $u->name, 'email' => $u->email])->all()]);
     }
 
     public function settings(Request $request, Project $project): Response

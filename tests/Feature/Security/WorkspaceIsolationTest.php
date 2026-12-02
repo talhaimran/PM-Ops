@@ -37,6 +37,7 @@ use App\Services\LabelService;
 use App\Services\NotificationService;
 use App\Services\SprintService;
 use App\Services\StatusService;
+use App\Services\WorkspaceMemberService;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -261,6 +262,11 @@ function isolationRouteCases(): array
         'DELETE {workspace}/settings/members/invitations/{invitation}' => ['alpha/settings/members/invitations/{INV}', []],
         'PATCH {workspace}/settings/members/{user}' => ['alpha/settings/members/{U}', ['role' => 'member']],
         'DELETE {workspace}/settings/members/{user}' => ['alpha/settings/members/{U}', []],
+        // Spec 7.15 offboarding: B's person answers like a missing one, and B's issues are never moved (a deactivated one: below).
+        'POST {workspace}/settings/members/{user}/deactivate' => ['alpha/settings/members/{U}/deactivate', []],
+        'POST {workspace}/settings/members/{user}/reactivate' => ['alpha/settings/members/{U}/reactivate', []],
+        'POST {workspace}/settings/members/{user}/reassign/preview' => ['alpha/settings/members/{U}/reassign/preview', ['to' => 'ann@example.com']],
+        'POST {workspace}/settings/members/{user}/reassign' => ['alpha/settings/members/{U}/reassign', ['to' => 'ann@example.com', 'items' => [['key' => '{I}', 'version' => 1]]]],
     ];
 }
 
@@ -591,6 +597,19 @@ test('acting in A, an MCP tool never shows or changes B and answers B like somet
     }
     expect(workspaceSnapshot($this->b))->toBe($this->bBefore);
 })->with(fn () => array_keys(isolationToolCases()));
+
+test('spec 7.15: someone deactivated in B is not listed, reactivated or reassigned from A', function () {
+    $carol = User::factory()->create(['email' => 'carol-b@example.com']);
+    $this->b->addMember($carol, WorkspaceRole::Member);
+    app(WorkspaceMemberService::class)->deactivate($this->b, $this->bob, $carol);
+    $before = workspaceSnapshot($this->b);
+
+    $this->actingAs($this->ann)->get('/alpha/settings/members')->assertOk()->assertDontSee('carol-b@example.com');
+    $this->actingAs($this->ann)->post("/alpha/settings/members/{$carol->id}/reactivate")->assertNotFound();
+    $this->actingAs($this->ann)->post("/alpha/settings/members/{$carol->id}/reassign/preview", ['to' => 'ann@example.com'])->assertNotFound();
+    $this->actingAs($this->ann)->post("/alpha/settings/members/{$carol->id}/reassign", ['to' => 'ann@example.com', 'items' => [['key' => 'OPS-1', 'version' => 1]]])->assertNotFound();
+    expect(workspaceSnapshot($this->b))->toBe($before);
+});
 
 test('plain-English search in A sends nothing of B to the provider', function () {
     aiReady($this->a);
