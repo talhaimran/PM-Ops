@@ -51,7 +51,7 @@ class ImportController extends Controller
         // Flashed for one page view: every error, the first SHOWN rows with descriptions shortened (the page shows their start).
         $items = array_map(fn ($item) => isset($item['description']) ? [...$item, 'description' => Str::limit($item['description'], 80)] : $item, array_slice($preview['items'], 0, self::SHOWN));
 
-        return back()->with('import_preview', [...$preview, 'items' => $items, 'total' => count($preview['items']), 'mapping' => $mapping]);
+        return back()->with('import_preview', [...$preview, 'items' => $items, 'numbers' => array_slice($preview['numbers'], 0, self::SHOWN), 'total' => count($preview['items']), 'mapping' => $mapping]);
     }
 
     public function store(ImportMappingRequest $request, Project $project): RedirectResponse

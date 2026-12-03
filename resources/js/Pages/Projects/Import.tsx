@@ -41,7 +41,7 @@ export default function Import({
 }: {
     project: Project;
     upload: { name: string; headers: string[]; sample: string[][]; rows: number; delimiter: string; mapping: Mapping } | null;
-    preview: { items: Item[]; total: number; errors: { row: number; message: string }[]; labels: string[]; upload: string; mapping: Mapping } | null;
+    preview: { items: Item[]; numbers: number[]; total: number; errors: { row: number; message: string }[]; labels: string[]; upload: string; mapping: Mapping } | null;
     limits: { rows: number; mb: number };
 }) {
     const errors = usePage().props.errors as Record<string, string>;
@@ -203,8 +203,8 @@ export default function Import({
                                         </thead>
                                         <tbody className="divide-y divide-line">
                                             {current.items.map((item, i) => (
-                                                <tr key={i} className={bad.has(i + 1) ? 'tint-bad' : undefined}>
-                                                    <td className="px-3 py-2 text-muted">{i + 1}</td>
+                                                <tr key={i} className={bad.has(current.numbers[i]) ? 'tint-bad' : undefined}>
+                                                    <td className="px-3 py-2 text-muted">{current.numbers[i]}</td>
                                                     {mapped.map(([f]) => {
                                                         const v = item[f];
                                                         return (

@@ -19,9 +19,11 @@ use App\Services\AiSettingsService;
 use App\Services\ApprovalService;
 use App\Services\CommentService;
 use App\Services\CurrentWorkspace;
+use App\Services\GroupService;
 use App\Services\IssueService;
 use App\Services\LabelService;
 use App\Services\LinkService;
+use App\Services\ProjectCategoryService;
 use App\Services\ProjectService;
 use App\Services\ReactionService;
 use App\Services\SavedFilterService;
@@ -34,7 +36,7 @@ use Illuminate\Database\Seeder;
 /**
  * Demo workspace built through the real services, so keys, ranks and the activity log are valid.
  * Logins (local only): demo@example.com / password; alex@example.com and sam@example.com use the same password.
- * Workspace "Demo" (/demo): demo is Owner, alex Admin, sam Member (and a Viewer in WEB).
+ * Workspace "Demo" (/demo): demo is Owner, alex Admin, sam Member (a direct Viewer in WEB, Member there through the QA group).
  */
 class DemoSeeder extends Seeder
 {
@@ -72,6 +74,14 @@ class DemoSeeder extends Seeder
         ]);
         $project->members()->attach($alex, ['role' => ProjectRole::Member->value, 'direct_role' => ProjectRole::Member->value]);
         $project->members()->attach($sam, ['role' => ProjectRole::Viewer->value, 'direct_role' => ProjectRole::Viewer->value]);
+
+        // Step 5 (spec 7.15): group "QA" gives sam Member on WEB (his direct Viewer role stays; the highest wins), and one category.
+        $groups = app(GroupService::class);
+        $qa = $groups->create($workspace, $demo, ['name' => 'QA', 'handle' => 'qa']);
+        $groups->addMembers($qa, $demo, [$sam->email]);
+        $groups->attach($project, $qa, ProjectRole::Member, $demo);
+        $categories = app(ProjectCategoryService::class);
+        $categories->assign($project, $categories->create('Marketing', $demo), $demo);
 
         foreach (['frontend' => '#3b82f6', 'backend' => '#10b981', 'ux' => '#a855f7', 'devops' => '#f59e0b', 'bug-bash' => '#ef4444'] as $name => $color) {
             $labels->create($project, ['name' => $name, 'color' => $color]);

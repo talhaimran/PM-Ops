@@ -81,9 +81,9 @@ class WatcherService
         }
         // Before the lookup: its error lists the project's members.
         Gate::forUser($actor)->authorize($ability.'Others', $issue);
-        $user = $issue->project->members()->where('email', $email)->first();
+        $user = $issue->project->activeMembers()->where('email', $email)->first();
         if (! $user) {
-            $emails = $issue->project->members()->orderBy('email')->limit(50)->pluck('email')->implode(', ');
+            $emails = $issue->project->activeMembers()->orderBy('email')->limit(50)->pluck('email')->implode(', ');
             throw ValidationException::withMessages(['user' => "{$email} is not a member of {$issue->project->key}. Add one of: {$emails}."]);
         }
 

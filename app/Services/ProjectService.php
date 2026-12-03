@@ -89,10 +89,10 @@ class ProjectService
         $rows = $user->accessibleProjects()->active()->whereHas('members', fn ($m) => $m->whereKey($user->id))
             ->leftJoin('project_categories', 'project_categories.id', '=', 'projects.category_id')
             ->orderByRaw('project_categories.id is null')->orderBy('project_categories.position')->orderBy('project_categories.id')->orderBy('projects.key')
-            ->select('projects.key', 'projects.name', 'project_categories.name as category_name')->limit(self::SIDEBAR_LIMIT + 1)->get();
+            ->select('projects.key', 'projects.name', 'project_categories.id as category_id', 'project_categories.name as category_name')->limit(self::SIDEBAR_LIMIT + 1)->get();
 
-        $groups = $rows->take(self::SIDEBAR_LIMIT)->groupBy(fn ($p) => $p->category_name ?? 'Other')
-            ->map(fn ($projects, $name) => ['name' => $name, 'projects' => $projects->map(fn ($p) => ['key' => $p->key, 'name' => $p->name])->values()->all()])->values()->all();
+        $groups = $rows->take(self::SIDEBAR_LIMIT)->groupBy(fn ($p) => $p->category_id ?? 'other') // by id: a category named "Other" stays its own heading
+            ->map(fn ($projects) => ['name' => $projects[0]->category_name ?? 'Other', 'projects' => $projects->map(fn ($p) => ['key' => $p->key, 'name' => $p->name])->values()->all()])->values()->all();
 
         return ['groups' => $groups, 'more' => $rows->count() > self::SIDEBAR_LIMIT];
     }

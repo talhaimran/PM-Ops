@@ -15,7 +15,7 @@ interface Group {
     id: number;
     name: string;
     handle: string;
-    members: { id: number; name: string; email: string }[];
+    members: { id: number; name: string; email: string; deactivated: boolean }[];
     projects: { key: string; role: ProjectRole }[];
 }
 
@@ -161,7 +161,10 @@ function GroupCard({ group, onDelete }: { group: Group; onDelete: () => void }) 
                     {group.members.map((m) => (
                         <li key={m.id} className="flex items-center gap-2 py-2 text-sm">
                             <div className="min-w-0 flex-1">
-                                <div className="truncate text-text">{m.name}</div>
+                                <div className="truncate text-text">
+                                    {m.name}
+                                    {m.deactivated && <span className="ml-2 inline-flex h-pill-h items-center rounded-pill px-2.5 text-xs tint-amber">Deactivated</span>}
+                                </div>
                                 <div className="truncate text-muted">{m.email}</div>
                             </div>
                             <button type="button" aria-label={`Remove ${m.name} from @${group.handle}`} className={iconButton} onClick={() => router.delete(route('groups.members.destroy', [group.id, m.id]), visit)}>

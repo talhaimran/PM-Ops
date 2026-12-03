@@ -10,6 +10,7 @@ use App\Models\AuditLog;
 use App\Models\User;
 use App\Services\AgentService;
 use App\Services\Entitlements;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Laravel\Sanctum\PersonalAccessToken;
 
@@ -165,4 +166,24 @@ test('a stale instance cannot act on an agent revoked meanwhile: the row is lock
     expect(Agent::findOrFail($agent->id)->only(['status', 'permission_level']))->toEqual(['status' => AgentStatus::Revoked, 'permission_level' => AgentLevel::Read])
         ->and(PersonalAccessToken::where('agent_id', $agent->id)->exists())->toBeFalse()
         ->and(AuditLog::where('action', 'agent.revoked')->count())->toBe(1);
+});
+
+test('final review: create and update lock the agent\'s projects before the workspace row', function () {
+    $order = function (callable $act) {
+        $locks = [];
+        DB::listen(function ($q) use (&$locks) {
+            if (str_contains($q->sql, 'for update') && preg_match('/from `(projects|workspaces)`/', $q->sql, $m)) {
+                $locks[] = $m[1];
+            }
+        });
+        $act();
+
+        return array_values(array_unique($locks));
+    };
+
+    $agent = null;
+    expect($order(function () use (&$agent) {
+        [$agent] = $this->agents->create($this->owner, ['name' => 'scoped', 'level' => 'write', 'projects' => ['WEB']]);
+    }))->toBe(['projects', 'workspaces']);
+    expect($order(fn () => $this->agents->update($agent, $this->owner, ['projects' => ['API']])))->toBe(['projects', 'workspaces']);
 });

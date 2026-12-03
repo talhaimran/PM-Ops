@@ -8,10 +8,12 @@ use App\Models\Issue;
 use App\Models\Label;
 use App\Models\Project;
 use App\Models\User;
+use App\Services\CsvImportService;
 use App\Services\CurrentWorkspace;
 use App\Services\GroupService;
 use App\Services\ProjectService;
 use App\Services\WorkspaceMemberService;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -141,7 +143,7 @@ test('every field maps through the shared input shape; all good imports N issues
     expect(Issue::count())->toBe(5);
 });
 
-test('each bad row is listed with its 1-based row number and the create_issue message; Import is refused and nothing is created', function () {
+test('each bad row is listed with its spreadsheet row number (header = row 1) and the create_issue message; Import is refused and nothing is created', function () {
     $dee = addMember($this->web, User::factory()->create(['email' => 'dee@example.com']), ProjectRole::Member);
     app(WorkspaceMemberService::class)->deactivate($this->ws, $this->owner, $dee);
     $csv = csvRows([
@@ -160,20 +162,20 @@ test('each bad row is listed with its 1-based row number and the create_issue me
     $errors = session('import_preview')['errors'];
     $by = collect($errors)->groupBy('row')->map(fn ($e) => $e->pluck('message')->implode(' | '));
 
-    expect($by->keys()->all())->toBe([2, 3, 4, 5, 6, 7])
-        ->and($by[2])->toBe('Unknown status "Nope". Valid statuses for WEB: To Do, In Progress, In Review, Done.')
-        ->and($by[3])->toStartWith('stranger@example.com is not a member of WEB. Assign one of:')
-        ->and($by[4])->toStartWith('dee@example.com is deactivated in Acme. Assign one of:')
-        ->and($by[5])->toBe('Design is not a team on WEB. Use one of: QA.')
-        ->and($by[6])->toBe('The title field must not be greater than 255 characters.')
-        ->and($by[7])->toContain('The title field is required.')
-        ->and($by[7])->toContain('The type must be one of: task, bug, story, epic.')
-        ->and($by[7])->toContain('The priority must be one of:')
-        ->and($by[7])->toContain('The story points field must be an integer.')
-        ->and($by[7])->toContain('The due date must be a date like 2026-12-31.');
+    expect($by->keys()->all())->toBe([3, 4, 5, 6, 7, 8])
+        ->and($by[3])->toBe('Unknown status "Nope". Valid statuses for WEB: To Do, In Progress, In Review, Done.')
+        ->and($by[4])->toStartWith('stranger@example.com is not a member of WEB. Assign one of:')
+        ->and($by[5])->toStartWith('dee@example.com is deactivated in Acme. Assign one of:')
+        ->and($by[6])->toBe('Design is not a team on WEB. Use one of: QA.')
+        ->and($by[7])->toBe('The title field must not be greater than 255 characters.')
+        ->and($by[8])->toContain('The title field is required.')
+        ->and($by[8])->toContain('The type must be one of: task, bug, story, epic.')
+        ->and($by[8])->toContain('The priority must be one of:')
+        ->and($by[8])->toContain('The story points field must be an integer.')
+        ->and($by[8])->toContain('The due date must be a date like 2026-12-31.');
 
     csvImport($this)->assertSessionHasErrors('rows');
-    expect(session('errors')->first('rows'))->toBe('6 rows have errors, so nothing was imported. Row 2: Unknown status "Nope". Valid statuses for WEB: To Do, In Progress, In Review, Done.');
+    expect(session('errors')->first('rows'))->toBe('6 rows have errors, so nothing was imported. Row 3: Unknown status "Nope". Valid statuses for WEB: To Do, In Progress, In Review, Done.');
     expect(Issue::count())->toBe(2)->and(AuditLog::where('action', 'issues.imported')->count())->toBe(0);
 });
 
@@ -181,7 +183,28 @@ test('an unknown epic key is a row error, the same message create_issue gives', 
     csvUpload($this, csvRows([['A', '', '', '', '', '', '', '', '', '', '', 'WEB-99', '']]));
     csvPreview($this);
 
-    expect(session('import_preview')['errors'])->toBe([['row' => 1, 'message' => 'Issue "WEB-99" was not found in WEB. Links must point to an issue in the same project (e.g. WEB-1).']]);
+    expect(session('import_preview')['errors'])->toBe([['row' => 2, 'message' => 'Issue "WEB-99" was not found in WEB. Links must point to an issue in the same project (e.g. WEB-1).']]);
+});
+
+test('row numbers count the header and blank lines, and a multi-line cell is one row', function () {
+    $header = 'Title,Description,Type,Status,Priority,Assignee,Team,Labels,Estimate,Due,Start,Epic,Parent';
+    csvUpload($this, "{$header}\nA,,,,,,,,,,,,\n\n\"Multi\nline\",,,,,,,,,,,,\nBad,,,Nope,,,,,,,,,\n");
+    csvPreview($this);
+
+    expect(session('import_preview')['errors'])->toHaveCount(1)->and(session('import_preview')['errors'][0]['row'])->toBe(5)
+        ->and(session('import_preview')['numbers'])->toBe([2, 4, 5]);
+    csvImport($this)->assertSessionHasErrors(['rows' => '1 row has errors, so nothing was imported. Row 5: Unknown status "Nope". Valid statuses for WEB: To Do, In Progress, In Review, Done.']);
+});
+
+test('an import re-checks the project is writable after locking it', function () {
+    csvUpload($this, csvRows([csvLine('A')]));
+    $preview = app(CsvImportService::class)->preview($this->web, $this->sam, CSV_MAPPING);
+    // The controller's check passed on the loaded model; the archive commits before the lock.
+    Project::whereKey($this->web->id)->update(['archived_at' => now()]);
+
+    expect(fn () => app(CsvImportService::class)->import($this->web, $this->sam, CSV_MAPPING, $preview['upload']))
+        ->toThrow(AuthorizationException::class, 'WEB is archived. Restore it to make changes.');
+    expect(Issue::count())->toBe(2);
 });
 
 test('Review Focus 4: a formula cell is imported as text and the CSV export gives it the leading quote', function () {
@@ -290,13 +313,13 @@ test('fix 3: Import refuses a file uploaded after the preview it was sent with',
     expect(Issue::count())->toBe(4);
 });
 
-test('fix 4: a row that fails inside the import transaction is named by its 1-based row number', function () {
+test('fix 4: a row that fails inside the import transaction is named by its spreadsheet row number', function () {
     csvUpload($this, csvRows([csvLine('First'), csvLine('Second', 'In Review')]));
     $inReview = $this->web->statuses()->get()->firstWhere('name', 'In Review')->id;
     // Between the import's own re-check and the second create, In Review leaves the project.
     Issue::created(fn () => DB::table('column_statuses')->where('status_id', $inReview)->delete());
 
-    csvImport($this)->assertSessionHasErrors(['rows' => '1 row has errors, so nothing was imported. Row 2: Unknown status "In Review". Valid statuses for WEB: To Do, In Progress, Done.']);
+    csvImport($this)->assertSessionHasErrors(['rows' => '1 row has errors, so nothing was imported. Row 3: Unknown status "In Review". Valid statuses for WEB: To Do, In Progress, Done.']);
     expect(Issue::count())->toBe(2);
 });
 
@@ -304,7 +327,7 @@ test('fix 4: a label someone else creates meanwhile is reported on the first row
     csvUpload($this, csvRows([csvLine('First', labels: 'alpha'), csvLine('Second', labels: 'beta')]));
     Label::created(fn (Label $l) => $l->name === 'alpha' && DB::table('labels')->insert(['project_id' => $l->project_id, 'name' => 'beta', 'color' => '#6b7280', 'created_at' => now(), 'updated_at' => now()]));
 
-    csvImport($this)->assertSessionHasErrors(['rows' => '1 row has errors, so nothing was imported. Row 2: WEB already has a label named "beta".']);
+    csvImport($this)->assertSessionHasErrors(['rows' => '1 row has errors, so nothing was imported. Row 3: WEB already has a label named "beta".']);
     expect(Issue::count())->toBe(2)->and($this->web->labels()->pluck('name')->all())->toBe(['ui']);
 });
 
@@ -325,7 +348,7 @@ test('fix 7: the preview page carries the first 100 rows and the total, and ever
 
     $preview = session('import_preview');
     expect($preview['items'])->toHaveCount(100)->and($preview['total'])->toBe(150)
-        ->and($preview['errors'])->toBe([['row' => 150, 'message' => 'Unknown status "Nope". Valid statuses for WEB: To Do, In Progress, In Review, Done.']]);
+        ->and($preview['errors'])->toBe([['row' => 151, 'message' => 'Unknown status "Nope". Valid statuses for WEB: To Do, In Progress, In Review, Done.']]);
 });
 
 test('fix 2: the upload waits in the cache, not the session, keyed per person and project, for 30 minutes', function () {

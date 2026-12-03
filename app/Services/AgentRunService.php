@@ -282,6 +282,7 @@ class AgentRunService
     {
         // Fresh each step: a suspension or a settings change made during the run counts.
         $workspace->refresh();
+        $issue->project->refresh(); // archived (or Mode C changed) since the run loaded it
         $maxSteps = (int) $workspace->setting('run_max_steps');
         $budget = (int) $workspace->setting('run_token_budget');
 

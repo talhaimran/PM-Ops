@@ -12,6 +12,8 @@ use App\Models\User;
 use App\Services\CommentService;
 use App\Services\IssueService;
 use App\Services\WatcherService;
+use App\Services\WorkspaceMemberService;
+use Illuminate\Validation\ValidationException;
 use Inertia\Testing\AssertableInertia as Assert;
 
 // Spec 7.10 (3-R2, 3-R3): watchers, auto-watching and who may add whom.
@@ -218,4 +220,11 @@ test('a manual watch upgrades an auto row, and auto-watching never downgrades a 
     expect($source())->toBe('manual');
     $this->watchers->autoWatch($this->issue, $this->bob);
     expect($source())->toBe('manual');
+});
+
+test('a deactivated person cannot be named as a watcher', function () {
+    app(WorkspaceMemberService::class)->deactivate($this->project->workspace, $this->ann, $this->bob);
+
+    expect(fn () => $this->watchers->target($this->issue, 'bob@example.com', $this->ann))
+        ->toThrow(ValidationException::class, 'bob@example.com is not a member of WEB. Add one of: ann@example.com, cat@example.com, vic@example.com.');
 });

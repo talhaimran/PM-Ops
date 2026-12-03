@@ -31,13 +31,15 @@ class GroupController extends Controller
         $workspace = $this->current->get();
         Gate::authorize('manageGroups', $workspace);
 
+        $deactivated = $workspace->allMembers()->wherePivotNotNull('deactivated_at')->pluck('users.id')->flip();
+
         return Inertia::render('Settings/Groups', [
             // shortcut: every group with all its people and projects, uncapped; paginate if workspaces reach hundreds of groups.
             'groups' => Group::where('workspace_id', $workspace->id)
                 ->with(['members' => fn ($q) => $q->orderBy('name'), 'projects' => fn ($q) => $q->orderBy('key')])->orderBy('name')->get()
                 ->map(fn (Group $g) => [
                     'id' => $g->id, 'name' => $g->name, 'handle' => $g->handle,
-                    'members' => $g->members->map(fn ($u) => ['id' => $u->id, 'name' => $u->name, 'email' => $u->email])->all(),
+                    'members' => $g->members->map(fn ($u) => ['id' => $u->id, 'name' => $u->name, 'email' => $u->email, 'deactivated' => $deactivated->has($u->id)])->all(),
                     'projects' => $g->projects->map(fn ($p) => ['key' => $p->key, 'role' => $p->pivot->role])->all(),
                 ])->all(),
         ]);
