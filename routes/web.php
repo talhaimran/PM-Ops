@@ -24,6 +24,7 @@ use App\Http\Controllers\Web\PlainSearchController;
 use App\Http\Controllers\Web\ProjectArchiveController;
 use App\Http\Controllers\Web\ProjectCategoryController;
 use App\Http\Controllers\Web\ProjectController;
+use App\Http\Controllers\Web\ProjectExportController;
 use App\Http\Controllers\Web\ProjectMemberController;
 use App\Http\Controllers\Web\SavedFilterController;
 use App\Http\Controllers\Web\SprintController;
@@ -207,6 +208,8 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
         Route::post('/join', [ProjectController::class, 'join'])->name('join');
         Route::post('/archive', [ProjectArchiveController::class, 'archive'])->name('archive');
         Route::post('/restore', [ProjectArchiveController::class, 'restore'])->name('restore');
+        // 5-R18: the full JSON export (ResolveWorkspace lets Owners and Admins of an archived workspace reach it).
+        Route::get('/export.json', ProjectExportController::class)->name('export')->middleware('throttle:10,1,project-export');
         Route::post('/issues', [IssueController::class, 'store'])->name('issues.store');
         // 5-R17: CSV import (web and people only); upload, preview and import share one bucket per person.
         Route::get('/import', [ImportController::class, 'show'])->name('import');

@@ -105,6 +105,14 @@ class ProjectPolicy
         return $this->deletable($user, $this->adminOf($user, $project));
     }
 
+    /** 5-R18: project Admins and workspace Owners/Admins (no join needed), people only; archived or not. */
+    public function export(User $user, Project $project): Response
+    {
+        return $this->peopleOnly($user, $project->roleFor($user)?->canManage() || $this->seesAll($user, $project)
+            ? Response::allow()
+            : Response::deny("Only {$project->key}'s Admins and the workspace's Owners and Admins can export it."));
+    }
+
     public function delete(User $user, Project $project): Response
     {
         return $this->archive($user, $project);

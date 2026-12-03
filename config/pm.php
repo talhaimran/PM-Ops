@@ -33,6 +33,8 @@ return [
     'shift_limit' => (int) env('PM_SHIFT_LIMIT', 500),
     // 4-R19: rows in a CSV export of issues.
     'export_limit' => (int) env('PM_EXPORT_LIMIT', 10_000),
+    // 5-R18: issues read per chunk in a project's JSON export (memory grows with this, not the project).
+    'export_chunk' => 200,
     // 4-D2: issues in one web bulk edit ("select all N matching" included).
     'bulk_limit' => (int) env('PM_BULK_LIMIT', 500),
     // 5-D7: one CSV import takes at most this many rows and kilobytes (all or nothing).

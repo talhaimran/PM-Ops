@@ -233,6 +233,8 @@ function isolationRouteCases(): array
         'POST {workspace}/projects/{project}/import/upload' => ['alpha/projects/{P}/import/upload', []],
         'POST {workspace}/projects/{project}/import/preview' => ['alpha/projects/{P}/import/preview', ['mapping' => ['title' => 0]]],
         'POST {workspace}/projects/{project}/import' => ['alpha/projects/{P}/import', ['mapping' => ['title' => 0], 'upload' => str_repeat('0', 64)]],
+        // 5-R18: the project export. B's project answers like a missing one.
+        'GET {workspace}/projects/{project}/export.json' => ['alpha/projects/{P}/export.json', []],
         'GET {workspace}/settings/projects' => ['alpha/settings/projects', []],
         'POST {workspace}/settings/categories' => ['alpha/settings/categories', ['name' => 'x'], false],
         'PATCH {workspace}/settings/categories/{category}' => ['alpha/settings/categories/{CAT}', ['name' => 'x']],
