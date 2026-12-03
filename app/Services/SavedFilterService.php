@@ -78,7 +78,8 @@ class SavedFilterService
         $project = $this->shareTarget($user, $data['visibility'] ?? 'private', $data['project'] ?? null);
 
         // Counted under the workspace lock, so two quick saves can't both pass (4-D1: private and shared count alike).
-        return $this->entitlements->locked($workspace, function () use ($user, $workspace, $data, $filter, $project) {
+        // A project filter's project_id share-locks its project: take the project first (CLAUDE.md lock order).
+        return $this->entitlements->lockedAfter($workspace, fn () => $project ? Project::whereKey($project->id)->lockForUpdate()->first() : null, function () use ($user, $workspace, $data, $filter, $project) {
             $this->entitlements->ensureCount($workspace, Entitlement::SavedFiltersPerUser, SavedFilter::where('workspace_id', $workspace->id)->where('user_id', $user->id)->count());
 
             return SavedFilter::create([

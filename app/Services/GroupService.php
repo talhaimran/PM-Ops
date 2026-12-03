@@ -27,6 +27,10 @@ class GroupService
 {
     public const NO_ADMIN = '%s must keep at least one admin. Make another member an admin first.';
 
+    public const NO_ADMIN_ARCHIVED = '%s is archived and must keep at least one admin. Roles can\'t change there: an Owner can join it as Admin, or restore it first.';
+
+    private const ARCHIVED_HINT = ' %s is archived: an Owner can join it as Admin, or restore it.';
+
     public function __construct(private Entitlements $entitlements, private WorkspaceUsage $usage, private AuditLogger $audit) {}
 
     /** @param array{name: string, handle: string} $data */
@@ -64,6 +68,7 @@ class GroupService
         $this->change($group, $actor, null, 'group', function (Group $group, Workspace $workspace) use ($actor) {
             $ids = $group->members()->pluck('users.id')->all();
             $this->audit->log('group.deleted', $group, ['name' => $group->name, 'handle' => $group->handle], $workspace, $actor);
+            // shortcut: the FK clears issues.group_id (nullOnDelete) with no activity row or version bump, so an editor holding the old version sees no conflict; log and bump per issue if that matters.
             $group->delete();
 
             return $ids;
@@ -230,7 +235,13 @@ class GroupService
         $result = $write();
         $lost = $before->diff($admins()->pluck('project_id'));
         if ($lost->isNotEmpty()) {
-            throw ValidationException::withMessages([$field => sprintf(self::NO_ADMIN, Project::whereKey($lost->all())->orderBy('key')->pluck('key')->implode(', '))]);
+            $projects = Project::whereKey($lost->all())->orderBy('key')->get();
+            $message = sprintf(self::NO_ADMIN, $projects->pluck('key')->implode(', '));
+            // Roles can't change on an archived project, so "make another member an admin" is no way out there.
+            if ($archived = $projects->reject->isWritable()->pluck('key')->implode(', ')) {
+                $message = $projects->contains->isWritable() ? $message.sprintf(self::ARCHIVED_HINT, $archived) : sprintf(self::NO_ADMIN_ARCHIVED, $archived);
+            }
+            throw ValidationException::withMessages([$field => $message]);
         }
 
         return $result;

@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Services\CurrentWorkspace;
 use App\Services\Entitlements;
 use App\Services\SavedFilterService;
+use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
@@ -346,4 +347,17 @@ test('final review: MCP list_saved_filters and run_saved_filter hide a WEB-share
     apiAs($this->member, AgentLevel::Read, ['OPS']);
     PmServer::tool(ListSavedFilters::class)->assertOk()->assertDontSee('Web shared');
     PmServer::tool(RunSavedFilter::class, ['id' => $id])->assertHasErrors(['no saved filters yet']);
+});
+
+test('final review: saving a project filter locks the project row before the workspace row', function () {
+    $locks = [];
+    DB::listen(function ($q) use (&$locks) {
+        if (str_contains($q->sql, 'for update') && preg_match('/from `(projects|workspaces)`/', $q->sql, $m)) {
+            $locks[] = $m[1];
+        }
+    });
+
+    saveFilter($this->webAdmin, ['visibility' => 'project', 'project' => 'WEB'])->assertRedirect();
+
+    expect(array_values(array_unique($locks)))->toBe(['projects', 'workspaces']);
 });

@@ -16,6 +16,7 @@ use App\Models\AiProvider;
 use App\Models\AuditLog;
 use App\Models\InboxItem;
 use App\Models\IssueStatusHistory;
+use App\Models\Project;
 use App\Models\ProjectAgentSettings;
 use App\Models\Status;
 use App\Models\User;
@@ -594,6 +595,22 @@ test('fix 2: a workspace suspended mid-run stops the run at its next step', func
     $run = runAgentNow(startTriage($this));
 
     expect([$run->status, $run->error])->toBe([AgentRunStatus::Failed, 'This workspace is suspended. You can view and export, but not make changes.'])
+        ->and($ai->calls)->toHaveCount(1);
+});
+
+test('final review: a project archived mid-run stops the run at its next step', function () {
+    $ai = scriptAi([
+        function () {
+            Project::whereKey($this->web->id)->update(['archived_at' => now()]);
+
+            return toolReply('read_issue', ['key' => 'WEB-1']);
+        },
+        toolReply('read_issue', ['key' => 'WEB-1']),
+    ]);
+
+    $run = runAgentNow(startTriage($this));
+
+    expect([$run->status, $run->error])->toBe([AgentRunStatus::Failed, 'WEB-1 was archived'])
         ->and($ai->calls)->toHaveCount(1);
 });
 

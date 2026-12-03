@@ -15,6 +15,7 @@ use App\Services\Entitlements;
 use App\Services\GroupService;
 use App\Services\MembershipService;
 use App\Services\ProjectService;
+use App\Services\WorkspaceMemberService;
 use App\Services\WorkspaceUsage;
 use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -303,6 +304,29 @@ test('a group change that would leave a project without an Admin is refused, nam
     $this->actingAs($alice)->patch(w("/projects/WEB/members/{$alice->id}"), ['role' => 'admin'])->assertSessionHasNoErrors();
     $this->actingAs($alice)->delete(w("/projects/WEB/groups/{$leads->id}"))->assertSessionHasNoErrors();
     expect(grpRole($this->web, $alice))->toBe('admin');
+});
+
+test('on an archived project the last-Admin refusal says how out', function () {
+    $alice = grpPerson('alice');
+    $leads = grpMake($this, 'leads', [$alice]);
+    grpAttach($this, 'WEB', $leads, 'admin')->assertSessionHasNoErrors();
+    $this->actingAs($this->owner)->delete(w("/projects/WEB/members/{$this->owner->id}"))->assertSessionHasNoErrors();
+    app(ProjectService::class)->archive($this->web, $alice);
+
+    $this->actingAs($this->owner)->delete(w("/settings/groups/{$leads->id}"))
+        ->assertSessionHasErrors(['group' => "WEB is archived and must keep at least one admin. Roles can't change there: an Owner can join it as Admin, or restore it first."]);
+    expect(grpRole($this->web, $alice))->toBe('admin');
+});
+
+test('Settings Groups marks a deactivated person', function () {
+    $alice = grpPerson('alice');
+    $bob = grpPerson('bob');
+    grpMake($this, 'design', [$alice, $bob]);
+    app(WorkspaceMemberService::class)->deactivate($this->ws, $this->owner, $alice);
+
+    $this->actingAs($this->owner)->get(w('/settings/groups'))->assertInertia(fn (Assert $p) => $p
+        ->where('groups.0.members.0.email', 'alice@example.com')->where('groups.0.members.0.deactivated', true)
+        ->where('groups.0.members.1.deactivated', false));
 });
 
 test('only project Admins, and workspace Owners and Admins who joined, add a group to a project; an archived project refuses', function () {

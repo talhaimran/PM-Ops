@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Http\Requests\Issues\StoreIssueRequest;
 use App\Models\Project;
 use App\Models\User;
+use App\Policies\ProjectPolicy;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -78,10 +79,10 @@ class CsvImportService
     }
 
     /**
-     * Every row as issue input, and every row's errors (1-based, the header row not counted). `labels` are the label names the
+     * Every row as issue input, and every row's errors (`row` is the spreadsheet row, the header being row 1), `numbers` each item's row. `labels` are the label names the
      * project doesn't have yet: import() creates them (5-R17), at most `pm.import_new_labels`. `upload` is the upload's id.
      *
-     * @return array{items: list<array>, errors: list<array{row: int, message: string}>, labels: list<string>, upload: string}
+     * @return array{items: list<array>, numbers: list<int>, errors: list<array{row: int, message: string}>, labels: list<string>, upload: string}
      */
     public function preview(Project $project, User $user, array $mapping): array
     {
@@ -91,7 +92,7 @@ class CsvImportService
     /** preview() for an upload already read, so import() reads the cache once. */
     private function check(Project $project, array $upload, array $mapping): array
     {
-        [$headers, $rows] = $this->parse($upload['csv'], $upload['delimiter']);
+        [$headers, $rows, $numbers] = $this->parse($upload['csv'], $upload['delimiter']);
         foreach ($mapping as $field => $column) {
             if ($column !== null && $column >= count($headers)) {
                 throw ValidationException::withMessages(["mapping.{$field}" => 'Column '.($column + 1)." isn't in the file; it has ".count($headers).' columns.']);
@@ -112,7 +113,7 @@ class CsvImportService
                 }
             } catch (ValidationException $e) {
                 foreach (collect($e->errors())->flatten() as $message) {
-                    $errors[] = ['row' => $i + 1, 'message' => $message];
+                    $errors[] = ['row' => $numbers[$i], 'message' => $message];
                 }
             }
         }
@@ -121,7 +122,7 @@ class CsvImportService
             throw ValidationException::withMessages(['mapping.labels' => 'The file has '.count($new)." labels {$project->key} doesn't have yet; an import creates at most {$cap}. Create them first, or map Labels to another column."]);
         }
 
-        return ['items' => $items, 'errors' => $errors, 'labels' => array_values($new), 'upload' => $upload['id']];
+        return ['items' => $items, 'numbers' => $numbers, 'errors' => $errors, 'labels' => array_values($new), 'upload' => $upload['id']];
     }
 
     /**
@@ -142,22 +143,24 @@ class CsvImportService
 
         $count = DB::transaction(function () use ($project, $actor, $preview, $name) {
             // The project row before the label inserts (which share-lock it), as create() takes it next.
-            Project::whereKey($project->id)->lockForUpdate()->first();
+            ProjectPolicy::ensureWritable(Project::whereKey($project->id)->lockForUpdate()->firstOrFail());
             // What changed since the re-check above (a label made meanwhile, a status removed) is named by its row too.
             foreach ($preview['labels'] as $label) {
                 try {
                     $this->labels->create($project, ['name' => $label]);
                 } catch (ValidationException $e) {
                     $row = collect($preview['items'])->search(fn ($item) => in_array(Str::lower($label), array_map(Str::lower(...), $item['labels'] ?? []), true));
-                    throw $this->refused(1, $row + 1, collect($e->errors())->flatten()->first());
+                    throw $this->refused(1, $preview['numbers'][$row], collect($e->errors())->flatten()->first());
                 }
             }
             try {
+                // shortcut: createMany notifies per row, so a description naming @qa or an email notifies once per row (mention rows are kept);
+                // add a no-notify option to create() if imports with many mentions appear.
                 $count = $this->issues->createMany($project, $actor, $preview['items'])->count();
             } catch (ValidationException $e) {
                 $key = array_key_first($e->errors());
                 $row = (int) explode('.', $key)[1];
-                throw $this->refused(1, $row + 1, preg_replace('/^\[issues\.\d+\] /', '', $e->errors()[$key][0]));
+                throw $this->refused(1, $preview['numbers'][$row], preg_replace('/^\[issues\.\d+\] /', '', $e->errors()[$key][0]));
             }
             $this->audit->log('issues.imported', $project, ['count' => $count, 'file' => $name], actor: $actor);
 
@@ -209,9 +212,10 @@ class CsvImportService
     }
 
     /**
-     * The header (trimmed) and the rows under it, blank lines skipped, split on $delimiter (from delimiter()).
+     * The header (trimmed) and the rows under it, blank lines skipped, split on $delimiter (from delimiter()). The third item
+     * is each row's number as a spreadsheet shows it: the header is row 1, blank lines count, a multi-line cell is one row.
      *
-     * @return array{0: list<string>, 1: list<list<string>>}
+     * @return array{0: list<string>, 1: list<list<string>>, 2: list<int>}
      */
     private function parse(string $csv, string $delimiter): array
     {
@@ -220,8 +224,10 @@ class CsvImportService
         fwrite($handle, $csv);
         rewind($handle);
         $headers = null;
-        $rows = [];
+        $rows = $numbers = [];
+        $line = 0;
         while (($row = fgetcsv($handle, separator: $delimiter, escape: '')) !== false) {
+            $line++;
             if ($row === [null]) {
                 continue;
             }
@@ -237,6 +243,7 @@ class CsvImportService
                 throw ValidationException::withMessages(['file' => 'The file has more than '.number_format($max).' rows. Split it and import each part.']);
             } else {
                 $rows[] = $row;
+                $numbers[] = $line;
             }
         }
         fclose($handle);
@@ -252,7 +259,7 @@ class CsvImportService
             $seen[$key] = true;
         }
 
-        return [$headers, $rows];
+        return [$headers, $rows, $numbers];
     }
 
     /** One row as issue input: mapped, non-empty cells only (so defaults apply); type and priority lower-cased; labels split on , or ;. */

@@ -11,8 +11,10 @@ use App\Http\Middleware\EnsureWorkspaceWritable;
 use App\Models\Agent;
 use App\Models\AgentRun;
 use App\Models\ApprovalRequest;
+use App\Models\Project;
 use App\Models\User;
 use App\Models\Workspace;
+use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -65,7 +67,7 @@ class AgentService
         $name = trim($data['name']);
         $projectIds = $this->projectIds($owner, $data['projects'] ?? []);
 
-        return $this->entitlements->locked($workspace, function () use ($owner, $workspace, $data, $name, $projectIds) {
+        return $this->entitlements->lockedAfter($workspace, $this->lockProjects($projectIds), function () use ($owner, $workspace, $data, $name, $projectIds) {
             $mine = $this->agentsOf($workspace->id, $owner->id);
             $this->ensureUniqueName($mine, $name);
             $this->entitlements->ensureCount($workspace, Entitlement::AgentsPerUser, $mine->count());
@@ -94,7 +96,7 @@ class AgentService
         $owner = $agent->owner()->firstOrFail();
         $projectIds = array_key_exists('projects', $data) ? $this->projectIds($owner, $data['projects'] ?? []) : null;
 
-        return $this->entitlements->locked($agent->workspace()->firstOrFail(), function () use ($agent, $actor, $data, $projectIds) {
+        return $this->entitlements->lockedAfter($agent->workspace()->firstOrFail(), $this->lockProjects($projectIds ?? []), function () use ($agent, $actor, $data, $projectIds) {
             $this->lockFresh($agent);
             $this->ensureNotRevoked($agent);
             $before = ['name' => $agent->name, 'level' => $agent->permission_level->value, 'projects' => $this->projectKeys($agent)];
@@ -365,6 +367,12 @@ class AgentService
     }
 
     /** @return list<int> ids of the given keys, which must all be projects $owner can reach here */
+    /** The projects an agent is scoped to, locked in id order before the workspace row (the CLAUDE.md lock order: agent_projects rows share-lock their project). */
+    private function lockProjects(array $ids): Closure
+    {
+        return fn () => Project::whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get();
+    }
+
     private function projectIds(User $owner, array $keys): array
     {
         $keys = collect($keys)->map(fn ($k) => strtoupper(trim($k)))->unique();

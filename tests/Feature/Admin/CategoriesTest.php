@@ -117,6 +117,14 @@ test('the sidebar groups the person\'s projects by category order, Other last, l
         ->where('sidebarProjects.groups', fn ($groups) => collect($groups)->flatMap(fn ($g) => collect($g['projects'])->pluck('key'))->sort()->values()->all() === ['OPS', 'WEB']));
 });
 
+test('a category named Other stays apart from the uncategorized projects', function () {
+    $other = category($this, 'Other');
+    $this->actingAs($this->owner)->patch(w('/settings/projects/WEB/category'), ['category_id' => $other->id]);
+
+    $this->actingAs($this->owner)->get(w('/dashboard'))->assertInertia(fn (Assert $p) => $p
+        ->where('sidebarProjects.groups', fn ($groups) => collect($groups)->map(fn ($g) => [$g['name'], collect($g['projects'])->pluck('key')->all()])->all() === [['Other', ['WEB']], ['Other', ['OPS']]]));
+});
+
 test('the sidebar lists at most 30 projects, then points to All projects', function () {
     foreach (range(1, 31) as $i) {
         makeProject($this->owner, 'P'.str_pad($i, 2, '0', STR_PAD_LEFT));
