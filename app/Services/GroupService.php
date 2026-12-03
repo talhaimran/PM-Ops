@@ -21,7 +21,7 @@ use Illuminate\Validation\ValidationException;
  * project_user.role: each person's role in a project is the highest of their direct role and their groups' roles.
  * Callers authorized manageGroups (Settings → Groups) or ProjectPolicy::manage (a project's groups).
  * Lock order (change()): the group row, then the group's project rows (id order), then the workspace row
- * (Entitlements::locked), then project_user rows.
+ * (Entitlements::lockedAfter), then project_user rows.
  */
 class GroupService
 {

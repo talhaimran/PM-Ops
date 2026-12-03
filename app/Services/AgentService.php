@@ -366,13 +366,13 @@ class AgentService
         return $token->plainTextToken;
     }
 
-    /** @return list<int> ids of the given keys, which must all be projects $owner can reach here */
     /** The projects an agent is scoped to, locked in id order before the workspace row (the CLAUDE.md lock order: agent_projects rows share-lock their project). */
     private function lockProjects(array $ids): Closure
     {
         return fn () => Project::whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get();
     }
 
+    /** @return list<int> ids of the given keys, which must all be projects $owner can reach here */
     private function projectIds(User $owner, array $keys): array
     {
         $keys = collect($keys)->map(fn ($k) => strtoupper(trim($k)))->unique();
