@@ -185,6 +185,18 @@ An Owner can delete a workspace at **Settings → General**. It locks at once an
 
 Deleting an issue or comment (web, API or MCP) is a soft delete: it disappears everywhere but can be restored from the web app. `php artisan issues:purge` removes anything deleted more than 30 days ago; it is scheduled daily, so run the scheduler in production (`php artisan schedule:work`, or cron with `schedule:run`). The scheduler also runs `links:reconcile-duplicates` daily, which adds the `duplicates` link to a Close as Duplicate whose link failed to save.
 
+## Admin extras
+
+All of these are web only and for people (agents get no settings tools). Owners and Admins of a workspace manage groups, categories and deactivation; the project actions need the project role named.
+
+- **Groups:** **Settings → Groups** (Owners and Admins) makes a group with a name and a handle (`@qa`) and adds workspace members. A project Admin adds a group to a project under project settings → Members with one role; each person keeps the highest of their direct role and their groups' roles. `@qa` in a comment or description tells each person in the group who can see the issue (once), and an issue's **Team** can be a group. Adding someone through a group can need a seat on a limited plan.
+- **Archiving:** a project Admin or Owner archives a project from project settings. It becomes read-only for everyone, drops out of lists, pickers, My issues and Search unless you filter for it, and stops counting toward the plan's project limit. Restore it from the same place (needs a free project slot). Joining an archived project stays allowed so an Owner can restore it.
+- **Templates:** **New project** offers Scrum, Kanban and Bug tracking cards, or **Copy setup from** an existing project (columns, statuses, labels, agent instructions and Mode C; no issues, members or sprints).
+- **Categories:** **Settings → Projects** (Owners and Admins) names and orders categories and assigns each project to one; the sidebar groups projects by category and the filter bar has a category field.
+- **CSV import:** **Import CSV** on a project's Issues page (Members and Admins, not on archived projects). Upload a UTF-8 CSV (comma, semicolon or tab separated; up to `PM_IMPORT_KB` and `PM_IMPORT_ROWS` rows), map columns, check the preview of every row, then import. It is all or nothing: any row error is listed with its row number and nothing is saved. Unknown labels are created (up to `PM_IMPORT_NEW_LABELS`); that is the only place they are. The pending upload is kept in the cache for 30 minutes, per person and project.
+- **Project export:** project settings → **Export project** (project Admins and workspace Owners and Admins) downloads one JSON file with columns, statuses, labels, groups, members, sprints and every issue with its comments, links, watchers and history. It works on every plan, in a suspended workspace and for archived projects. Deleted issues and comments, and anything you couldn't see, are left out. It is read as the export starts, not a snapshot, so changes made while it streams may or may not be in it (`exported_at` says when it started). 10 a minute per person.
+- **Deactivation and offboarding:** **Settings → Members → Deactivate** blocks a person's access without removing them: their sessions, tokens and agents are revoked, their group roles stop applying and they can't be assigned new issues, but their history stays. Deactivating the last Owner or a project's only Admin asks you to pick a replacement. **Reassign issues** moves their open issues to someone else in one batch (one Undo). Reactivate needs a free seat; Remove still works for a deactivated person.
+
 ## Tests and lint
 
 ```bash

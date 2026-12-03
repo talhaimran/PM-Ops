@@ -12,6 +12,7 @@ use App\Models\AgentRun;
 use App\Models\AiProvider;
 use App\Models\ApprovalRequest;
 use App\Models\CommentReaction;
+use App\Models\Group;
 use App\Models\InboxItem;
 use App\Models\Issue;
 use App\Models\IssueLink;
@@ -49,7 +50,9 @@ test('demo seed builds a usable project and prints a working token', function ()
 
     expect($project->roleFor($demo)?->value)->toBe('admin')
         ->and($project->members()->count())->toBe(3)
-        ->and($project->roleFor(User::firstWhere('email', 'sam@example.com'))?->value)->toBe('viewer')
+        ->and($project->roleFor(User::firstWhere('email', 'sam@example.com'))?->value)->toBe('member')
+        ->and(Group::where('handle', 'qa')->sole()->members()->pluck('email')->all())->toBe(['sam@example.com'])
+        ->and($project->category()->value('name'))->toBe('Marketing')
         ->and($project->workspace_id)->toBe($workspace->id)
         ->and(Issue::count())->toBeGreaterThanOrEqual(28)->toBeLessThanOrEqual(35)
         ->and(Issue::where('type', IssueType::Epic)->count())->toBe(3)

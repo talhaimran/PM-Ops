@@ -91,6 +91,16 @@ Spec section 5 lists the conventions for all new code; these are how step 0 buil
 - Billing link: `BillingLink` builds the signed 5-minute token; Owners only, hidden when unset or in a support session.
 - Contract: JSON Schemas in `docs/contract/` (admin-api, events, billing-token) are validated by `ContractTest`; change a payload and its schema together.
 
+## Admin extras (step 5)
+- `GroupService` is the only writer of the group tables, and `GroupService::syncRoles` is the only writer of effective project roles (highest of `project_user.direct_role` and group roles). `MembershipService` writes `direct_role` then syncs; last-Admin checks go through `GroupService::keepingAdmins`. Group changes run in `Entitlements::locked` and refuse with `plan_limit`.
+- `Project::isWritable()` is the archived rule; `ProjectPolicy::ensureWritable` refuses with "WEB is archived. Restore it to make changes." Lists and pickers leave archived projects out unless a filter or `archived: true` names one. `ProjectService::archive` / `restore`; categories only through `ProjectCategoryService`.
+- `Workspace::members()` hides deactivated people (so sessions, tokens, channels, mentions and `WorkspaceUsage` skip them); `allMembers()` is for the Members page, the audit log's people filter, deactivate/reactivate and removal only. `Project::activeMembers()` is for assignee pickers and "only Admin" counts. `WorkspaceMemberService::deactivate` / `reactivate` / `reassign` are the only paths.
+- `IssueService::resolveTeamId` resolves the `group` input (handle or name) and requires a `group_project` row; `RenderedText::groupMentions()` and `MentionService::sync` handle `@handle`.
+- `UndoService::signature` signs a web Undo of an issue edit (`undo_sig`); without it the Undo is refused.
+- `CsvImportService` is the only importer: the pending upload lives in the cache (`pm:import:{workspace}:{user}:{project}`, 30 min), `preview()` and `import()` run the same checks, import is all-or-nothing in one transaction. Limits `pm.import_kb`, `pm.import_rows`, `pm.import_new_labels`. Web and people only.
+- `ProjectExportService::stream()` is the only exporter (`ProjectPolicy::export`, works in every workspace and project state, streams in `pm.export_chunk` chunks). It's not a snapshot (`exported_at`).
+- Project templates: `App\Support\ProjectTemplates` and `ProjectService::create(template | copy_from)`; web form only. Every action here writes an `AuditLogger` event and nothing in step 5 adds a REST or MCP tool.
+
 ## Search and filters (step 4)
 - `FilterService` is the only filter: `rules()`/`schema()` for input, `normalize()` then `apply()` on a query, `options()` for the choices a viewer may see (at most `OPTION_LIMIT` per field). Board, lists, Search, export, REST, MCP, saved filters, bulk "all matching" and plain-English search all go through it; don't add another filter path.
 - Saved filters: `SavedFilterService` is the only writer (web only); `SavedFilter::visibleTo` is the one read rule. A shared filter runs inside its project with the runner's visibility.
