@@ -168,13 +168,11 @@ class IssueService
             foreach ($subs as $sub) {
                 $made[] = $this->copy($sub->setRelation('project', $issue->project), $actor, $clone->key, $byIssue->get($sub->id, collect()));
             }
-            $copies->each(fn (IssueLink $l) => $l->source_issue_id === $issue->id
-                ? $this->links->link($clone, $l->type->value, $l->target, $actor)
-                : $this->links->link($l->source, $l->type->value, $clone, $actor));
-
             $used = [];
             if ($rows->isNotEmpty()) {
-                // Last, so the workspace row comes after every project row the links took (CLAUDE.md lock order).
+                // Lock sequence: the project row (create), then the workspace row here, then the other issues the links lock.
+                // Before the link copies, so no issue row of another project is held while waiting for the workspace row
+                // (a status merge there takes project, workspace, issue).
                 $workspace = Workspace::findOrFail($issue->project->workspace_id);
                 $this->entitlements->locked($workspace, function () use ($workspace, $rows, $made, $byIssue, $actor, $files, &$used) {
                     $this->attachments->ensureRoom($workspace, (int) $rows->sum('size'));
@@ -183,6 +181,10 @@ class IssueService
                     }
                 });
             }
+
+            $copies->each(fn (IssueLink $l) => $l->source_issue_id === $issue->id
+                ? $this->links->link($clone, $l->type->value, $l->target, $actor)
+                : $this->links->link($l->source, $l->type->value, $clone, $actor));
 
             return [$clone, $used];
         });

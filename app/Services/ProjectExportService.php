@@ -33,6 +33,9 @@ class ProjectExportService
 {
     private const FLAGS = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR;
 
+    /** Files added before the archive is closed and reopened: libzip keeps a handle per added file until close. */
+    public int $reopenEvery = 200;
+
     public function __construct(private AttachmentService $attachments) {}
 
     /**
@@ -59,10 +62,14 @@ class ProjectExportService
             $zip = new ZipArchive;
             $zip->open($zipPath, ZipArchive::OVERWRITE) === true || throw new RuntimeException('Could not create the export file.');
             $zip->addFile($jsonPath, 'export.json');
+            $added = 0;
             foreach ($files as $a) {
                 // Read from the disk when the zip is closed, one file at a time (not held in memory).
                 if (is_file($path = $this->attachments->path($a))) {
                     $zip->addFile($path, self::entry($project, $a));
+                    if (++$added % $this->reopenEvery === 0) {
+                        $zip->close() && $zip->open($zipPath) === true || throw new RuntimeException('Could not write the export file.');
+                    }
                 } else {
                     Log::warning('An attachment file is missing from the export.', ['attachment' => $a->id, 'path' => $a->path]);
                 }

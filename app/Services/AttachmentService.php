@@ -203,7 +203,7 @@ class AttachmentService
             ])->id;
         }
         if ($ids && $to->description !== null) {
-            $text = preg_replace_callback('/\battachment:(\d+)/', fn ($m) => isset($ids[$m[1]]) ? "attachment:{$ids[$m[1]]}" : $m[0], $to->description);
+            $text = preg_replace_callback('/\battachment:(\d+)/i', fn ($m) => isset($ids[(int) $m[1]]) ? "attachment:{$ids[(int) $m[1]]}" : $m[0], $to->description);
             if ($text !== $to->description) {
                 Issue::whereKey($to->id)->update(['description' => $text]);
                 $to->description = $text;

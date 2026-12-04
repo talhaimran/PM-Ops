@@ -7,11 +7,14 @@ use App\Mcp\Tools\CloneIssue;
 use App\Mcp\Tools\SearchIssues;
 use App\Models\Activity;
 use App\Models\Attachment;
+use App\Models\AuditLog;
 use App\Models\Issue;
+use App\Models\IssueLink;
 use App\Models\User;
 use App\Services\AttachmentService;
 use App\Services\Entitlements;
 use App\Services\IssueService;
+use App\Services\LinkService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 
@@ -109,7 +112,8 @@ test('storage: a clone that does not fit is plan_limit, with no rows and no copi
     $this->actingAs($this->bob)->postJson(w('/issues/WEB-1/clone'), ['attachments' => true])
         ->assertForbidden()->assertJson(['error' => 'plan_limit', 'limit' => 'storage_mb']);
 
-    expect(Issue::count())->toBe(1)->and(Attachment::count())->toBe(1)->and(($this->files)())->toBe($before);
+    expect(Issue::count())->toBe(1)->and(Attachment::count())->toBe(1)->and(($this->files)())->toBe($before)
+        ->and(AuditLog::where('action', 'plan_limit.reached')->count())->toBe(1);
     // Without the option it still clones.
     $this->actingAs($this->bob)->postJson(w('/issues/WEB-1/clone'), [])->assertRedirect();
 });
@@ -152,4 +156,30 @@ test('has_attachments filters search, REST and MCP and ignores deleted files', f
     PmServer::tool(SearchIssues::class, ['filter' => ['has_attachments' => true]])->assertOk()->assertSee('With')->assertDontSee('Deleted');
     PmServer::tool(SearchIssues::class, ['filter' => ['has_attachments' => 'maybe']])->assertHasErrors(['The has_attachments filter must be true or false.']);
     $this->actingAs($this->bob)->get(w('/search?has_attachments=true'))->assertOk();
+});
+
+test('references are rewritten case-insensitively and by number, never inside a longer id', function () {
+    $a = ($this->store)($this->issue, 'a.txt');
+    app(IssueService::class)->update($this->issue->refresh(), $this->ann, [
+        'description' => "Attachment:{$a->id} attachment:0{$a->id} attachment:{$a->id}9 ATTACHMENT:{$a->id}",
+    ]);
+
+    ($this->clone)()->assertRedirect();
+
+    $new = Attachment::where('issue_id', Issue::where('number', 2)->value('id'))->sole()->id;
+    expect(Issue::where('number', 2)->value('description'))->toBe("attachment:{$new} attachment:{$new} attachment:{$a->id}9 attachment:{$new}");
+});
+
+test('a clone with links to another project and attachments works', function () {
+    $ops = makeProject($this->ann, 'OPS');
+    addMember($ops, $this->bob, ProjectRole::Member);
+    $other = makeIssue($ops, $this->ann, ['title' => 'Other']);
+    app(LinkService::class)->link($this->issue, 'relates to', $other, $this->ann);
+    ($this->store)($this->issue, 'a.txt', 'AAA');
+
+    ($this->clone)(['attachments' => true, 'links' => true])->assertRedirect();
+
+    $clone = Issue::where('project_id', $this->project->id)->where('number', 2)->sole();
+    expect(Attachment::where('issue_id', $clone->id)->count())->toBe(1)
+        ->and(IssueLink::where('type', 'relates to')->count())->toBe(2);
 });

@@ -122,3 +122,26 @@ test('only people who may export get the zip; a Member and a Viewer cannot', fun
     $this->actingAs($sam)->get(w('/projects/WEB/export.zip'))->assertForbidden();
     expect(glob(sys_get_temp_dir().'/pm-export*') ?: [])->toBe([]);
 });
+
+test('a zip with more files than one batch reopens the archive and keeps every file byte for byte', function () {
+    $bytes = [];
+    foreach (range(1, 5) as $n) {
+        $a = ($this->store)($this->issue, "f{$n}.txt", "content {$n}");
+        $bytes["files/WEB/{$a->id}-f{$n}.txt"] = "content {$n}";
+    }
+    $service = app(ProjectExportService::class);
+    $service->reopenEvery = 2;
+
+    $path = $service->zip($this->web, $this->ann);
+    $zip = new ZipArchive;
+    expect($zip->open($path))->toBeTrue();
+    $found = [];
+    for ($i = 0; $i < $zip->numFiles; $i++) {
+        $found[$zip->getNameIndex($i)] = $zip->getFromIndex($i);
+    }
+    $zip->close();
+    unlink($path);
+    unset($found['export.json']);
+
+    expect($found)->toBe($bytes);
+});
