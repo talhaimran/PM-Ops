@@ -4,6 +4,7 @@ use App\Enums\WorkspaceRole;
 use App\Models\AuditLog;
 use App\Models\User;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -94,4 +95,38 @@ test('the switcher gets a signed logo link for each of the viewer\'s workspaces,
 
 test('a Member gets 403 before the file is looked at', function () {
     ($this->upload)($this->member, UploadedFile::fake()->create('big.png', 5000))->assertForbidden();
+});
+
+/** The attachments disk with deletes of $old failing (the real disk throws); everything else passes through. */
+function diskFailingToDelete(string $old): void
+{
+    $fake = Storage::disk('attachments');
+    $mock = Mockery::mock($fake)->makePartial();
+    $mock->shouldReceive('delete')->andReturnUsing(fn ($paths) => $paths === $old ? throw new RuntimeException('disk gone') : $fake->delete($paths));
+    Storage::set('attachments', $mock);
+}
+
+test('owner review: a failed delete of the old logo never undoes the new one; it is logged', function () {
+    ($this->upload)($this->owner, ($this->png)());
+    $old = $this->ws->refresh()->logo_path;
+    diskFailingToDelete($old);
+    Log::spy();
+
+    ($this->upload)($this->owner, ($this->png)(100, 100))->assertRedirect()->assertSessionHasNoErrors();
+    $new = $this->ws->refresh()->logo_path;
+
+    expect($new)->not->toBe($old)->and(Storage::disk('attachments')->exists($new))->toBeTrue();
+    Log::shouldHaveReceived('warning')->withArgs(fn ($m, $c) => $m === 'Workspace logo file was not deleted.' && $c['path'] === $old && $c['workspace'] === $this->ws->id)->once();
+});
+
+test('owner review: removing the logo with a failing delete still clears it and logs', function () {
+    ($this->upload)($this->owner, ($this->png)());
+    $old = $this->ws->refresh()->logo_path;
+    diskFailingToDelete($old);
+    Log::spy();
+
+    $this->actingAs($this->owner)->delete(w('/settings/logo'))->assertRedirect()->assertSessionHasNoErrors();
+
+    expect($this->ws->refresh()->logo_path)->toBeNull();
+    Log::shouldHaveReceived('warning')->withArgs(fn ($m, $c) => $m === 'Workspace logo file was not deleted.' && $c['path'] === $old)->once();
 });

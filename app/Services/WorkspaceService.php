@@ -9,6 +9,7 @@ use App\Support\ImageCleaner;
 use finfo;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -74,6 +75,7 @@ class WorkspaceService
         $tmp = tempnam(sys_get_temp_dir(), 'pm-logo');
         $thumb = null;
         $path = null;
+        $committed = false;
         try {
             copy($file->getRealPath(), $tmp) || throw new \RuntimeException('Could not read the upload.');
             // The request judged the upload's own claim; this is the stored bytes' type, the one that counts.
@@ -93,8 +95,10 @@ class WorkspaceService
             $path = "{$workspace->id}/logo/".Str::uuid().'.webp';
             Storage::disk(config('pm.attachment_disk'))->put($path, (string) file_get_contents($tmp));
             $this->swapLogo($workspace, $path, 'changed');
+            $committed = true;
         } catch (\Throwable $e) {
-            $path && Storage::disk(config('pm.attachment_disk'))->delete($path);
+            // Once the row points at the new file it stays, whatever happened after.
+            $path && ! $committed && Storage::disk(config('pm.attachment_disk'))->delete($path);
 
             throw $e;
         } finally {
@@ -114,8 +118,16 @@ class WorkspaceService
             $old = $workspace->logo_path;
             $workspace->forceFill(['logo_path' => $path])->save();
             $this->audit->log('workspace.updated', $workspace, ['before' => ['logo' => $old ? 'changed' : null], 'after' => ['logo' => $what]], $workspace);
-            // shortcut: a failed delete leaves an orphan logo file; add a sweep if it shows up.
-            $old && DB::afterCommit(fn () => Storage::disk(config('pm.attachment_disk'))->delete($old));
+            // Best effort and never thrown (the disk throws on failure): the change is saved either way.
+            // shortcut: a failed delete leaves the old logo file orphaned (logged); add a sweep if the warning shows up.
+            $old && DB::afterCommit(function () use ($workspace, $old) {
+                $context = ['workspace' => $workspace->id, 'path' => $old];
+                try {
+                    Storage::disk(config('pm.attachment_disk'))->delete($old) || Log::warning('Workspace logo file was not deleted.', $context);
+                } catch (\Throwable $e) {
+                    Log::warning('Workspace logo file was not deleted.', [...$context, 'exception' => $e::class.': '.$e->getMessage()]);
+                }
+            });
         });
     }
 
