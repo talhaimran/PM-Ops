@@ -1,0 +1,26 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "storage.changed (at most hourly, when storage_mb moved since the last one sent)",
+  "type": "object",
+  "required": ["id", "type", "occurred_at", "workspace_id", "usage", "changes"],
+  "properties": {
+    "id": {"type": "string", "format": "uuid"},
+    "type": {"const": "storage.changed"},
+    "occurred_at": {"type": "string", "format": "date-time"},
+    "workspace_id": {"type": "integer"},
+    "usage": {"$ref": "usage.json"},
+    "changes": {
+      "type": "object",
+      "required": ["before", "after"],
+      "properties": {
+        "before": {"type": "object", "required": ["storage_mb"], "properties": {"storage_mb": {"type": "integer", "minimum": 0}}},
+        "after": {"type": "object", "required": ["storage_mb"], "properties": {"storage_mb": {"type": "integer", "minimum": 0}}}
+      }
+    }
+  },
+  "examples": [
+    {"id": "9b2f6c1e-2f0a-4d57-9d1c-0a4b2f6c1e40", "type": "storage.changed", "occurred_at": "2026-12-05T11:00:00+00:00", "workspace_id": 1,
+     "usage": {"billed_users": 2, "viewers": 1, "pending_billed_invitations": 0, "projects": 1, "storage_mb": 942},
+     "changes": {"before": {"storage_mb": 880}, "after": {"storage_mb": 942}}}
+  ]
+}

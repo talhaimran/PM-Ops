@@ -27,7 +27,7 @@ class ProjectService
 {
     private const SIDEBAR_LIMIT = 30;
 
-    public function __construct(private CurrentWorkspace $current, private AuditLogger $audit, private Entitlements $entitlements, private WorkspaceUsage $usage, private AgentService $agents, private StatusService $statuses, private MembershipService $memberships, private LabelService $labels) {}
+    public function __construct(private CurrentWorkspace $current, private AuditLogger $audit, private Entitlements $entitlements, private WorkspaceUsage $usage, private AgentService $agents, private StatusService $statuses, private MembershipService $memberships, private LabelService $labels, private AttachmentService $attachments) {}
 
     /** $archived: the archived ones instead of the active ones (5-R3). */
     public function listFor(User $user, int $perPage = 25, ?int $page = null, ?string $cursor = null, int $max = 100, bool $archived = false): LengthAwarePaginator
@@ -220,6 +220,8 @@ class ProjectService
             $agents->reject(fn (Agent $agent) => $scopedElsewhere->contains($agent->id))
                 ->each(fn (Agent $agent) => $this->agents->revoke($agent, null, 'projects_deleted'));
             $project->delete();
+            // 6-R12: its attachment rows went with its issues; the files go once this commits.
+            $this->attachments->forgetFolder($project);
             $this->audit->log('project.deleted', $project, ['name' => $project->name], $project->workspace()->first());
         });
     }

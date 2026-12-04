@@ -42,6 +42,8 @@ export type PageProps<
     /** 3-R19: staff viewing as this user, read-only; ends_at is HH:MM server time. */
     /** 3-R24: the Billing link (Owners, when configured) and the billing banners. */
     billing: { link: string | null; trial_days: number | null; notice: 'past_due' | 'canceling' | 'read_only' | null } | null;
+    /** 6-R13: at 90% of the storage limit, for Owners and Admins. */
+    storage: { percent: number; used_mb: number; allowed_mb: number } | null;
     support_session: { staff: string; user: string; ends_at: string } | null;
 };
 

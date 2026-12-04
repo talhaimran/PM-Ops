@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\Resolution;
+use App\Models\Attachment;
 use App\Models\Issue;
 use App\Models\User;
 use Illuminate\Support\Arr;
@@ -36,6 +37,16 @@ class UndoService
         $payload = json_encode(self::canonical(Arr::except($data, ['version', 'undo_of', 'undo_sig'])), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
         return hash_hmac('sha256', "{$workspaceId}|{$issue->id}|".($version ?? $issue->version)."|{$user->id}|{$payload}", (string) config('app.key'));
+    }
+
+    /**
+     * 6-R12: what the Undo of an attachment delete carries: signature() over the attachment, its issue, this person and the
+     * moment it was deleted, so only that delete's toast restores it (not a hand-made request, nor an older toast after a
+     * later delete).
+     */
+    public function attachmentSignature(Attachment $attachment, User $user): string
+    {
+        return $this->signature($attachment->issue, $user, ['attachment' => $attachment->id], (int) $attachment->deleted_at?->getTimestamp());
     }
 
     /**

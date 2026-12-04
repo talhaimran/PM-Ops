@@ -94,6 +94,7 @@ test('the Usage page shows each enforced limit to Owners and Admins, and Members
             ['key' => 'billed_users', 'label' => 'Billed users', 'current' => 1, 'allowed' => null],
             ['key' => 'viewers', 'label' => 'Viewers', 'current' => 1, 'allowed' => null],
             ['key' => 'projects', 'label' => 'Projects', 'current' => 2, 'allowed' => 3],
+            ['key' => 'storage_mb', 'label' => 'Storage (MB)', 'current' => 0, 'allowed' => null],
         ])
         ->where('tokenLimits', ['per_minute' => 120, 'per_day' => 2000]));
 

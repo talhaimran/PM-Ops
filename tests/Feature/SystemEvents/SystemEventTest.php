@@ -25,6 +25,7 @@ const EVENT_SCHEMAS = [
     'workspace.owner_changed' => 'owner-changed.json',
     'member.added' => 'member.json', 'member.removed' => 'member.json', 'member.role_changed' => 'member.json',
     'project.created' => 'project.json', 'project.deleted' => 'project.json',
+    'storage.changed' => 'storage.json',
 ];
 
 function enableSystemEvents(): void

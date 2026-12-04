@@ -1,0 +1,149 @@
+<?php
+
+use App\Enums\AgentLevel;
+use App\Enums\ProjectRole;
+use App\Models\Activity;
+use App\Models\Attachment;
+use App\Models\InboxItem;
+use App\Models\Issue;
+use App\Models\User;
+use App\Services\AttachmentService;
+use App\Services\IssueService;
+use App\Services\ProjectService;
+use App\Services\WatcherService;
+use App\Services\WorkspaceService;
+use App\Services\WorkspaceUsage;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+
+// Spec 7.8 (6-R3, 6-R11, 6-R12): delete and its Undo on the web, and the purges that take rows and files for good.
+
+beforeEach(function () {
+    Storage::fake('attachments');
+    $this->ann = User::factory()->create(['name' => 'Ann Admin']);
+    $this->ws = makeWorkspace($this->ann, 'acme');
+    $this->project = makeProject($this->ann, 'WEB');
+    $this->bob = addMember($this->project, User::factory()->create(['name' => 'Bob Builder']), ProjectRole::Member);
+    $this->carol = addMember($this->project, User::factory()->create(), ProjectRole::Member);
+    $this->vic = addMember($this->project, User::factory()->create(), ProjectRole::Viewer);
+    $this->issue = makeIssue($this->project, $this->ann);
+    $this->store = fn (Issue $issue, string $name = 'a.txt', string $bytes = 'hello') => app(AttachmentService::class)
+        ->store($issue, $this->bob, UploadedFile::fake()->createWithContent($name, $bytes), $name);
+    $this->files = fn () => Storage::disk('attachments')->allFiles();
+});
+
+test('the uploader and a project admin delete with an Undo; another member and a viewer get 403; delete and restore notify nobody', function () {
+    app(WatcherService::class)->watch($this->issue, $this->ann, $this->ann);
+    $mine = ($this->store)($this->issue);
+    $other = ($this->store)($this->issue, 'b.txt');
+    InboxItem::query()->delete();
+
+    $this->actingAs($this->carol)->delete(w("/attachments/{$mine->id}"))->assertForbidden();
+    $this->actingAs($this->vic)->delete(w("/attachments/{$mine->id}"))->assertForbidden();
+    expect($mine->fresh()->trashed())->toBeFalse();
+
+    $undo = $this->actingAs($this->bob)->delete(w("/attachments/{$mine->id}"))->assertRedirect()->assertSessionHas('undo')->getSession()->get('undo');
+    expect($undo)->toMatchArray(['message' => 'a.txt deleted from WEB-1', 'method' => 'post', 'url' => route('attachments.restore', $mine->id)])
+        ->and($undo['data'])->toHaveKey('undo_sig')
+        ->and($mine->fresh()->trashed())->toBeTrue()
+        // Soft: the file stays until the purge.
+        ->and(Storage::disk('attachments')->exists($mine->path))->toBeTrue();
+    $this->actingAs($this->ann)->delete(w("/attachments/{$other->id}"))->assertRedirect();
+    expect($other->fresh()->trashed())->toBeTrue();
+
+    $deleted = Activity::where('action', 'attachment_deleted')->orderBy('id')->get();
+    expect($deleted)->toHaveCount(2)
+        ->and($deleted[0]->changes)->toEqual(['attachment' => ['from' => 'a.txt', 'to' => null, 'id' => $mine->id]])
+        ->and($deleted[0]->user_id)->toBe($this->bob->id)->and($deleted[0]->via)->toBe('web');
+
+    $this->actingAs($this->bob)->post(w("/attachments/{$mine->id}/restore"), $undo['data'])->assertRedirect()->assertSessionHasNoErrors();
+    expect($mine->fresh()->trashed())->toBeFalse()
+        ->and(Activity::where('action', 'attachment_restored')->sole()->changes)->toEqual(['attachment' => ['from' => null, 'to' => 'a.txt', 'id' => $mine->id]])
+        // ann watches; bob's delete and restore didn't reach her, and the issue's version never moved.
+        ->and(InboxItem::count())->toBe(0)
+        ->and($this->issue->fresh()->version)->toBe($this->issue->version);
+});
+
+test('Undo needs its signature: none, another person\'s, or one from an earlier delete is refused', function () {
+    $a = ($this->store)($this->issue);
+    $first = $this->actingAs($this->bob)->delete(w("/attachments/{$a->id}"))->getSession()->get('undo')['data'];
+
+    $this->actingAs($this->bob)->post(w("/attachments/{$a->id}/restore"))->assertSessionHasErrors(['undo' => 'This undo is no longer valid. Delete it again and pick Undo.']);
+    // ann may delete it too, but bob's toast isn't hers.
+    $this->actingAs($this->ann)->post(w("/attachments/{$a->id}/restore"), $first)->assertSessionHasErrors('undo');
+    expect($a->fresh()->trashed())->toBeTrue();
+
+    $this->actingAs($this->bob)->post(w("/attachments/{$a->id}/restore"), $first)->assertSessionHasNoErrors();
+    $this->travel(2)->seconds();
+    $this->actingAs($this->bob)->delete(w("/attachments/{$a->id}"));
+    // The first toast's data doesn't undo the second delete.
+    $this->actingAs($this->bob)->post(w("/attachments/{$a->id}/restore"), $first)->assertSessionHasErrors('undo');
+    expect($a->fresh()->trashed())->toBeTrue();
+});
+
+test('agents can\'t reach the web delete; a deleted or archived issue\'s attachment can\'t be deleted or restored', function () {
+    $a = ($this->store)($this->issue);
+    [, $token] = makeAgent($this->bob, AgentLevel::Delete);
+    asToken($token)->deleteJson(w("/attachments/{$a->id}"))->assertUnauthorized();
+    expect($a->fresh()->trashed())->toBeFalse();
+    $this->flushHeaders();
+    app('auth')->forgetGuards();
+
+    $undo = $this->actingAs($this->bob)->delete(w("/attachments/{$a->id}"))->getSession()->get('undo')['data'];
+    app(IssueService::class)->delete($this->issue, $this->ann);
+    $this->actingAs($this->bob)->post(w("/attachments/{$a->id}/restore"), $undo)->assertSessionHasErrors('attachment');
+    expect(Attachment::onlyTrashed()->find($a->id))->not->toBeNull();
+
+    $b = ($this->store)(makeIssue($this->project, $this->ann, ['title' => 'Live']));
+    app(ProjectService::class)->archive($this->project->fresh(), $this->ann);
+    $this->actingAs($this->ann)->delete(w("/attachments/{$b->id}"))->assertForbidden();
+    expect($b->fresh()->trashed())->toBeFalse();
+});
+
+test('issues:purge takes rows and files at 30 days: a purged issue\'s and its sub-tasks\', and lone deleted attachments; the sum drops', function () {
+    $usage = app(WorkspaceUsage::class);
+    $parent = makeIssue($this->project, $this->ann, ['title' => 'Parent']);
+    $sub = makeIssue($this->project, $this->ann, ['title' => 'Sub', 'parent' => $parent->key]);
+    ($this->store)($parent, 'p.png', imageBytes('png'));
+    ($this->store)($sub, 's.txt', str_repeat('s', 100));
+    $lone = ($this->store)($this->issue, 'lone.txt', str_repeat('l', 10));
+    $recent = ($this->store)($this->issue, 'recent.txt', str_repeat('r', 20));
+    $kept = ($this->store)($this->issue, 'kept.txt', str_repeat('k', 30));
+    expect(($this->files)())->toHaveCount(6); // the PNG has a thumbnail
+
+    app(IssueService::class)->delete($parent, $this->ann);
+    $lone->delete();
+    $this->travel(31)->days();
+    $recent->delete();
+    $this->artisan('issues:purge')->assertSuccessful();
+
+    expect(Attachment::withTrashed()->orderBy('id')->pluck('name')->all())->toBe(['recent.txt', 'kept.txt'])
+        ->and(($this->files)())->toEqualCanonicalizing([$recent->path, $kept->path])
+        ->and($usage->storageBytes($this->ws))->toBe(50);
+});
+
+test('a project delete and a workspace purge remove their folders after commit; a rolled-back delete keeps every file', function () {
+    $a = ($this->store)($this->issue);
+    $ops = makeProject($this->ann, 'OPS');
+    $b = app(AttachmentService::class)->store(makeIssue($ops, $this->ann), $this->ann, UploadedFile::fake()->createWithContent('b.txt', 'b'), 'b.txt');
+
+    try {
+        DB::transaction(function () {
+            app(ProjectService::class)->delete($this->project->fresh());
+            throw new RuntimeException('rolled back');
+        });
+    } catch (RuntimeException) {
+    }
+    expect(Storage::disk('attachments')->exists($a->path))->toBeTrue()->and(Attachment::find($a->id))->not->toBeNull();
+
+    app(ProjectService::class)->delete($this->project->fresh());
+    expect(($this->files)())->toBe([$b->path])
+        ->and(Storage::disk('attachments')->directories((string) $this->ws->id))->toBe(["{$this->ws->id}/{$ops->id}"]);
+
+    // An orphan under the workspace's folder (6-R8's shortcut) goes with it too.
+    Storage::disk('attachments')->put("{$this->ws->id}/999/orphan", 'x');
+    Storage::disk('attachments')->put('99999/other-workspace', 'x');
+    app(WorkspaceService::class)->purge($this->ws->fresh());
+    expect(($this->files)())->toBe(['99999/other-workspace'])->and(Attachment::count())->toBe(0);
+});
