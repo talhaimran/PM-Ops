@@ -132,7 +132,7 @@ test('@handle inside code or links is not a mention, nor is an email or a word w
 });
 
 test('a known handle renders as the group, an unknown one stays text', function () {
-    $html = app(RenderedText::class)->html('Ping @qa and @nosuch', $this->owner, $this->web);
+    $html = app(RenderedText::class)->html('Ping @qa and @nosuch', $this->owner, $this->issue);
 
     expect($html)->toContain('<span class="mention">@QA</span>')->toContain('@nosuch')->not->toContain('<span class="mention">@nosuch');
 });

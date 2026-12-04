@@ -14,7 +14,7 @@ use Throwable;
 
 /**
  * 3-R5: an issue change tells the issue's watchers (never the person who made it; an agent's change is its owner's, who gets
- * the daily summary instead). Comment added, status change, assignee change, resolve and reopen notify; labels, priority, title
+ * the daily summary instead). Comment added, file attached, status change, assignee change, resolve and reopen notify; labels, priority, title
  * and other fields don't. A change that mixes both notifies for the notifying part only.
  */
 class NotifyOnActivity
@@ -40,6 +40,10 @@ class NotifyOnActivity
 
         if ($activity->action === 'commented') {
             $triggers[] = ['commented', ['action' => 'commented', 'from' => null, 'to' => null]];
+        }
+        // 6-R11: a file attached (deleting and restoring one notify nobody).
+        if ($activity->action === 'attached') {
+            $triggers[] = ['attached', ['action' => 'attached', 'from' => null, 'to' => $changes['attachment']['to'] ?? null]];
         }
         $status = $changes['status'] ?? null;
         $resolution = $changes['resolution']['to'] ?? null;

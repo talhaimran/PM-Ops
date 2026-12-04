@@ -99,6 +99,10 @@ enum Entitlement: string
     /** "2 billed users", "1 project": the counted thing in a plan-limit message. */
     public function count(int $n): string
     {
+        // Sizes read as sizes: "files up to 10 MB", "1,024 MB of storage".
+        if ($this === self::MaxFileMb || $this === self::StorageMb) {
+            return $this === self::MaxFileMb ? "files up to {$n} MB" : number_format($n).' MB of storage';
+        }
         $noun = match ($this) {
             self::BilledUsers => 'billed user',
             self::Viewers => 'Viewer',

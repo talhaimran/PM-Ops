@@ -93,7 +93,7 @@ test('the 50-key cap applies to each text, not to the whole page (PR 50 review)'
     }
     $keys = fn (int $from, int $to) => collect(range($from, $to))->map(fn ($n) => "WEB-{$n}")->implode(' ');
     URL::defaults(['workspace' => $this->project->workspace->slug]);
-    $render = fn (array $texts) => app(RenderedText::class)->htmlMany($texts, $this->ann, $this->project);
+    $render = fn (array $texts) => app(RenderedText::class)->htmlMany($texts, $this->ann, $this->first);
 
     [$description, $comment] = $render([$keys(1, 30), $keys(31, 60)]);
     expect(substr_count($description, '<a '))->toBe(30)->and(substr_count($comment, '<a '))->toBe(30);

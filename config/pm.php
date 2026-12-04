@@ -46,6 +46,16 @@ return [
     // At most this many sub-tasks, and separately this many links, are copied by one clone (spec 7.9).
     'clone_limit' => (int) env('PM_CLONE_LIMIT', 100),
 
+    // Spec 7.8 (6-R2): the disk attachments live on; never a public one. shortcut: only the local disk is tested, and video
+    // seeking (Range) works on it only; add league/flysystem-aws-s3-v3 and a Range path when Cloud deploys on S3.
+    'attachment_disk' => env('PM_ATTACHMENTS_DISK', 'attachments'),
+    // 6-R4: the largest file when the workspace has no max_file_mb entitlement (self-hosted), in MB.
+    'attachment_max_mb' => (int) env('PM_ATTACHMENT_MAX_MB', 100),
+    // 6-R9: how long a signed download link works.
+    'attachment_link_minutes' => 10,
+    // 6-D2: larger images are refused before decoding (width x height x 4 bytes of memory).
+    'image_max_pixels' => 50_000_000,
+
     // 3-R6: quick changes by one person to one issue join the recipient's newest unread notification for this many minutes.
     'notification_batch_minutes' => (int) env('PM_NOTIFICATION_BATCH_MINUTES', 5),
 

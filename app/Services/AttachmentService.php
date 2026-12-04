@@ -1,0 +1,217 @@
+<?php
+
+namespace App\Services;
+
+use App\Enums\Entitlement;
+use App\Exceptions\PlanLimitReached;
+use App\Http\Middleware\EnsureWorkspaceWritable;
+use App\Models\Attachment;
+use App\Models\Comment;
+use App\Models\Issue;
+use App\Models\Project;
+use App\Models\User;
+use App\Models\Workspace;
+use App\Policies\ProjectPolicy;
+use App\Support\ImageCleaner;
+use finfo;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Filesystem\FilesystemAdapter;
+use Illuminate\Http\File;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use RuntimeException;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\HeaderUtils;
+use Symfony\Component\HttpFoundation\Response;
+use Throwable;
+
+/**
+ * Spec 7.8: the one writer of attachments and the one way their bytes leave the app. Files sit on a private disk under
+ * {workspace_id}/{project_id}/{uuid} (no user input in the path); the type is sniffed from the stored bytes; images are
+ * cleaned (ImageCleaner) before anything is counted. Authorization is the caller's (AttachmentPolicy); store() re-checks
+ * what can change meanwhile under the project and workspace row locks.
+ */
+class AttachmentService
+{
+    private const MB = 1_048_576;
+
+    public function __construct(private Entitlements $entitlements, private WorkspaceUsage $usage, private ActivityLogger $activity, private ImageCleaner $cleaner, private CurrentWorkspace $current) {}
+
+    /**
+     * 6-R8: copy to a temp file, sniff, clean, move to the disk, then (holding the project row, then the workspace row) check
+     * the limits and insert. Any failure deletes the stored files. $file is an upload or a temp file's path (MCP); the
+     * caller keeps theirs. $comment: uploaded inline in that comment of $issue.
+     */
+    public function store(Issue $issue, User $actor, UploadedFile|string $file, string $name, ?Comment $comment = null): Attachment
+    {
+        $issue->loadMissing('project');
+        $name = self::cleanName($name);
+        if ($comment && $comment->issue_id !== $issue->id) {
+            throw ValidationException::withMessages(['comment_id' => "Comment {$comment->id} is not on {$issue->key}. Get the issue to see its comment ids."])->status(404);
+        }
+
+        $tmp = tempnam(sys_get_temp_dir(), 'pm-upload');
+        $thumb = null;
+        $stored = [];
+        try {
+            copy($file instanceof UploadedFile ? $file->getRealPath() : $file, $tmp) || throw new RuntimeException('Could not read the upload.');
+            try {
+                ['mime' => $mime, 'thumb' => $thumb] = $this->cleaner->clean($tmp, (new finfo(FILEINFO_MIME_TYPE))->file($tmp) ?: 'application/octet-stream');
+            } catch (ValidationException $e) {
+                throw ValidationException::withMessages(['file' => "{$issue->key}: {$name} ".$e->getMessage()]);
+            }
+            clearstatcache(true, $tmp);
+            $size = filesize($tmp);
+            $dir = "{$issue->project->workspace_id}/{$issue->project_id}";
+            $path = $stored[] = $this->disk()->putFileAs($dir, new File($tmp), (string) Str::uuid());
+            $thumbPath = $thumb ? ($stored[] = $this->disk()->putFileAs($dir, new File($thumb), Str::uuid().'-thumb')) : null;
+
+            $workspace = Workspace::findOrFail($issue->project->workspace_id);
+
+            return $this->entitlements->lockedAfter(
+                $workspace,
+                fn () => Project::whereKey($issue->project_id)->lockForUpdate()->firstOrFail(),
+                function (Project $project) use ($issue, $actor, $comment, $workspace, $name, $mime, $size, $path, $thumbPath) {
+                    // Changed since the caller's checks: archived, the workspace suspended, the issue or comment deleted.
+                    ProjectPolicy::ensureWritable($project);
+                    ($refusal = EnsureWorkspaceWritable::refusal($workspace->refresh())) && throw new AuthorizationException($refusal['message']);
+                    Issue::whereKey($issue->id)->sharedLock()->exists()
+                        || throw ValidationException::withMessages(['issue' => "{$issue->key} was deleted."])->status(404);
+                    if ($comment && ! Comment::whereKey($comment->id)->sharedLock()->exists()) {
+                        throw ValidationException::withMessages(['comment_id' => "Comment {$comment->id} was deleted."])->status(404);
+                    }
+                    $this->ensureFileSize($workspace, $issue, $name, $size);
+                    $this->ensureRoom($workspace, $size);
+
+                    $attachment = Attachment::create([
+                        'workspace_id' => $workspace->id, 'issue_id' => $issue->id, 'comment_id' => $comment?->id,
+                        ...collect(ActivityLogger::attribution($actor))->only(['user_id', 'agent_id', 'via'])->all(),
+                        'name' => $name, 'mime' => $mime, 'size' => $size, 'path' => $path, 'thumb_path' => $thumbPath,
+                    ]);
+                    // 6-R11: a notify trigger; the issue's version doesn't move (like reactions).
+                    $this->activity->log($issue, $actor, 'attached', [
+                        'attachment' => ['from' => null, 'to' => $name, 'id' => $attachment->id, 'size' => $size],
+                        ...($comment ? ['comment_id' => $comment->id] : []),
+                    ]);
+
+                    return $attachment;
+                },
+            );
+        } catch (Throwable $e) {
+            // shortcut: a crash between the move and the insert leaves an orphan file; add a sweep if it shows up.
+            $stored && $this->disk()->delete($stored);
+
+            throw $e;
+        } finally {
+            @unlink($tmp);
+            $thumb && @unlink($thumb);
+        }
+    }
+
+    /** 6-R4: over max_file_mb is the plan limit; with no entitlement row, the server's ceiling (a 422). Cleaned bytes count. */
+    private function ensureFileSize(Workspace $workspace, Issue $issue, string $name, int $bytes): void
+    {
+        $allowed = $this->entitlements->get($workspace, Entitlement::MaxFileMb);
+        if ($allowed !== null && $bytes > $allowed * self::MB) {
+            throw new PlanLimitReached(Entitlement::MaxFileMb, $allowed, (int) ceil($bytes / self::MB));
+        }
+        $ceiling = (int) config('pm.attachment_max_mb');
+        if ($allowed === null && $bytes > $ceiling * self::MB) {
+            throw ValidationException::withMessages(['file' => "{$issue->key}: {$name} is ".ceil($bytes / self::MB)." MB; files can be at most {$ceiling} MB."]);
+        }
+    }
+
+    /**
+     * 6-R4: refuses $bytes more when they'd take the workspace past storage_mb (bytes compared, MB reported, used rounded up).
+     * Call inside the workspace row lock (Entitlements::locked/lockedAfter), which logs the refusal.
+     */
+    public function ensureRoom(Workspace $workspace, int $bytes): void
+    {
+        $allowed = $this->entitlements->get($workspace, Entitlement::StorageMb);
+        if ($allowed === null) {
+            return;
+        }
+        $used = $this->usage->storageBytes($workspace);
+        if ($used + $bytes > $allowed * self::MB) {
+            throw new PlanLimitReached(Entitlement::StorageMb, $allowed, (int) ceil($used / self::MB));
+        }
+    }
+
+    /**
+     * $id among the attachments of issues $viewer can see now (not deleted, nor their issue), or the 404 any other id gets.
+     * Archived projects stay readable (5-R3).
+     */
+    public function resolve(User $viewer, int|string $id): Attachment
+    {
+        $attachment = ctype_digit((string) $id) ? Attachment::whereKey($id)->whereHas('issue', fn ($q) => $q->visibleTo($viewer))->first() : null;
+        if (! $attachment) {
+            throw ValidationException::withMessages(['attachment' => "Attachment {$id} was not found. Get the issue to see its attachments."])->status(404);
+        }
+
+        return $attachment;
+    }
+
+    /** 6-R9: the web link, signed for pm.attachment_link_minutes and relative to this host. Access is checked again on use. */
+    public function url(Attachment $attachment, bool $thumb = false): string
+    {
+        return URL::temporarySignedRoute('attachments.show', now()->addMinutes((int) config('pm.attachment_link_minutes')),
+            ['workspace' => $this->current->id() === $attachment->workspace_id ? $this->current->get()->slug : Workspace::whereKey($attachment->workspace_id)->value('slug'),
+                'attachment' => $attachment->id, ...($thumb ? ['thumb' => 1] : [])], absolute: false);
+    }
+
+    /**
+     * 6-R6: the file (or its thumbnail). Allowlisted types inline with their sniffed type, everything else an octet-stream
+     * download; never sniffable, cached privately, sandboxed (PDF without sandbox, which breaks browser PDF viewers).
+     */
+    public function response(Attachment $attachment, bool $thumb = false): Response
+    {
+        $path = $thumb ? $attachment->thumb_path : $attachment->path;
+        if ($path === null) {
+            throw ValidationException::withMessages(['attachment' => "Attachment {$attachment->id} has no thumbnail."])->status(404);
+        }
+        $mime = $thumb ? 'image/webp' : $attachment->mime;
+        $inline = in_array($mime, Attachment::INLINE, true);
+        $name = $thumb ? pathinfo($attachment->name, PATHINFO_FILENAME).'.webp' : $attachment->name;
+        // Symfony refuses non-ASCII, "%", "/" and "\" in the fallback.
+        $fallback = preg_replace('/[^\x20-\x7e]|[%\/\\\\]/', '_', Str::ascii($name));
+        $headers = [
+            'Content-Type' => $inline ? $mime : 'application/octet-stream',
+            'Content-Disposition' => HeaderUtils::makeDisposition($inline ? 'inline' : 'attachment', $name, $fallback),
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'private, max-age=600',
+            'Cross-Origin-Resource-Policy' => 'same-origin',
+            'Content-Security-Policy' => $mime === 'application/pdf' ? "default-src 'none'" : "default-src 'none'; sandbox",
+        ];
+        $disk = $this->disk();
+
+        // Local: a BinaryFileResponse, which answers Range requests (206) so videos can seek. Elsewhere a stream (6-D1 shortcut).
+        return config('filesystems.disks.'.config('pm.attachment_disk').'.driver') === 'local'
+            ? new BinaryFileResponse($disk->path($path), 200, $headers, false)
+            : $disk->response($path, $name, $headers);
+    }
+
+    /**
+     * 6-R5: no control or bidi-override characters, no "/" or "\", no leading dots, whitespace collapsed, at most 200
+     * characters with the extension kept; empty is "file".
+     */
+    public static function cleanName(string $name): string
+    {
+        $name = preg_replace('/[\p{Cc}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{061C}\/\\\\]/u', '', mb_scrub($name, 'UTF-8'));
+        $name = trim(ltrim(trim(preg_replace('/\s+/u', ' ', $name)), '.'));
+        if (mb_strlen($name) > 200) {
+            $ext = pathinfo($name, PATHINFO_EXTENSION);
+            $ext = $ext !== '' && mb_strlen($ext) <= 20 ? '.'.$ext : '';
+            $name = rtrim(mb_substr($name, 0, 200 - mb_strlen($ext))).$ext;
+        }
+
+        return $name === '' ? 'file' : $name;
+    }
+
+    private function disk(): FilesystemAdapter
+    {
+        return Storage::disk(config('pm.attachment_disk'));
+    }
+}

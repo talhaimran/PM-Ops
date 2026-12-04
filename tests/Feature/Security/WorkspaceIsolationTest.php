@@ -27,6 +27,7 @@ use App\Models\User;
 use App\Models\Workspace;
 use App\Services\AgentService;
 use App\Services\ApprovalService;
+use App\Services\AttachmentService;
 use App\Services\ColumnService;
 use App\Services\CommentService;
 use App\Services\CurrentWorkspace;
@@ -38,10 +39,14 @@ use App\Services\NotificationService;
 use App\Services\SprintService;
 use App\Services\StatusService;
 use App\Services\WorkspaceMemberService;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Str;
 use Illuminate\Support\ViewErrorBag;
 use Illuminate\Validation\ValidationException;
 use Laravel\Passport\AuthCode;
@@ -59,7 +64,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 const B_MARKER = 'B-SECRET';
 
-/** Placeholders: {P} project key, {I} issue key, {C} comment id, {COL}/{COLN} column id/name, {L}/{LN} label id/name, {S}/{SN} sprint id/name, {T} token id, {INV} invitation id, {AR} approval request id, {N} notification id, {U} user id, {E} member email, {RUN}/{RCH} agent run/change id, {ROLE} custom agent role id, {SF} saved filter id, {CAT} project category id, {G}/{GH} group id/handle. */
+/** Placeholders: {P} project key, {I} issue key, {C} comment id, {COL}/{COLN} column id/name, {L}/{LN} label id/name, {S}/{SN} sprint id/name, {T} token id, {INV} invitation id, {AR} approval request id, {N} notification id, {U} user id, {E} member email, {RUN}/{RCH} agent run/change id, {ROLE} custom agent role id, {SF} saved filter id, {CAT} project category id, {G}/{GH} group id/handle, {AT}/{ATS} attachment id and its link's signed query (for A's prefix). */
 function isolationRouteCases(): array
 {
     $confirm = ['confirm' => true];
@@ -130,6 +135,9 @@ function isolationRouteCases(): array
         'DELETE {workspace}/comments/{comment}' => ['alpha/comments/{C}', []],
         'POST {workspace}/comments/{comment}/restore' => ['alpha/comments/{C}/restore', []],
         'GET {workspace}/dashboard' => ['alpha/dashboard', []],
+        // Spec 7.8: a link signed for A's prefix naming B's attachment. The upload needs a file, so it has its own case below.
+        'GET {workspace}/attachments/{attachment}' => ['alpha/attachments/{AT}?{ATS}', []],
+        'POST {workspace}/issues/{key}/attachments' => ['alpha/issues/{I}/attachments', []],
         'POST {workspace}/approvals/{approval}/approve' => ['alpha/approvals/{AR}/approve', ['confirm_changed' => true]],
         'POST {workspace}/approvals/{approval}/reject' => ['alpha/approvals/{AR}/reject', ['note' => 'x']],
         // Step B: B's issue and ann's B agent; then ann's own run in B, and (child in A) her run in A with B's change.
@@ -397,6 +405,7 @@ function isolationVariants($t): array
         '{AR}' => (string) $t->bApproval->id, '{N}' => (string) $t->bNotification->id, '{ST}' => (string) $t->bStatus->id, '{STN}' => $t->bStatus->name,
         '{RUN}' => (string) $t->bRun->id, '{RCH}' => (string) $t->bRunChange->id, '{ROLE}' => (string) $t->bRole->id, '{SF}' => (string) $t->bSavedFilter->id, '{CAT}' => (string) $t->bCategory->id,
         '{G}' => (string) $t->bGroup->id, '{GH}' => $t->bGroup->handle,
+        '{AT}' => (string) $t->bAttachment->id, '{ATS}' => signedAttachmentQuery($t->bAttachment->id),
     ];
     $missing = [
         '{P}' => 'NOPE', '{I}' => 'NOPE-1', '{C}' => '999999', '{COL}' => '999998', '{COLN}' => 'No such col',
@@ -404,6 +413,7 @@ function isolationVariants($t): array
         '{T}' => '999995', '{INV}' => '999994', '{U}' => '999993', '{E}' => 'nobody@example.com',
         '{AR}' => '999992', '{N}' => '999990', '{ST}' => '999991', '{STN}' => 'No such status',
         '{RUN}' => '999989', '{RCH}' => '999988', '{ROLE}' => '999987', '{SF}' => '999986', '{CAT}' => '999985', '{G}' => '999984', '{GH}' => 'nosuch',
+        '{AT}' => '999983', '{ATS}' => signedAttachmentQuery(999983),
     ];
     $inA = ['{P}' => 'WEB', '{I}' => 'WEB-1', '{RUN}' => (string) $t->aRun->id];
 
@@ -411,6 +421,12 @@ function isolationVariants($t): array
         'b' => $b, 'missing' => $missing,
         'b child in A' => [...$b, ...$inA], 'missing child in A' => [...$missing, ...$inA],
     ];
+}
+
+/** The query of a valid download link for attachment $id under A's prefix: only the access check can refuse it. */
+function signedAttachmentQuery(int $id): string
+{
+    return Str::after(URL::temporarySignedRoute('attachments.show', now()->addMinutes(10), ['workspace' => 'alpha', 'attachment' => $id], absolute: false), '?');
 }
 
 function fillPlaceholders(mixed $value, array $values): mixed
@@ -462,6 +478,7 @@ function workspaceSnapshot(Workspace $w): string
         DB::table('groups')->where('workspace_id', $w->id)->orderBy('id')->get(),
         DB::table('group_user')->whereIn('group_id', DB::table('groups')->where('workspace_id', $w->id)->select('id'))->orderBy('id')->get(),
         DB::table('group_project')->whereIn('group_id', DB::table('groups')->where('workspace_id', $w->id)->select('id'))->orderBy('id')->get(),
+        DB::table('attachments')->where('workspace_id', $w->id)->orderBy('id')->get(),
         DB::table('saved_filter_stars')->whereIn('saved_filter_id', DB::table('saved_filters')->where('workspace_id', $w->id)->select('id'))->orderBy('id')->get(),
     ]));
 }
@@ -502,6 +519,8 @@ beforeEach(function () {
     app(GroupService::class)->attach($ops, $this->bGroup, ProjectRole::Member, $this->bob);
     // ann's own private saved filter in B: only the workspace boundary hides it from A.
     $this->bSavedFilter = SavedFilter::create(['workspace_id' => $this->b->id, 'user_id' => $this->ann->id, 'name' => 'B-SECRET filter', 'filter' => ['type' => ['bug']], 'visibility' => 'private']);
+    Storage::fake('attachments');
+    $this->bAttachment = app(AttachmentService::class)->store($opsIssue->setRelation('project', $ops), $this->bob, UploadedFile::fake()->createWithContent('b.txt', 'B-SECRET file'), 'B-SECRET.txt');
     $this->bApproval = app(ApprovalService::class)->requestDone($opsIssue->setRelation('project', $ops), $this->ann, $this->annB[0], app(StatusService::class)->resolveFor($ops, 'Done'), 'B-SECRET reason');
 
     // Workspace A: ann's current workspace.
@@ -846,4 +865,23 @@ test('MCP create_issue and update_issue and web bulk Team refuse a group of B li
         expect($answers[0])->toBe($answers[1])->toContain('is not a team on WEB')->not->toContain(B_MARKER);
     }
     expect([workspaceSnapshot($this->b), Issue::where('project_id', $web->id)->get()->toJson()])->toBe($before);
+});
+
+test('spec 7.8: an upload from A to B\'s issue answers like a missing issue and stores nothing; B\'s files never render in A', function () {
+    $files = Storage::disk('attachments')->allFiles();
+    $upload = fn (string $key) => $this->actingAs($this->ann)->postJson("/alpha/issues/{$key}/attachments", ['file' => UploadedFile::fake()->createWithContent('x.txt', 'x')]);
+
+    $answers = collect(['OPS-1', 'NOPE-1'])->map(function (string $key) use ($upload) {
+        $response = $upload($key);
+
+        return [$response->getStatusCode(), str_replace(Str::before($key, '-'), '§', $response->getContent())];
+    });
+    expect($answers[0])->toBe($answers[1])->and($answers[0][0])->toBe(404)
+        ->and(Storage::disk('attachments')->allFiles())->toBe($files);
+
+    // A's issue naming B's attachment id inline.
+    app(IssueService::class)->update(Issue::whereHas('project', fn ($q) => $q->where('workspace_id', $this->a->id))->sole(), $this->ann, ['description' => "![x](attachment:{$this->bAttachment->id})"]);
+    $html = $this->actingAs($this->ann)->get('/alpha/issues/WEB-1')->assertOk()->viewData('page')['props']['issue']['description_html'];
+    expect($html)->toContain('Attachment unavailable')->not->toContain('signature=');
+    expect(workspaceSnapshot($this->b))->toBe($this->bBefore);
 });

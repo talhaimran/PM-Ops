@@ -1,0 +1,100 @@
+<?php
+
+use App\Models\User;
+use App\Services\AttachmentService;
+use App\Support\ImageCleaner;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
+
+// Spec 7.8 "strip EXIF" (6-R7, 6-D2; Review Focus 5): metadata is really gone, and a huge image is refused before decoding.
+
+/** A big-endian EXIF APP1 segment: Orientation $orientation and a GPS IFD with GPSLatitudeRef "N", built by hand. */
+function exifSegment(int $orientation): string
+{
+    $tiff = "MM\x00\x2A".pack('N', 8)
+        .pack('n', 2)
+        .pack('nnN', 0x0112, 3, 1).pack('nn', $orientation, 0)
+        .pack('nnNN', 0x8825, 4, 1, 38)
+        .pack('N', 0)
+        .pack('n', 1).pack('nnN', 0x0001, 2, 2)."N\x00\x00\x00".pack('N', 0);
+    $body = "Exif\x00\x00".$tiff;
+
+    return "\xFF\xE1".pack('n', strlen($body) + 2).$body;
+}
+
+/** $png with a tEXt chunk before IEND. */
+function withTextChunk(string $png, string $text): string
+{
+    $chunk = pack('N', strlen($text)).'tEXt'.$text.pack('N', crc32('tEXt'.$text));
+
+    return substr($png, 0, -12).$chunk.substr($png, -12);
+}
+
+beforeEach(function () {
+    Storage::fake('attachments');
+    $this->ann = User::factory()->create();
+    makeWorkspace($this->ann, 'acme');
+    $this->issue = makeIssue(makeProject($this->ann, 'WEB'), $this->ann);
+    $this->store = fn (string $name, string $bytes) => app(AttachmentService::class)->store($this->issue, $this->ann, UploadedFile::fake()->createWithContent($name, $bytes), $name);
+    $this->tmp = function (string $bytes) {
+        $path = tempnam(sys_get_temp_dir(), 'img');
+        file_put_contents($path, $bytes);
+
+        return $path;
+    };
+});
+
+test('a JPEG with GPS and orientation 6 is stored rotated, and neither it nor its thumbnail keeps any EXIF', function () {
+    $jpeg = imageBytes('jpeg', 40, 20);
+    $tagged = substr($jpeg, 0, 2).exifSegment(6).substr($jpeg, 2);
+    $before = exif_read_data(($this->tmp)($tagged));
+    expect($before['Orientation'])->toBe(6)->and($before['GPSLatitudeRef'])->toBe('N');
+
+    $a = ($this->store)('photo.jpg', $tagged);
+
+    foreach ([$a->path, $a->thumb_path] as $path) {
+        $file = ($this->tmp)(Storage::disk('attachments')->get($path));
+        $exif = @exif_read_data($file);
+        expect($exif['GPSLatitudeRef'] ?? null)->toBeNull()->and($exif['Orientation'] ?? null)->toBeNull()
+            ->and(array_slice(getimagesize($file), 0, 2))->toBe([20, 40]);
+    }
+    expect(Storage::disk('attachments')->get($a->path))->not->toContain('Exif');
+});
+
+test('a PNG loses its tEXt chunk and keeps its alpha', function () {
+    $a = ($this->store)('shot.png', withTextChunk(imageBytes('png'), "Comment\x00GPS 51.5N secret"));
+
+    $stored = Storage::disk('attachments')->get($a->path);
+    $img = imagecreatefromstring($stored);
+    expect($stored)->not->toContain('tEXt')->and($stored)->not->toContain('secret')
+        ->and(imagecolorsforindex($img, imagecolorat($img, 39, 10))['alpha'])->toBe(60);
+});
+
+test('a GIF is kept byte for byte, with a thumbnail', function () {
+    $gif = imageBytes('gif');
+    $a = ($this->store)('a.gif', $gif);
+
+    expect(Storage::disk('attachments')->get($a->path))->toBe($gif)->and($a->thumb_path)->not->toBeNull();
+});
+
+test('a PNG whose header claims 100,000 x 100,000 is refused before decoding', function () {
+    $ihdr = pack('NN', 100_000, 100_000)."\x08\x06\x00\x00\x00";
+    $png = "\x89PNG\r\n\x1a\n".pack('N', 13).'IHDR'.$ihdr.pack('N', crc32('IHDR'.$ihdr)).str_repeat("\0", 64);
+    memory_reset_peak_usage();
+    $start = memory_get_usage();
+
+    expect(fn () => ($this->store)('huge.png', $png))
+        ->toThrow(ValidationException::class, 'WEB-1: huge.png is 10,000 megapixels; the largest image is 50.');
+    expect(memory_get_peak_usage() - $start)->toBeLessThan(16 * 1024 * 1024)
+        ->and(Storage::disk('attachments')->allFiles())->toBe([]);
+});
+
+test('the cleaner refuses what GD can\'t clean, and leaves other files alone', function () {
+    $cleaner = app(ImageCleaner::class);
+
+    expect(fn () => $cleaner->clean(($this->tmp)("II*\0\x08\0\0\0"), 'image/tiff'))->toThrow(ValidationException::class, "can't be uploaded: convert it to JPEG or PNG first");
+    expect(fn () => $cleaner->clean(($this->tmp)('not a jpeg'), 'image/jpeg'))->toThrow(ValidationException::class, "can't be read as an image");
+    expect($cleaner->clean(($this->tmp)('<svg/>'), 'image/svg+xml'))->toBe(['mime' => 'image/svg+xml', 'thumb' => null])
+        ->and($cleaner->clean(($this->tmp)('%PDF-1.4'), 'application/pdf'))->toBe(['mime' => 'application/pdf', 'thumb' => null]);
+});
