@@ -113,6 +113,49 @@ test('a failed file delete after commit is logged with ids and paths only, and n
     Log::shouldHaveReceived('warning')->with('Attachment folder was not deleted.', ['folder' => "{$this->ws->id}/{$this->project->id}"])->once();
 });
 
+test('a file or folder delete that throws after commit logs the same warning with the exception, and nothing throws', function () {
+    $a = ($this->store)($this->issue);
+    $failing = Mockery::mock(Storage::disk('attachments'))->makePartial();
+    $failing->shouldReceive('delete')->andThrow(new RuntimeException('disk down'));
+    $failing->shouldReceive('deleteDirectory')->andThrow(new RuntimeException('disk down'));
+    Storage::set('attachments', $failing);
+    Log::spy();
+
+    app(AttachmentService::class)->forget([$a]);
+    app(AttachmentService::class)->forgetFolder($this->project);
+
+    expect(Attachment::withTrashed()->find($a->id))->toBeNull();
+    Log::shouldHaveReceived('warning')->with('Attachment files were not deleted.', ['attachments' => [$a->id], 'paths' => [$a->path], 'exception' => 'RuntimeException: disk down'])->once();
+    Log::shouldHaveReceived('warning')->with('Attachment folder was not deleted.', ['folder' => "{$this->ws->id}/{$this->project->id}", 'exception' => 'RuntimeException: disk down'])->once();
+});
+
+test('issues:purge carries on when one issue\'s file delete throws: the next issue and its attachment are still purged', function () {
+    $first = makeIssue($this->project, $this->ann, ['title' => 'First']);
+    $second = makeIssue($this->project, $this->ann, ['title' => 'Second']);
+    $firstFile = ($this->store)($first, 'first.txt');
+    $secondFile = ($this->store)($second, 'second.txt');
+    app(IssueService::class)->delete($first, $this->ann);
+    app(IssueService::class)->delete($second, $this->ann);
+    $disk = Storage::disk('attachments');
+    $calls = 0;
+    $failing = Mockery::mock($disk)->makePartial();
+    $failing->shouldReceive('delete')->andReturnUsing(function ($paths) use (&$calls, $disk) {
+        return ++$calls === 1 ? throw new RuntimeException('disk down') : $disk->delete($paths);
+    });
+    Storage::set('attachments', $failing);
+    Log::spy();
+    $this->travel(31)->days();
+
+    $this->artisan('issues:purge')->assertSuccessful();
+
+    expect(Issue::withTrashed()->whereKey([$first->id, $second->id])->exists())->toBeFalse()
+        ->and(Attachment::withTrashed()->whereKey([$firstFile->id, $secondFile->id])->exists())->toBeFalse()
+        // The first file stays (logged); the second went.
+        ->and($disk->exists($firstFile->path))->toBeTrue()
+        ->and($disk->exists($secondFile->path))->toBeFalse();
+    Log::shouldHaveReceived('warning')->with('Attachment files were not deleted.', ['attachments' => [$firstFile->id], 'paths' => [$firstFile->path], 'exception' => 'RuntimeException: disk down'])->once();
+});
+
 test('the purge cutoff: deleted exactly 30 days ago stays, a second earlier goes (issues and lone attachments)', function () {
     $this->freezeTime();
     $edge = makeIssue($this->project, $this->ann, ['title' => 'Edge']);

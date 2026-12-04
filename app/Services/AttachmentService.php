@@ -211,7 +211,7 @@ class AttachmentService
         $paths = $attachments->flatMap(fn (Attachment $a) => [$a->path, $a->thumb_path])->filter()->values()->all();
         Attachment::withTrashed()->whereKey($ids)->forceDelete();
         // shortcut: a failed delete leaves the file and storage undercounts; add a sweep/retry if the warning shows up.
-        DB::afterCommit(fn () => $this->disk()->delete($paths) || Log::warning('Attachment files were not deleted.', ['attachments' => $ids, 'paths' => $paths]));
+        DB::afterCommit(fn () => $this->deleteOrWarn(fn () => $this->disk()->delete($paths), 'Attachment files were not deleted.', ['attachments' => $ids, 'paths' => $paths]));
     }
 
     /** A deleted project's or workspace's folder (rows go by cascade), once the transaction commits; orphan files go with it. */
@@ -219,7 +219,20 @@ class AttachmentService
     {
         $folder = $of instanceof Project ? "{$of->workspace_id}/{$of->id}" : (string) $of->id;
         // shortcut: a failed delete leaves the files (the rows are gone); add a sweep/retry if the warning shows up.
-        DB::afterCommit(fn () => $this->disk()->deleteDirectory($folder) || Log::warning('Attachment folder was not deleted.', ['folder' => $folder]));
+        DB::afterCommit(fn () => $this->deleteOrWarn(fn () => $this->disk()->deleteDirectory($folder), 'Attachment folder was not deleted.', ['folder' => $folder]));
+    }
+
+    /**
+     * Runs after commit, when the rows are already gone: a false return and a throw (the disk has 'throw' => true) log the
+     * same warning and never reach the caller (a web delete that happened, or the rest of issues:purge).
+     */
+    private function deleteOrWarn(callable $delete, string $message, array $context): void
+    {
+        try {
+            $delete() || Log::warning($message, $context);
+        } catch (Throwable $e) {
+            Log::warning($message, [...$context, 'exception' => $e::class.': '.$e->getMessage()]);
+        }
     }
 
     /** 6-R9: the web link, signed for pm.attachment_link_minutes and relative to this host. Access is checked again on use. */
