@@ -157,6 +157,29 @@ test('get_attachment returns an image as MCP image content and points other file
     expect($other['isError'])->toBeTrue()->and($other['content'][0]['text'])->toContain("GET /api/v1/attachments/{$pdf->id}");
 });
 
+test('get_attachment sends an image over 5 MB as its 480 px preview, never reading the full file', function () {
+    $big = ($this->stored)('photo.png', imageBytes('png', 600, 300));
+    // A 12 MB image as far as the row says; the full file is gone, so reading it would fail the call.
+    $big->forceFill(['size' => 12 * 1_048_576])->save();
+    Storage::disk('attachments')->delete($big->path);
+
+    $result = attachMcp($this->bobToken, 'get_attachment', ['id' => $big->id]);
+    expect($result['isError'])->toBeFalse()
+        ->and(collect($result['content'])->firstWhere('type', 'image'))->toBe(['type' => 'image', 'data' => base64_encode(Storage::disk('attachments')->get($big->thumb_path)), 'mimeType' => 'image/webp'])
+        ->and($result['content'][0]['text'])->toContain("photo.png is 12 MB; this is a 480 px preview. Download the full image over REST: GET /api/v1/attachments/{$big->id} with your token.");
+
+    // No thumbnail: the REST pointer, never the full file.
+    $big->forceFill(['thumb_path' => null])->save();
+    $none = attachMcp($this->bobToken, 'get_attachment', ['id' => $big->id]);
+    expect($none['isError'])->toBeTrue()->and($none['content'][0]['text'])->toContain("GET /api/v1/attachments/{$big->id}");
+
+    // Exactly 5 MB still comes in full.
+    $small = ($this->stored)('small.png', imageBytes('png'));
+    $small->forceFill(['size' => 5 * 1_048_576])->save();
+    expect(collect(attachMcp($this->bobToken, 'get_attachment', ['id' => $small->id])['content'])->firstWhere('type', 'image'))
+        ->toBe(['type' => 'image', 'data' => base64_encode(Storage::disk('attachments')->get($small->path)), 'mimeType' => 'image/png']);
+});
+
 test('REST download: the bytes with the web\'s headers, for a Viewer\'s read-only agent and on an archived project', function () {
     $txt = ($this->stored)('notes.txt', 'hello');
     [, $viewers] = makeAgent($this->vic, AgentLevel::Read);

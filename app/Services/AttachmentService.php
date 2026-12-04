@@ -149,10 +149,10 @@ class AttachmentService
         }
     }
 
-    /** The stored bytes (MCP get_attachment's images); the caller checked access (resolve()). */
-    public function contents(Attachment $attachment): string
+    /** The stored bytes, or its thumbnail's (MCP get_attachment's images); the caller checked access (resolve()) and that a thumbnail exists. */
+    public function contents(Attachment $attachment, bool $thumb = false): string
     {
-        return $this->disk()->get($attachment->path);
+        return $this->disk()->get($thumb ? $attachment->thumb_path : $attachment->path);
     }
 
     /** 6-R4: over max_file_mb is the plan limit; with no entitlement row, the server's ceiling (a 422). Cleaned bytes count. */
