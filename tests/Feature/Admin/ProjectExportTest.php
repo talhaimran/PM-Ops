@@ -47,37 +47,6 @@ function exportAs($t, User $user, string $key = 'WEB')
     return $t->actingAs($user)->get(w("/projects/{$key}/export.zip"));
 }
 
-/**
- * The download read back: `export.json` as sent and every other entry by name. Sending the response removes its temp file,
- * so the bytes go through a copy.
- *
- * @return array{json: string, files: array<string, string>}
- */
-function exportZip($response): array
-{
-    $response->assertOk();
-    $path = $response->baseResponse->getFile()->getPathname();
-    ob_start();
-    $response->baseResponse->sendContent();
-    $bytes = ob_get_clean();
-    expect(file_exists($path))->toBeFalse();
-
-    $copy = tempnam(sys_get_temp_dir(), 'pm-test');
-    file_put_contents($copy, $bytes);
-    $zip = new ZipArchive;
-    expect($zip->open($copy))->toBeTrue();
-    $files = [];
-    for ($i = 0; $i < $zip->numFiles; $i++) {
-        $files[$zip->getNameIndex($i)] = $zip->getFromIndex($i);
-    }
-    $zip->close();
-    unlink($copy);
-    $json = $files['export.json'];
-    unset($files['export.json']);
-
-    return ['json' => $json, 'files' => $files];
-}
-
 /** The download's export.json, decoded (asserting it is one valid JSON document). */
 function exportJson($response): array
 {

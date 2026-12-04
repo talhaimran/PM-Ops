@@ -25,7 +25,6 @@ beforeEach(function () {
 
 afterEach(fn () => array_map('unlink', glob(sys_get_temp_dir().'/pm-export*') ?: []));
 
-// exportZip() lives in tests/Feature/Admin/ProjectExportTest.php (Pest loads every test file's helpers).
 
 test('the zip holds export.json with each issue\'s attachments and every listed file byte for byte', function () {
     $a = ($this->store)($this->issue, 'notes.txt', 'AAA');
