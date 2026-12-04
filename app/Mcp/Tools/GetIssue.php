@@ -14,7 +14,7 @@ use Laravel\Mcp\Server\Tool;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('get_issue')]
-#[Description('Get an issue by key with its sub-tasks, epic issues and comments (with comment ids). Its version (and each comment\'s) is what update_issue and update_comment need.')]
+#[Description('Get an issue by key with its sub-tasks, epic issues, comments (with comment ids) and attachments (ids for get_attachment and attachment:ID references). Its version (and each comment\'s) is what update_issue and update_comment need.')]
 #[IsReadOnly]
 class GetIssue extends Tool
 {

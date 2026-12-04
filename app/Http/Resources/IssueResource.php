@@ -67,6 +67,8 @@ class IssueResource extends JsonResource
             'subtasks' => $this->whenLoaded('subtasks', fn () => $this->subtasks->map($child)->all()),
             'epic_issues' => $this->whenLoaded('epicIssues', fn () => $this->epicIssues->map($child)->all()),
             'comments' => $this->whenLoaded('comments', fn () => CommentResource::collection($this->comments)->resolve()),
+            // Spec 7.8 (6-R15): non-deleted files, oldest first; only on the single issue (IssueService::loadFull).
+            'attachments' => $this->whenLoaded('attachments', fn () => AttachmentResource::collection($this->attachments)->resolve()),
             'pending_approvals' => $this->whenLoaded('pendingApprovals', fn () => ApprovalRequestResource::collection($this->pendingApprovals)->resolve()),
             // 3-R9: what the writer should know after a save (a mention of someone who isn't a member); only when there is something.
             'warnings' => $this->when($this->resource->warnings !== [], fn () => $this->resource->warnings),

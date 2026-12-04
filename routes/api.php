@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\V1\AttachmentController;
 use App\Http\Controllers\Api\V1\BacklogController;
 use App\Http\Controllers\Api\V1\BoardController;
 use App\Http\Controllers\Api\V1\ColumnController;
@@ -73,6 +74,9 @@ Route::prefix('v1')->middleware(['auth:sanctum', ResolveTokenWorkspace::class, '
     Route::delete('issues/{key}/links', [IssueController::class, 'unlink']);
     Route::post('issues/{key}/watchers', [IssueController::class, 'watch']);
     Route::delete('issues/{key}/watchers', [IssueController::class, 'unwatch']);
+
+    Route::post('issues/{key}/attachments', [AttachmentController::class, 'store']);
+    Route::get('attachments/{attachment}', [AttachmentController::class, 'show']);
 
     Route::post('issues/{key}/comments', [CommentController::class, 'store']);
     Route::patch('comments/{comment}', [CommentController::class, 'update']);

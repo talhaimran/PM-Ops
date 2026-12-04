@@ -83,6 +83,9 @@ function isolationRouteCases(): array
         'DELETE api/v1/issues/{key}' => ['api/v1/issues/{I}', $confirm],
         'GET api/v1/issues/{key}/activity' => ['api/v1/issues/{I}/activity', []],
         'POST api/v1/issues/{key}/comments' => ['api/v1/issues/{I}/comments', ['body' => 'x']],
+        // Spec 7.8 (6-R15): B's attachment by id. The upload needs a file, so it has its own case below (with the web's).
+        'GET api/v1/attachments/{attachment}' => ['api/v1/attachments/{AT}', []],
+        'POST api/v1/issues/{key}/attachments' => ['api/v1/issues/{I}/attachments', []],
         'POST api/v1/issues/{key}/move' => ['api/v1/issues/{I}/move', ['status' => '{COLN}']],
         'POST api/v1/issues/{key}/rank' => ['api/v1/issues/{I}/rank', ['sprint' => '{SN}']],
         // Links: B's issue as the target (from A's WEB-1), and as the issue in the URL.
@@ -365,6 +368,9 @@ function isolationToolCases(): array
         Tools\AddReaction::class => ['comment_id' => '{C}', 'emoji' => '👍'],
         Tools\RemoveReaction::class => ['comment_id' => '{C}', 'emoji' => '👍'],
         Tools\DeleteComment::class => ['comment_id' => '{C}', ...$confirm],
+        // B's issue (and B's comment inline), and B's attachment by id.
+        Tools\AttachFile::class => ['issue' => '{I}', 'name' => 'x.txt', 'content_base64' => 'eA==', 'comment_id' => '{C}'],
+        Tools\GetAttachment::class => ['id' => '{AT}'],
         Tools\ListLabels::class => ['project' => '{P}'],
         Tools\CreateLabel::class => ['project' => '{P}', 'name' => 'x'],
         Tools\UpdateLabel::class => ['project' => '{P}', 'label' => '{LN}', 'name' => 'x'],
@@ -881,6 +887,17 @@ test('spec 7.8: an upload from A to B\'s issue answers like a missing issue and 
     });
     expect($answers[0])->toBe($answers[1])->and($answers[0][0])->toBe(404)
         ->and(Storage::disk('attachments')->allFiles())->toBe($files);
+
+    // The same over REST (attach_file is in the tool cases).
+    $answers = collect(['OPS-1', 'NOPE-1'])->map(function (string $key) {
+        $response = asToken($this->annA[1])->post("/api/v1/issues/{$key}/attachments", ['file' => UploadedFile::fake()->createWithContent('x.txt', 'x')], ['Accept' => 'application/json']);
+
+        return [$response->getStatusCode(), str_replace(Str::before($key, '-'), '§', $response->getContent())];
+    });
+    expect($answers[0])->toBe($answers[1])->and($answers[0][0])->toBe(404)
+        ->and(Storage::disk('attachments')->allFiles())->toBe($files);
+    $this->flushHeaders();
+    app('auth')->forgetGuards();
 
     // A's issue naming B's attachment id inline.
     app(IssueService::class)->update(Issue::whereHas('project', fn ($q) => $q->where('workspace_id', $this->a->id))->sole(), $this->ann, ['description' => "![x](attachment:{$this->bAttachment->id})"]);

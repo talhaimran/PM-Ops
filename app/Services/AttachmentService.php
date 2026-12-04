@@ -117,8 +117,46 @@ class AttachmentService
         }
     }
 
+    /**
+     * 6-R15 (MCP attach_file): the decoded size is worked out from the length and checked against the limits before
+     * anything is decoded (so an oversized payload never doubles in memory); then a strict decode into a private temp
+     * file, which store() takes and which is always removed.
+     */
+    public function storeBase64(Issue $issue, User $actor, string $base64, string $name, ?Comment $comment = null): Attachment
+    {
+        $issue->loadMissing('project');
+        // Line-wrapped base64 (\r\n, \t, spaces) is counted without its whitespace and padding, with no copy of the string
+        // until it passes. store() checks the real bytes again.
+        $space = ["\r", "\n", "\t", ' '];
+        $chars = strlen($base64) - array_sum(array_map(fn ($c) => substr_count($base64, $c), $space));
+        $bytes = intdiv($chars * 3, 4) - substr_count(substr(rtrim(substr($base64, -8), "\r\n\t "), -2), '=');
+        $workspace = Workspace::findOrFail($issue->project->workspace_id);
+        $this->entitlements->ensureCount($workspace, Entitlement::MaxFileMb, (int) ceil($bytes / self::MB), 0);
+        $this->ensureFileSize($workspace, $issue, self::cleanName($name), $bytes, 'content_base64');
+
+        $data = base64_decode(str_replace($space, '', $base64), true);
+        if ($data === false) {
+            throw ValidationException::withMessages(['content_base64' => 'content_base64 is not valid base64. Send the file\'s bytes base64-encoded (standard alphabet), without a "data:" prefix.']);
+        }
+        $tmp = tempnam(sys_get_temp_dir(), 'pm-b64');
+        try {
+            file_put_contents($tmp, $data) === strlen($data) || throw new RuntimeException('Could not write the upload.');
+            unset($data);
+
+            return $this->store($issue, $actor, $tmp, $name, $comment);
+        } finally {
+            @unlink($tmp);
+        }
+    }
+
+    /** The stored bytes, or its thumbnail's (MCP get_attachment's images); the caller checked access (resolve()) and that a thumbnail exists. */
+    public function contents(Attachment $attachment, bool $thumb = false): string
+    {
+        return $this->disk()->get($thumb ? $attachment->thumb_path : $attachment->path);
+    }
+
     /** 6-R4: over max_file_mb is the plan limit; with no entitlement row, the server's ceiling (a 422). Cleaned bytes count. */
-    private function ensureFileSize(Workspace $workspace, Issue $issue, string $name, int $bytes): void
+    private function ensureFileSize(Workspace $workspace, Issue $issue, string $name, int $bytes, string $field = 'file'): void
     {
         $allowed = $this->entitlements->get($workspace, Entitlement::MaxFileMb);
         if ($allowed !== null && $bytes > $allowed * self::MB) {
@@ -126,7 +164,7 @@ class AttachmentService
         }
         $ceiling = (int) config('pm.attachment_max_mb');
         if ($allowed === null && $bytes > $ceiling * self::MB) {
-            throw ValidationException::withMessages(['file' => "{$issue->key}: {$name} is ".ceil($bytes / self::MB)." MB; files can be at most {$ceiling} MB."]);
+            throw ValidationException::withMessages([$field => "{$issue->key}: {$name} is ".ceil($bytes / self::MB)." MB; files can be at most {$ceiling} MB."]);
         }
     }
 
