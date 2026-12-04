@@ -158,3 +158,33 @@ test('a GIF that does not parse to its trailer is refused, and nothing is stored
     'data after the trailer' => [imageBytes('gif').'<html><script>x</script>'],
     'unknown block' => [gifWithBlocks(imageBytes('gif'), "\x99")],
 ]);
+
+test('a GIF is stripped with memory_limit already raised, and the limit is back afterwards', function () {
+    $cleaner = new class extends ImageCleaner
+    {
+        public ?string $seen = null;
+
+        protected function stripGif(string $path): void
+        {
+            $this->seen = ini_get('memory_limit');
+            parent::stripGif($path);
+        }
+    };
+    $before = ini_get('memory_limit');
+    ini_set('memory_limit', '256M');
+    try {
+        $cleaner->clean(($this->tmp)(imageBytes('gif')), 'image/gif');
+
+        expect($cleaner->seen)->toBe('512M')->and(ini_get('memory_limit'))->toBe('256M');
+    } finally {
+        ini_set('memory_limit', $before);
+    }
+});
+
+test('a stripped GIF that can\'t be written back is an error, never decoded half-written', function () {
+    $path = ($this->tmp)(imageBytes('gif'));
+    chmod($path, 0444);
+
+    expect(fn () => app(ImageCleaner::class)->clean($path, 'image/gif'))->toThrow(RuntimeException::class, 'Could not write the cleaned GIF.');
+    expect(file_get_contents($path))->toBe(imageBytes('gif'));
+});

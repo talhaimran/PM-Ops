@@ -4,6 +4,7 @@ namespace App\Support;
 
 use GdImage;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 
 /**
  * Spec 7.8 "strip EXIF" (6-R7, 6-D2), GD only. JPEG, PNG and WebP are re-encoded in their own format, which drops every
@@ -50,15 +51,11 @@ class ImageCleaner
             throw ValidationException::withMessages(['file' => 'is '.number_format(ceil($size[0] * $size[1] / 1_000_000)).' megapixels; the largest image is '.number_format($max / 1_000_000).'.']);
         }
 
-        if ($mime === 'image/gif') {
-            $this->stripGif($path);
-        }
-
         $limit = ini_get('memory_limit');
         $raise = $limit !== '-1' && ini_parse_quantity($limit) < 512 * 1024 * 1024;
         $raise && ini_set('memory_limit', '512M');
         try {
-            // In its own call, so every GD image is freed before the limit goes back down.
+            // In its own call, so every GD image and the GIF buffers are freed before the limit goes back down.
             return ['mime' => $mime, 'thumb' => $this->decodeAndClean($path, $mime)];
         } finally {
             // With bundled libgd an image still held (an exception's trace) counts toward usage and the lower limit is
@@ -70,6 +67,8 @@ class ImageCleaner
     /** @return string the thumbnail's temp path */
     private function decodeAndClean(string $path, string $mime): string
     {
+        // Inside the raised limit: it holds the file and its stripped copy.
+        $mime === 'image/gif' && $this->stripGif($path);
         $img = match ($mime) {
             'image/jpeg' => @imagecreatefromjpeg($path),
             'image/png' => @imagecreatefrompng($path),
@@ -93,9 +92,9 @@ class ImageCleaner
     /**
      * Rewrites the GIF at $path without comment extensions and application extensions other than the animation loop
      * (NETSCAPE2.0, ANIMEXTS1.0); graphic control, plain text and image blocks are kept as they are. A GIF that doesn't
-     * parse block by block to its trailer, with nothing after it, is refused.
+     * parse block by block to its trailer, with nothing after it, is refused. Protected only so a test can see when it runs.
      */
-    private function stripGif(string $path): void
+    protected function stripGif(string $path): void
     {
         $b = (string) file_get_contents($path);
         $n = strlen($b);
@@ -109,7 +108,9 @@ class ImageCleaner
             $start = $pos;
             $byte = $b[$pos] ?? null;
             if ($byte === "\x3B" && $pos === $n - 1) {
-                file_put_contents($path, $out."\x3B");
+                $out .= "\x3B";
+                // A short write would leave a truncated GIF to decode and store.
+                @file_put_contents($path, $out) === strlen($out) || throw new RuntimeException('Could not write the cleaned GIF.');
 
                 return;
             }
