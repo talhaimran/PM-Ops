@@ -33,11 +33,14 @@ class WorkspaceUsage
         return $workspace->projects()->active()->count();
     }
 
-    /** 6-R13: bytes of every attachment row until it is purged (soft-deleted ones and those of deleted issues too). */
-    public function storageBytes(Workspace $workspace): int
+    /**
+     * 6-R13: bytes of every attachment row until it is purged (soft-deleted ones and those of deleted issues too).
+     * $lock: a locking read, only for the upload's check under the workspace row lock (AttachmentService::ensureRoom), where
+     * it must see every committed row even in a transaction that read before. Displays read plainly.
+     */
+    public function storageBytes(Workspace $workspace, bool $lock = false): int
     {
-        // A locking read: under the upload's workspace row lock it sees every committed row, even in a transaction that read before.
-        return (int) DB::table('attachments')->where('workspace_id', $workspace->id)->sharedLock()->sum('size');
+        return (int) DB::table('attachments')->where('workspace_id', $workspace->id)->when($lock, fn ($q) => $q->sharedLock())->sum('size');
     }
 
     /** 6-R13: storageBytes() in MB, rounded up (what limits, the snapshot and the Usage page show). */
@@ -50,7 +53,9 @@ class WorkspaceUsage
      * 6-R13: for Owners and Admins, the near-limit banner (at 90% of storage_mb, compared in bytes); null otherwise.
      * shortcut: a SUM on every Owner/Admin page load; keep a counter column if it shows in slow logs.
      *
-     * @return array{percent: int, used_mb: int, allowed_mb: int}|null
+     * used_mb: under 10 MB to one decimal (0.9), from 10 MB whole and rounded up like everywhere else.
+     *
+     * @return array{percent: int, used_mb: int|float, allowed_mb: int}|null
      */
     public function storageWarning(Workspace $workspace, User $user): ?array
     {
@@ -63,7 +68,9 @@ class WorkspaceUsage
             return null;
         }
 
-        return ['percent' => intdiv($bytes * 100, $allowed * 1_048_576), 'used_mb' => (int) ceil($bytes / 1_048_576), 'allowed_mb' => $allowed];
+        $used = $bytes < 10 * 1_048_576 ? round($bytes / 1_048_576, 1) : (int) ceil($bytes / 1_048_576);
+
+        return ['percent' => intdiv($bytes * 100, $allowed * 1_048_576), 'used_mb' => $used, 'allowed_mb' => $allowed];
     }
 
     /**

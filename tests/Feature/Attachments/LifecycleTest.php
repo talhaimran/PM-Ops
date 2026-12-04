@@ -15,6 +15,7 @@ use App\Services\WorkspaceService;
 use App\Services\WorkspaceUsage;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 
 // Spec 7.8 (6-R3, 6-R11, 6-R12): delete and its Undo on the web, and the purges that take rows and files for good.
@@ -80,6 +81,57 @@ test('Undo needs its signature: none, another person\'s, or one from an earlier 
     // The first toast's data doesn't undo the second delete.
     $this->actingAs($this->bob)->post(w("/attachments/{$a->id}/restore"), $first)->assertSessionHasErrors('undo');
     expect($a->fresh()->trashed())->toBeTrue();
+});
+
+test('a delete, Undo and delete again in one second: the first toast also undoes the second, for the same person only (shortcut)', function () {
+    $this->freezeTime();
+    $a = ($this->store)($this->issue);
+    $first = $this->actingAs($this->bob)->delete(w("/attachments/{$a->id}"))->getSession()->get('undo')['data'];
+    $this->actingAs($this->bob)->post(w("/attachments/{$a->id}/restore"), $first)->assertSessionHasNoErrors();
+    $this->actingAs($this->bob)->delete(w("/attachments/{$a->id}"));
+
+    // deleted_at has whole seconds, so both deletes carry the same signature; it still binds bob.
+    $this->actingAs($this->ann)->post(w("/attachments/{$a->id}/restore"), $first)->assertSessionHasErrors('undo');
+    expect($a->fresh()->trashed())->toBeTrue();
+    $this->actingAs($this->bob)->post(w("/attachments/{$a->id}/restore"), $first)->assertSessionHasNoErrors();
+    expect($a->fresh()->trashed())->toBeFalse();
+});
+
+test('a failed file delete after commit is logged with ids and paths only, and nothing throws', function () {
+    $a = ($this->store)($this->issue);
+    $failing = Mockery::mock(Storage::disk('attachments'))->makePartial();
+    $failing->shouldReceive('delete')->andReturn(false);
+    $failing->shouldReceive('deleteDirectory')->andReturn(false);
+    Storage::set('attachments', $failing);
+    Log::spy();
+
+    app(AttachmentService::class)->forget([$a]);
+    app(AttachmentService::class)->forgetFolder($this->project);
+
+    expect(Attachment::withTrashed()->find($a->id))->toBeNull();
+    Log::shouldHaveReceived('warning')->with('Attachment files were not deleted.', ['attachments' => [$a->id], 'paths' => [$a->path]])->once();
+    Log::shouldHaveReceived('warning')->with('Attachment folder was not deleted.', ['folder' => "{$this->ws->id}/{$this->project->id}"])->once();
+});
+
+test('the purge cutoff: deleted exactly 30 days ago stays, a second earlier goes (issues and lone attachments)', function () {
+    $this->freezeTime();
+    $edge = makeIssue($this->project, $this->ann, ['title' => 'Edge']);
+    $past = makeIssue($this->project, $this->ann, ['title' => 'Past']);
+    $edgeFile = ($this->store)($edge, 'edge.txt');
+    $pastFile = ($this->store)($past, 'past.txt');
+    $loneEdge = ($this->store)($this->issue, 'lone-edge.txt');
+    $lonePast = ($this->store)($this->issue, 'lone-past.txt');
+    Issue::withTrashed()->whereKey($edge->id)->update(['deleted_at' => now()->subDays(30)]);
+    Issue::withTrashed()->whereKey($past->id)->update(['deleted_at' => now()->subDays(30)->subSecond()]);
+    Attachment::whereKey($loneEdge->id)->update(['deleted_at' => now()->subDays(30)]);
+    Attachment::whereKey($lonePast->id)->update(['deleted_at' => now()->subDays(30)->subSecond()]);
+
+    $this->artisan('issues:purge')->assertSuccessful();
+
+    expect(Attachment::withTrashed()->orderBy('id')->pluck('name')->all())->toBe(['edge.txt', 'lone-edge.txt'])
+        ->and(Issue::withTrashed()->whereKey($past->id)->exists())->toBeFalse()
+        ->and(Issue::withTrashed()->whereKey($edge->id)->exists())->toBeTrue()
+        ->and(($this->files)())->toEqualCanonicalizing([$edgeFile->path, $loneEdge->path]);
 });
 
 test('agents can\'t reach the web delete; a deleted or archived issue\'s attachment can\'t be deleted or restored', function () {

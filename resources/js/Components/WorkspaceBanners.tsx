@@ -53,7 +53,7 @@ export default function WorkspaceBanners() {
             )}
             {storage && (
                 <Banner icon={<HardDrive className={icon} aria-hidden="true" />}>
-                    Storage is {storage.percent}% full: {storage.used_mb.toLocaleString()} MB of {storage.allowed_mb.toLocaleString()} MB.{' '}
+                    Storage is {storage.percent}% full: {storage.used_mb.toLocaleString(undefined, { maximumFractionDigits: 1 })} MB of {storage.allowed_mb.toLocaleString()} MB.{' '}
                     <BillingLink href={billing?.link} />
                 </Banner>
             )}

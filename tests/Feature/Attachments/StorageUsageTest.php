@@ -5,8 +5,10 @@ use App\Enums\WorkspaceRole;
 use App\Models\Attachment;
 use App\Models\SystemEvent;
 use App\Models\User;
+use App\Services\AttachmentService;
 use App\Services\Entitlements;
 use App\Services\WorkspaceUsage;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Inertia\Testing\AssertableInertia as Assert;
 use JsonSchema\Validator;
@@ -76,16 +78,54 @@ test('at 90% Owners and Admins see the storage banner, the Billing link for Owne
 
     app(Entitlements::class)->set($this->ws, Entitlement::StorageMb, '10', 'override');
     ($this->rows)(ONE_MB / 4);
-    // 9.25 MB of 10: 92%, the used MB rounded up.
-    expect($props($this->owner)['storage'])->toBe(['percent' => 92, 'used_mb' => 10, 'allowed_mb' => 10])
+    // 9.25 MB of 10: 92%; under 10 MB the banner shows one decimal.
+    expect($props($this->owner)['storage'])->toBe(['percent' => 92, 'used_mb' => 9.3, 'allowed_mb' => 10])
         ->and($props($this->owner)['billing']['link'])->not->toBeNull()
-        ->and($props($admin)['storage'])->toBe(['percent' => 92, 'used_mb' => 10, 'allowed_mb' => 10])
+        ->and($props($admin)['storage'])->toBe(['percent' => 92, 'used_mb' => 9.3, 'allowed_mb' => 10])
         ->and($props($admin)['billing']['link'])->toBeNull()
         ->and($props($member)['storage'])->toBeNull();
 
     Attachment::query()->forceDelete();
     ($this->rows)(8 * ONE_MB);
     expect($props($this->owner)['storage'])->toBeNull();
+});
+
+test('the banner starts at exactly 90% (bytes compared), not a byte under; 10 MB and more are whole MB rounded up', function () {
+    $warning = fn () => $this->usage->storageWarning($this->ws, $this->owner);
+    app(Entitlements::class)->set($this->ws, Entitlement::StorageMb, '10', 'override');
+    // 10 MB × 0.9 = 9 MB = 9,437,184 bytes exactly.
+    $row = ($this->rows)(9_437_183)->sole();
+    expect($warning())->toBeNull();
+
+    $row->update(['size' => 9_437_184]);
+    expect($warning())->toBe(['percent' => 90, 'used_mb' => 9.0, 'allowed_mb' => 10]);
+
+    // The owner's example: 950,000 bytes of 1 MB reads 0.9 MB.
+    app(Entitlements::class)->set($this->ws, Entitlement::StorageMb, '1', 'override');
+    $row->update(['size' => 950_000]);
+    expect($warning())->toBe(['percent' => 90, 'used_mb' => 0.9, 'allowed_mb' => 1]);
+
+    app(Entitlements::class)->set($this->ws, Entitlement::StorageMb, '2000', 'override');
+    $row->update(['size' => 1900 * ONE_MB + 1]);
+    expect($warning())->toBe(['percent' => 95, 'used_mb' => 1901, 'allowed_mb' => 2000]);
+});
+
+test('display reads of the sum take no lock; only the upload\'s room check does', function () {
+    app(Entitlements::class)->set($this->ws, Entitlement::StorageMb, '10', 'override');
+    $locking = function (callable $read): bool {
+        $sql = [];
+        DB::listen(function ($query) use (&$sql) {
+            $sql[] = $query->sql;
+        });
+        $read();
+
+        return collect($sql)->filter(fn ($q) => str_contains($q, 'attachments'))->contains(fn ($q) => str_contains($q, 'lock in share mode') || str_contains($q, 'for share'));
+    };
+
+    expect($locking(fn () => $this->usage->snapshot($this->ws)))->toBeFalse()
+        ->and($locking(fn () => $this->usage->storageWarning($this->ws, $this->owner)))->toBeFalse()
+        ->and($locking(fn () => $this->usage->current($this->ws, Entitlement::StorageMb)))->toBeFalse()
+        ->and($locking(fn () => app(AttachmentService::class)->ensureRoom($this->ws, 1)))->toBeTrue();
 });
 
 test('storage:report sends storage.changed once per change and nothing while it holds still; it matches storage.json', function () {

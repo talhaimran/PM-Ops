@@ -43,6 +43,8 @@ class UndoService
      * 6-R12: what the Undo of an attachment delete carries: signature() over the attachment, its issue, this person and the
      * moment it was deleted, so only that delete's toast restores it (not a hand-made request, nor an older toast after a
      * later delete).
+     * shortcut: deleted_at has whole-second precision, so a delete-Undo-delete in one second reuses the first toast (same
+     * person only); add a per-delete nonce or microsecond deleted_at if that matters.
      */
     public function attachmentSignature(Attachment $attachment, User $user): string
     {

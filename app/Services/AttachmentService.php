@@ -19,6 +19,7 @@ use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Http\File;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
@@ -139,7 +140,7 @@ class AttachmentService
         if ($allowed === null) {
             return;
         }
-        $used = $this->usage->storageBytes($workspace);
+        $used = $this->usage->storageBytes($workspace, lock: true);
         if ($used + $bytes > $allowed * self::MB) {
             throw new PlanLimitReached(Entitlement::StorageMb, $allowed, (int) ceil($used / self::MB));
         }
@@ -206,16 +207,19 @@ class AttachmentService
         if ($attachments->isEmpty()) {
             return;
         }
+        $ids = $attachments->pluck('id')->all();
         $paths = $attachments->flatMap(fn (Attachment $a) => [$a->path, $a->thumb_path])->filter()->values()->all();
-        Attachment::withTrashed()->whereKey($attachments->pluck('id'))->forceDelete();
-        DB::afterCommit(fn () => $this->disk()->delete($paths));
+        Attachment::withTrashed()->whereKey($ids)->forceDelete();
+        // shortcut: a failed delete leaves the file and storage undercounts; add a sweep/retry if the warning shows up.
+        DB::afterCommit(fn () => $this->disk()->delete($paths) || Log::warning('Attachment files were not deleted.', ['attachments' => $ids, 'paths' => $paths]));
     }
 
     /** A deleted project's or workspace's folder (rows go by cascade), once the transaction commits; orphan files go with it. */
     public function forgetFolder(Project|Workspace $of): void
     {
         $folder = $of instanceof Project ? "{$of->workspace_id}/{$of->id}" : (string) $of->id;
-        DB::afterCommit(fn () => $this->disk()->deleteDirectory($folder));
+        // shortcut: a failed delete leaves the files (the rows are gone); add a sweep/retry if the warning shows up.
+        DB::afterCommit(fn () => $this->disk()->deleteDirectory($folder) || Log::warning('Attachment folder was not deleted.', ['folder' => $folder]));
     }
 
     /** 6-R9: the web link, signed for pm.attachment_link_minutes and relative to this host. Access is checked again on use. */
