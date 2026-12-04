@@ -5,6 +5,7 @@ use App\Enums\WorkspaceRole;
 use App\Models\User;
 use App\Services\AttachmentService;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
 
@@ -51,4 +52,25 @@ test('a workspace member outside the project is turned away and sees no attachme
     $stranger->forceFill(['current_workspace_id' => $this->ws->id])->save();
 
     $this->actingAs($stranger)->get(w('/issues/WEB-1'))->assertRedirect()->assertSessionHasErrors();
+});
+
+test('the page costs the same number of queries for one attachment or many, and the peek drawer carries none', function () {
+    ($this->store)('a.txt', 'one');
+    $queries = function () {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $this->actingAs($this->carol)->get(w('/issues/WEB-1'))->assertOk();
+        DB::disableQueryLog();
+
+        return count(DB::getQueryLog());
+    };
+    $queries(); // the first request warms caches
+    $one = $queries();
+    foreach (['b', 'c', 'd', 'e'] as $n) {
+        ($this->store)("$n.txt", $n);
+    }
+
+    expect($queries())->toBe($one);
+    $this->actingAs($this->carol)->get(w('/projects/WEB?issue=WEB-1'))->assertInertia(fn (Assert $page) => $page
+        ->where('peek.issue.key', 'WEB-1')->missing('peek.issue.attachments'));
 });

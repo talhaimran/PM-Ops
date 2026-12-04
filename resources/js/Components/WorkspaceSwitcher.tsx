@@ -1,11 +1,16 @@
 import { Menu, MenuButton, MenuItem, MenuItems } from '@headlessui/react';
 import { Link, usePage } from '@inertiajs/react';
+import { useEffect, useState } from 'react';
 import { Check, ChevronsUpDown, Gauge, Plus, Settings } from 'lucide-react';
 
 /** The workspace's logo (6-D4), or its initial in a tinted square. */
 export function Mark({ name, tone, size = 'h-7 w-7 text-sm', logo = null }: { name: string; tone: string; size?: string; logo?: string | null }) {
-    return logo ? (
-        <img src={logo} alt="" className={`${size} shrink-0 rounded-tile object-cover`} />
+    // A signed link lives 10 minutes: an expired one falls back to the initial.
+    const [broken, setBroken] = useState(false);
+    useEffect(() => setBroken(false), [logo]);
+
+    return logo && !broken ? (
+        <img src={logo} alt="" onError={() => setBroken(true)} className={`${size} shrink-0 rounded-tile object-cover`} />
     ) : (
         <span aria-hidden="true" className={`flex ${size} shrink-0 items-center justify-center rounded-tile ${tone}`}>
             {name.trim().charAt(0).toUpperCase()}

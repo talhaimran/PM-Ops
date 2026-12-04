@@ -91,3 +91,7 @@ test('the switcher gets a signed logo link for each of the viewer\'s workspaces,
     makeWorkspace($other, 'plain');
     $this->actingAs($other)->get('/plain/dashboard')->assertInertia(fn (Assert $page) => $page->where('workspace.logo', null));
 });
+
+test('a Member gets 403 before the file is looked at', function () {
+    ($this->upload)($this->member, UploadedFile::fake()->create('big.png', 5000))->assertForbidden();
+});

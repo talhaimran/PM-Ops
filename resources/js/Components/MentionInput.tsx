@@ -1,6 +1,6 @@
 import Avatar from '@/Components/Avatar';
 import { MentionGroup } from '@/types';
-import { replaceOnce, uploadAttachment } from '@/uploadAttachment';
+import { removeLine, replaceOnce, uploadAttachment } from '@/uploadAttachment';
 import { router } from '@inertiajs/react';
 import { Users } from 'lucide-react';
 import { ClipboardEvent, DragEvent, TextareaHTMLAttributes, useId, useRef, useState } from 'react';
@@ -64,7 +64,7 @@ export default function MentionInput({
             try {
                 put(replaceOnce(latest.current, marks[i], (await uploadAttachment(uploadTo.issueKey, file, uploadTo.commentId)).markdown));
             } catch (e) {
-                put(replaceOnce(latest.current, marks[i], ''));
+                put(removeLine(latest.current, marks[i]));
                 failed.push(`${file.name}: ${(e as Error).message}`);
             }
         }

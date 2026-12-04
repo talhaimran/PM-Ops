@@ -40,6 +40,12 @@ export function replaceOnce(text: string, find: string, by: string): string {
     return at < 0 ? text : text.slice(0, at) + by + text.slice(at + find.length);
 }
 
+/** A failed upload's placeholder out of `text`, with the line break it brought (after it, else before it). */
+export function removeLine(text: string, mark: string): string {
+    for (const find of [`${mark}\n`, `\n${mark}`]) if (text.includes(find)) return replaceOnce(text, find, '');
+    return replaceOnce(text, mark, '');
+}
+
 const xsrf = () => (typeof document === 'undefined' ? '' : decodeURIComponent(document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/)?.[1] ?? ''));
 
 /**

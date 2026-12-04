@@ -22,7 +22,7 @@ use Illuminate\Http\Request;
 trait PresentsIssue
 {
     /** @return array{issue: array<string, mixed>, options: array<string, mixed>, can: array<string, bool>} */
-    protected function issueView(Issue $issue, User $user): array
+    protected function issueView(Issue $issue, User $user, bool $files = true): array
     {
         $issue = app(IssueService::class)->loadFull($issue, $user);
         $data = (new IssueResource($issue))->resolve();
@@ -36,13 +36,19 @@ trait PresentsIssue
             'can_edit' => $comment->isWrittenBy($user),
         ])->all();
         // Spec 7.8: signed links (10 minutes, checked again on use) for the files this viewer can see, and what they may delete.
-        $files = app(AttachmentService::class);
-        $data['attachments'] = $issue->attachments->values()->map(fn ($file, $i) => [
-            ...$data['attachments'][$i],
-            'url' => $files->url($file),
-            'thumb' => $file->thumb_path ? $files->url($file, true) : null,
-            'can_delete' => $user->can('delete', $file->setRelation('issue', $issue)),
-        ])->all();
+        // The drawer has no panel (5.1), so it carries none; the members load once for every can_delete below.
+        if ($files) {
+            $links = app(AttachmentService::class);
+            $issue->project->loadMissing('members');
+            $data['attachments'] = $issue->attachments->values()->map(fn ($file, $i) => [
+                ...$data['attachments'][$i],
+                'url' => $links->url($file),
+                'thumb' => $file->thumb_path ? $links->url($file, true) : null,
+                'can_delete' => $user->can('delete', $file->setRelation('issue', $issue)),
+            ])->all();
+        } else {
+            unset($data['attachments']);
+        }
         $data['pending_approvals'] = $issue->pendingApprovals->map(fn ($approval, $i) => [
             ...$data['pending_approvals'][$i],
             'can_decide' => $user->can('decide', $approval),
@@ -117,6 +123,6 @@ trait PresentsIssue
     {
         $issue = app(IssueService::class)->peek($request->user(), $request->query('issue'));
 
-        return $issue ? $this->issueView($issue, $request->user()) : null;
+        return $issue ? $this->issueView($issue, $request->user(), files: false) : null;
     }
 }

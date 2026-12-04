@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { attachmentKind, attachmentMarkdown, formatSize, PLAN_LIMIT_EVENT, replaceOnce, uploadAttachment } from './uploadAttachment.ts';
+import { attachmentKind, attachmentMarkdown, formatSize, PLAN_LIMIT_EVENT, removeLine, replaceOnce, uploadAttachment } from './uploadAttachment.ts';
 
 (globalThis as any).route = (name: string, key: string) => `/acme/issues/${key}/attachments`;
 
@@ -38,6 +38,14 @@ test('replaceOnce swaps the first copy only, and leaves the text alone when it i
     assert.equal(replaceOnce('a b', 'X', 'Y'), 'a b');
     assert.equal(replaceOnce('a $& b', '$&', 'Y'), 'a Y b');
     assert.equal(replaceOnce('a X b', 'X', '$&$1'), 'a $&$1 b');
+});
+
+test('removeLine takes a placeholder out with its own line break', () => {
+    assert.equal(removeLine('a\nUP1\nUP2\nb', 'UP1'), 'a\nUP2\nb');
+    assert.equal(removeLine('a\nUP1\nUP2', 'UP2'), 'a\nUP1');
+    assert.equal(removeLine('UP1', 'UP1'), '');
+    assert.equal(removeLine('a UP1 b', 'UP1'), 'a  b');
+    assert.equal(removeLine('a', 'UP1'), 'a');
 });
 
 const file = new File(['x'], 'shot.png', { type: 'image/png' });
