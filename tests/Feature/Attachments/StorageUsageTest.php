@@ -78,10 +78,10 @@ test('at 90% Owners and Admins see the storage banner, the Billing link for Owne
 
     app(Entitlements::class)->set($this->ws, Entitlement::StorageMb, '10', 'override');
     ($this->rows)(ONE_MB / 4);
-    // 9.25 MB of 10: 92%; under 10 MB the banner shows one decimal.
-    expect($props($this->owner)['storage'])->toBe(['percent' => 92, 'used_mb' => 9.3, 'allowed_mb' => 10])
+    // 9.25 MB of 10: 92%; under 10 MB the banner shows one decimal, rounded down.
+    expect($props($this->owner)['storage'])->toBe(['percent' => 92, 'used_mb' => 9.2, 'allowed_mb' => 10])
         ->and($props($this->owner)['billing']['link'])->not->toBeNull()
-        ->and($props($admin)['storage'])->toBe(['percent' => 92, 'used_mb' => 9.3, 'allowed_mb' => 10])
+        ->and($props($admin)['storage'])->toBe(['percent' => 92, 'used_mb' => 9.2, 'allowed_mb' => 10])
         ->and($props($admin)['billing']['link'])->toBeNull()
         ->and($props($member)['storage'])->toBeNull();
 
@@ -90,7 +90,7 @@ test('at 90% Owners and Admins see the storage banner, the Billing link for Owne
     expect($props($this->owner)['storage'])->toBeNull();
 });
 
-test('the banner starts at exactly 90% (bytes compared), not a byte under; 10 MB and more are whole MB rounded up', function () {
+test('the banner starts at exactly 90% (bytes compared), not a byte under; used MB is rounded down, so it never reads as the limit while under it', function () {
     $warning = fn () => $this->usage->storageWarning($this->ws, $this->owner);
     app(Entitlements::class)->set($this->ws, Entitlement::StorageMb, '10', 'override');
     // 10 MB × 0.9 = 9 MB = 9,437,184 bytes exactly.
@@ -104,10 +104,21 @@ test('the banner starts at exactly 90% (bytes compared), not a byte under; 10 MB
     app(Entitlements::class)->set($this->ws, Entitlement::StorageMb, '1', 'override');
     $row->update(['size' => 950_000]);
     expect($warning())->toBe(['percent' => 90, 'used_mb' => 0.9, 'allowed_mb' => 1]);
+    // 96% of 1 MB still reads 0.9, not "1 MB of 1 MB".
+    $row->update(['size' => 1_006_633]);
+    expect($warning())->toBe(['percent' => 96, 'used_mb' => 0.9, 'allowed_mb' => 1]);
+
+    // 9.99 MB of 10 reads 9.9; 10.5 MB of 11 reads 10 (whole MB from 10 up, also rounded down).
+    app(Entitlements::class)->set($this->ws, Entitlement::StorageMb, '10', 'override');
+    $row->update(['size' => 10_475_274]);
+    expect($warning())->toBe(['percent' => 99, 'used_mb' => 9.9, 'allowed_mb' => 10]);
+    app(Entitlements::class)->set($this->ws, Entitlement::StorageMb, '11', 'override');
+    $row->update(['size' => 21 * ONE_MB / 2]);
+    expect($warning())->toBe(['percent' => 95, 'used_mb' => 10, 'allowed_mb' => 11]);
 
     app(Entitlements::class)->set($this->ws, Entitlement::StorageMb, '2000', 'override');
-    $row->update(['size' => 1900 * ONE_MB + 1]);
-    expect($warning())->toBe(['percent' => 95, 'used_mb' => 1901, 'allowed_mb' => 2000]);
+    $row->update(['size' => 1999 * ONE_MB + 1]);
+    expect($warning())->toBe(['percent' => 99, 'used_mb' => 1999, 'allowed_mb' => 2000]);
 });
 
 test('display reads of the sum take no lock; only the upload\'s room check does', function () {

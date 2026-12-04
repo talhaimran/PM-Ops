@@ -53,7 +53,7 @@ class WorkspaceUsage
      * 6-R13: for Owners and Admins, the near-limit banner (at 90% of storage_mb, compared in bytes); null otherwise.
      * shortcut: a SUM on every Owner/Admin page load; keep a counter column if it shows in slow logs.
      *
-     * used_mb: under 10 MB to one decimal (0.9), from 10 MB whole and rounded up like everywhere else.
+     * used_mb: rounded down (so it never reads as the limit while under it), to one decimal under 10 MB (0.9), whole from 10 MB.
      *
      * @return array{percent: int, used_mb: int|float, allowed_mb: int}|null
      */
@@ -68,7 +68,7 @@ class WorkspaceUsage
             return null;
         }
 
-        $used = $bytes < 10 * 1_048_576 ? round($bytes / 1_048_576, 1) : (int) ceil($bytes / 1_048_576);
+        $used = $bytes < 10 * 1_048_576 ? intdiv($bytes * 10, 1_048_576) / 10.0 : intdiv($bytes, 1_048_576);
 
         return ['percent' => intdiv($bytes * 100, $allowed * 1_048_576), 'used_mb' => $used, 'allowed_mb' => $allowed];
     }
