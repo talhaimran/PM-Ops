@@ -149,6 +149,79 @@ class AttachmentService
         }
     }
 
+    /**
+     * 6-R16, step one of a clone: copies each file (and thumbnail) to a new uuid path beside the original, outside every lock.
+     * Returns old attachment id => new paths; a failure deletes what was copied. The clone's transaction then calls copy().
+     * shortcut: a crash after this and before the commit leaves orphan files (as store()).
+     *
+     * @param  iterable<Attachment>  $attachments
+     * @return array<int, array{path: string, thumb_path: ?string}>
+     */
+    public function copyFiles(iterable $attachments): array
+    {
+        $copied = [];
+        try {
+            foreach ($attachments as $a) {
+                $copy = fn (string $from, string $suffix = '') => tap(dirname($from).'/'.Str::uuid().$suffix, fn ($to) => $this->disk()->copy($from, $to) || throw new RuntimeException("Could not copy {$from}."));
+                $copied[$a->id] = ['path' => $copy($a->path), 'thumb_path' => null];
+                $a->thumb_path && $copied[$a->id]['thumb_path'] = $copy($a->thumb_path, '-thumb');
+            }
+        } catch (Throwable $e) {
+            $this->discard($copied);
+
+            throw $e;
+        }
+
+        return $copied;
+    }
+
+    /** Deletes files made by copyFiles() that no row took. */
+    public function discard(array $copied): void
+    {
+        $paths = collect($copied)->flatMap(fn ($c) => [$c['path'], $c['thumb_path']])->filter()->values()->all();
+        $paths && $this->deleteOrWarn(fn () => $this->disk()->delete($paths), 'Copied attachment files were not deleted.', ['paths' => $paths]);
+    }
+
+    /**
+     * 6-R16, inside the clone's transaction (the caller holds the workspace row and checked ensureRoom): a row per file of
+     * $from's live $attachments for its copy $to, on the paths copyFiles() made, uploaded by $actor; then `attachment:OLD`
+     * in $to's description becomes `attachment:NEW` (only for these files). No `attached` activity (the clone's `created` one
+     * carries the count). Returns old id => new id.
+     *
+     * @param  iterable<Attachment>  $attachments
+     * @param  array<int, array{path: string, thumb_path: ?string}>  $files
+     * @return array<int, int>
+     */
+    public function copy(iterable $attachments, Issue $to, User $actor, array $files): array
+    {
+        $ids = [];
+        foreach ($attachments as $a) {
+            $ids[$a->id] = Attachment::create([
+                'workspace_id' => $a->workspace_id, 'issue_id' => $to->id,
+                ...collect(ActivityLogger::attribution($actor))->only(['user_id', 'agent_id', 'via'])->all(),
+                'name' => $a->name, 'mime' => $a->mime, 'size' => $a->size, ...$files[$a->id],
+            ])->id;
+        }
+        if ($ids && $to->description !== null) {
+            $text = preg_replace_callback('/\battachment:(\d+)/', fn ($m) => isset($ids[$m[1]]) ? "attachment:{$ids[$m[1]]}" : $m[0], $to->description);
+            if ($text !== $to->description) {
+                Issue::whereKey($to->id)->update(['description' => $text]);
+                $to->description = $text;
+            }
+        }
+
+        return $ids;
+    }
+
+    /**
+     * The file's path on the disk, for the project export's zip.
+     * shortcut: local disk only (Storage::path); copy S3 files to a temp file when Cloud deploys (6-D1).
+     */
+    public function path(Attachment $attachment): string
+    {
+        return $this->disk()->path($attachment->path);
+    }
+
     /** The stored bytes, or its thumbnail's (MCP get_attachment's images); the caller checked access (resolve()) and that a thumbnail exists. */
     public function contents(Attachment $attachment, bool $thumb = false): string
     {

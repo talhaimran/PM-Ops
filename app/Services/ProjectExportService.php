@@ -6,29 +6,90 @@ use App\Enums\LinkType;
 use App\Http\Resources\IssueResource;
 use App\Models\Activity;
 use App\Models\Agent;
+use App\Models\Attachment;
 use App\Models\Comment;
 use App\Models\Issue;
 use App\Models\IssueLink;
 use App\Models\Project;
 use App\Models\Status;
 use App\Models\User;
+use Closure;
 use Generator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use RuntimeException;
+use Throwable;
+use ZipArchive;
 
 /**
  * Spec 7.15, 5-R18: a project's full JSON export, streamed in chunks of `pm.export_chunk` issues. Only what $viewer may see:
  * non-deleted issues and comments, links whose other end is visible (by key), activity through Activity::visibleTo. Never
  * tokens, AI settings, agent run contents (B-D6), approval notes, saved filters or inbox items. People appear as
  * {name, email}; an agent as "{Owner}'s agent" next to its owner.
- * shortcut: JSON only, a zip with files when attachments land in step 6.
+ * 6-R17: zip() wraps that JSON as `export.json` with each live attachment's file as `files/{KEY}/{id}-{name}`.
  */
 class ProjectExportService
 {
     private const FLAGS = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR;
 
-    /** @return Generator<int, string> fragments that together are one JSON document */
-    public function stream(Project $project, User $viewer): Generator
+    public function __construct(private AttachmentService $attachments) {}
+
+    /**
+     * The export as a zip in a private temp file (the caller sends it and deletes it with deleteFileAfterSend); the temp
+     * files are removed here if anything fails.
+     * shortcut: needs temp disk the size of the project's files, the files must be on a local disk, and a client that drops
+     * the download leaves the zip in the temp dir; stream it (zipstream), read other disks, or queue it with a sweep when
+     * projects or Cloud get large.
+     */
+    public function zip(Project $project, User $viewer): string
+    {
+        $zipPath = tempnam(sys_get_temp_dir(), 'pm-export');
+        $jsonPath = tempnam(sys_get_temp_dir(), 'pm-export');
+        try {
+            $files = [];
+            $out = fopen($jsonPath, 'wb');
+            foreach ($this->stream($project, $viewer, function (Attachment $a) use (&$files) {
+                $files[] = $a;
+            }) as $part) {
+                fwrite($out, $part);
+            }
+            fclose($out);
+
+            $zip = new ZipArchive;
+            $zip->open($zipPath, ZipArchive::OVERWRITE) === true || throw new RuntimeException('Could not create the export file.');
+            $zip->addFile($jsonPath, 'export.json');
+            foreach ($files as $a) {
+                // Read from the disk when the zip is closed, one file at a time (not held in memory).
+                if (is_file($path = $this->attachments->path($a))) {
+                    $zip->addFile($path, self::entry($project, $a));
+                } else {
+                    Log::warning('An attachment file is missing from the export.', ['attachment' => $a->id, 'path' => $a->path]);
+                }
+            }
+            $zip->close() || throw new RuntimeException('Could not write the export file.');
+
+            return $zipPath;
+        } catch (Throwable $e) {
+            @unlink($zipPath);
+
+            throw $e;
+        } finally {
+            @unlink($jsonPath);
+        }
+    }
+
+    /** `files/{KEY}/{id}-{name}`: a cleaned display name (no "/" or "\", no leading dot), so no entry can climb out of files/. */
+    private static function entry(Project $project, Attachment $a): string
+    {
+        return "files/{$project->key}/{$a->id}-".AttachmentService::cleanName($a->name);
+    }
+
+    /**
+     * @param  ?Closure(Attachment): void  $onFile  told of each attachment listed, so zip() adds exactly those files
+     * @return Generator<int, string> fragments that together are one JSON document
+     */
+    public function stream(Project $project, User $viewer, ?Closure $onFile = null): Generator
     {
         $head = json_encode($this->head($project), self::FLAGS);
         yield substr($head, 0, -1).',"issues":[';
@@ -39,7 +100,7 @@ class ProjectExportService
         $first = true;
         $query = $project->issues()->with(['status', 'assignee', 'group', 'reporter', 'labels', 'epic', 'parent', 'sprint']);
         foreach ($query->lazyById($chunk)->chunk($chunk) as $issues) {
-            foreach ($this->issues($project, $viewer, $issues->collect(), $statuses, $sprints) as $issue) {
+            foreach ($this->issues($project, $viewer, $issues->collect(), $statuses, $sprints, $onFile) as $issue) {
                 yield ($first ? '' : ',').json_encode($issue, self::FLAGS);
                 $first = false;
             }
@@ -87,7 +148,7 @@ class ProjectExportService
      * @param  Collection<int, Issue>  $issues
      * @return list<array<string, mixed>>
      */
-    private function issues(Project $project, User $viewer, Collection $issues, Collection $statuses, Collection $sprints): array
+    private function issues(Project $project, User $viewer, Collection $issues, Collection $statuses, Collection $sprints, ?Closure $onFile): array
     {
         $issues->each->setRelation('project', $project);
         $ids = $issues->pluck('id')->all();
@@ -101,9 +162,11 @@ class ProjectExportService
         $watchers = DB::table('issue_watchers')->join('users', 'users.id', '=', 'issue_watchers.user_id')->whereIn('issue_id', $ids)
             ->orderBy('users.email')->get(['issue_id', 'users.email'])->groupBy('issue_id');
         $links = $this->links($ids, $viewer);
+        // Deleted attachments are left out by the model's scope (6-R17).
+        $attachments = Attachment::whereIn('issue_id', $ids)->orderBy('id')->get();
 
         // Everyone named in this chunk, in two queries.
-        $rows = collect([$comments, $comments->flatMap->reactions, $activity, $status, $estimates, $scope])->flatten(1);
+        $rows = collect([$comments, $comments->flatMap->reactions, $activity, $status, $estimates, $scope, $attachments])->flatten(1);
         $people = User::whereIn('id', $rows->pluck('user_id')->filter()->unique())->get(['id', 'name', 'email'])->keyBy('id');
         $agents = Agent::with('owner:id,name')->whereIn('id', $rows->pluck('agent_id')->filter()->unique())->get()->keyBy('id');
         $who = fn ($row) => [
@@ -112,6 +175,7 @@ class ProjectExportService
         ];
         $at = fn ($value) => $value ? now()->parse($value)->toIso8601String() : null;
 
+        $attachments = $attachments->groupBy('issue_id');
         $comments = $comments->groupBy('issue_id');
         $activity = $activity->groupBy('issue_id');
         $status = $status->groupBy('issue_id');
@@ -122,6 +186,12 @@ class ProjectExportService
             ...(new IssueResource($issue))->resolve(),
             'links' => $links->get($issue->id, []),
             'watchers' => $watchers->get($issue->id, collect())->pluck('email')->all(),
+            'attachments' => $attachments->get($issue->id, collect())->map(function (Attachment $a) use ($project, $who, $at, $onFile) {
+                $onFile && $onFile($a);
+
+                return ['id' => $a->id, 'name' => $a->name, 'mime' => $a->mime, 'size' => $a->size, ...$who($a), 'created_at' => $at($a->created_at),
+                    'comment_id' => $a->comment_id, 'file' => self::entry($project, $a)];
+            })->all(),
             'comments' => $comments->get($issue->id, collect())->map(fn ($c) => [
                 'body' => $c->body, ...$who($c), 'created_at' => $at($c->created_at), 'updated_at' => $at($c->updated_at),
                 'reactions' => $c->reactions->map(fn ($r) => ['emoji' => $r->emoji, ...$who($r)])->all(),

@@ -24,7 +24,7 @@ export default function Archived({ name, restoreUrl, exports = [] }: { name: str
                         <ul className="mt-2 divide-y divide-line rounded-ctl border border-line-2">
                             {exports.map((p) => (
                                 <li key={p.key}>
-                                    {/* A plain link: the JSON is a download, not an Inertia visit. */}
+                                    {/* A plain link: the zip is a download, not an Inertia visit. */}
                                     <a href={p.url} download className="flex items-center gap-2 px-3 py-2 text-md text-text hover:bg-card-2">
                                         <Download className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
                                         <span className="text-sm text-muted">{p.key}</span>

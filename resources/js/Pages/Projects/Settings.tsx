@@ -612,9 +612,9 @@ export default function Settings({
                     <section className={card}>
                         <h3 className={heading}>Export project</h3>
                         <p className="mt-1 text-sm text-muted">
-                            Downloads {project.key} as JSON: its settings, members, sprints and every issue with comments, links and history. Deleted issues are left out.
+                            Downloads {project.key} as a zip: a JSON file with its settings, members, sprints and every issue with comments, links and history, plus the attached files. Deleted issues and files are left out.
                         </p>
-                        {/* A plain link: the JSON is a download, not an Inertia visit. */}
+                        {/* A plain link: the zip is a download, not an Inertia visit. */}
                         <a
                             href={route('projects.export', project.key)}
                             download
