@@ -1,5 +1,6 @@
 import AgentLabel from '@/Components/AgentLabel';
 import AiBox from '@/Components/AiBox';
+import Attachments from '@/Components/Attachments';
 import Avatar from '@/Components/Avatar';
 import CloneModal from '@/Components/CloneModal';
 import DateShiftDialog from '@/Components/DateShiftDialog';
@@ -463,6 +464,7 @@ export default function IssueView({
                                     members={options.members}
                                     groups={options.groups}
                                     onChange={setDescription}
+                                    uploadTo={{ issueKey: issue.key }}
                                 />
                                 <div className="flex gap-2">
                                     <PrimaryButton onClick={() => save({ description: description || null }, () => setEditingDescription(false), bases.description)}>Save</PrimaryButton>
@@ -486,6 +488,9 @@ export default function IssueView({
 
 
                 {issue.links && <IssueLinks issue={issue} canEdit={can.contribute} />}
+
+                {/* Spec 5.1: the full page holds the attachments panel, not the drawer. */}
+                {full && issue.attachments && <Attachments issueKey={issue.key} files={issue.attachments} canUpload={can.contribute} />}
 
                 {full && linkList('Issues in this epic', issue.epic_issues)}
                 {full && linkList('Sub-tasks', issue.subtasks, true)}
@@ -532,6 +537,7 @@ export default function IssueView({
                                                 members={options.members}
                                                 groups={options.groups}
                                                 onChange={(body) => comment.setData('body', body)}
+                                                uploadTo={{ issueKey: issue.key }}
                                             />
                                             <InputError message={comment.errors.body} />
                                             {comment.data.body && (
@@ -544,7 +550,7 @@ export default function IssueView({
                                     </form>
                                 )}
                                 {issue.comments?.length === 0 && <EmptyState compact title="No comments yet." hint={can.contribute ? 'Write the first one above.' : undefined} />}
-                                {issue.comments?.map((c) => <CommentItem key={c.id} comment={c} canDelete={!!c.can_edit || can.manage} canReact={can.contribute} members={options.members} groups={options.groups} />)}
+                                {issue.comments?.map((c) => <CommentItem key={c.id} issueKey={issue.key} comment={c} canDelete={!!c.can_edit || can.manage} canReact={can.contribute} members={options.members} groups={options.groups} />)}
                             </div>
                         ) : (
                             <ActivityList entries={activity} />
@@ -563,12 +569,14 @@ export default function IssueView({
 }
 
 function CommentItem({
+    issueKey,
     comment,
     canDelete,
     canReact,
     members,
     groups,
 }: {
+    issueKey: string;
     comment: Comment;
     canDelete: boolean;
     canReact: boolean;
@@ -601,7 +609,7 @@ function CommentItem({
                             form.patch(route('comments.update', comment.id), { preserveScroll: true, onSuccess: () => setEditing(false) });
                         }}
                     >
-                        <MentionInput rows={3} aria-label="Edit comment" className={`${selectClass} w-full`} value={form.data.body} members={members} groups={groups} onChange={(body) => form.setData('body', body)} />
+                        <MentionInput rows={3} aria-label="Edit comment" className={`${selectClass} w-full`} value={form.data.body} members={members} groups={groups} onChange={(body) => form.setData('body', body)} uploadTo={{ issueKey, commentId: comment.id }} />
                         <div className="flex gap-2">
                             <PrimaryButton disabled={form.processing}>Save</PrimaryButton>
                             <SecondaryButton onClick={() => setEditing(false)}>Cancel</SecondaryButton>

@@ -1,7 +1,9 @@
 import Avatar from '@/Components/Avatar';
 import { MentionGroup } from '@/types';
+import { removeLine, replaceOnce, uploadAttachment } from '@/uploadAttachment';
+import { router } from '@inertiajs/react';
 import { Users } from 'lucide-react';
-import { TextareaHTMLAttributes, useId, useRef, useState } from 'react';
+import { ClipboardEvent, DragEvent, TextareaHTMLAttributes, useId, useRef, useState } from 'react';
 
 export interface Mentionable {
     name: string;
@@ -17,6 +19,9 @@ function tokenAt(text: string, caret: number): { start: number; query: string } 
 /**
  * Spec 7.10 (3-D3): a textarea whose `@` opens a list of the project's people; picking one writes `@email`, which is how a mention is stored.
  * 5-R12: the workspace's groups follow the people ("QA · 5 people"); picking one writes `@handle`.
+ * Spec 7.8: with `uploadTo`, files pasted or dropped on it are uploaded to that issue (inline in `commentId`'s comment when given):
+ * "Uploading photo.png…" stands where the caret was, then becomes the Markdown reference; a refusal removes it and says why.
+ * shortcut: Save pressed mid-upload keeps the placeholder text (the file is still on the issue); block Save if that bites.
  */
 export default function MentionInput({
     value,
@@ -24,8 +29,9 @@ export default function MentionInput({
     members,
     groups = [],
     className = '',
+    uploadTo,
     ...rest
-}: { value: string; onChange: (value: string) => void; members: Mentionable[]; groups?: MentionGroup[] } & Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'value' | 'onChange'>) {
+}: { value: string; onChange: (value: string) => void; members: Mentionable[]; groups?: MentionGroup[]; uploadTo?: { issueKey: string; commentId?: number } } & Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'value' | 'onChange'>) {
     const ref = useRef<HTMLTextAreaElement>(null);
     const listId = useId();
     const [token, setToken] = useState<{ start: number; query: string } | null>(null);
@@ -35,6 +41,44 @@ export default function MentionInput({
         ? [...members.filter((m) => has(m.name, m.email)).slice(0, 6), ...groups.filter((g) => has(g.name, g.handle)).slice(0, 4)]
         : [];
     const open = matches.length > 0;
+
+    // The latest text, for uploads that finish after more typing; set here too so back-to-back replacements see each other.
+    const latest = useRef(value);
+    latest.current = value;
+    const put = (text: string) => {
+        latest.current = text;
+        onChange(text);
+    };
+    const [dropping, setDropping] = useState(false);
+    const [uploadError, setUploadError] = useState<string | null>(null);
+
+    const upload = async (files: File[]) => {
+        const el = ref.current;
+        if (!uploadTo || !el || files.length === 0) return;
+        setUploadError(null);
+        const marks = files.map((f) => `Uploading ${f.name}…`);
+        const at = el.selectionStart;
+        put(latest.current.slice(0, at) + marks.join('\n') + latest.current.slice(at));
+        const failed: string[] = [];
+        for (const [i, file] of files.entries()) {
+            try {
+                put(replaceOnce(latest.current, marks[i], (await uploadAttachment(uploadTo.issueKey, file, uploadTo.commentId)).markdown));
+            } catch (e) {
+                put(removeLine(latest.current, marks[i]));
+                failed.push(`${file.name}: ${(e as Error).message}`);
+            }
+        }
+        setUploadError(failed.join(' ') || null);
+        // The panel and the activity pick up the new files.
+        router.reload({ only: ['issue', 'activity', 'peek'] });
+    };
+    const hasFiles = (e: DragEvent) => !!uploadTo && e.dataTransfer.types.includes('Files');
+    // A rich copy (Word, a web page) carries an image beside its text: that stays a normal paste.
+    const paste = (e: ClipboardEvent) => {
+        if (!uploadTo || e.clipboardData.files.length === 0 || e.clipboardData.types.includes('text/html')) return;
+        e.preventDefault();
+        upload(Array.from(e.clipboardData.files));
+    };
 
     const pick = (m: Mentionable | MentionGroup) => {
         const el = ref.current;
@@ -56,7 +100,7 @@ export default function MentionInput({
                 {...rest}
                 ref={ref}
                 value={value}
-                className={className}
+                className={`${className} ${dropping ? '!border-primary' : ''}`}
                 role="combobox"
                 aria-expanded={open}
                 aria-controls={listId}
@@ -67,6 +111,19 @@ export default function MentionInput({
                     setActive(0);
                 }}
                 onBlur={() => setToken(null)}
+                onPaste={paste}
+                onDragOver={(e) => {
+                    if (!hasFiles(e)) return;
+                    e.preventDefault();
+                    setDropping(true);
+                }}
+                onDragLeave={() => setDropping(false)}
+                onDrop={(e) => {
+                    setDropping(false);
+                    if (!hasFiles(e)) return;
+                    e.preventDefault();
+                    upload(Array.from(e.dataTransfer.files));
+                }}
                 onKeyDown={(e) => {
                     if (open) {
                         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -88,6 +145,11 @@ export default function MentionInput({
                     rest.onKeyDown?.(e);
                 }}
             />
+            {uploadError && (
+                <p role="alert" className="mt-1 text-xs text-t-bad">
+                    {uploadError}
+                </p>
+            )}
             {open && (
                 <ul id={listId} role="listbox" aria-label="People and groups to mention" className="absolute z-50 mt-1 max-h-56 w-full max-w-sm overflow-auto rounded-ctl border border-line bg-card py-1 shadow-pop">
                     {matches.map((m, i) => (

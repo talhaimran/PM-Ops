@@ -1,10 +1,17 @@
 import { Menu, MenuButton, MenuItem, MenuItems } from '@headlessui/react';
 import { Link, usePage } from '@inertiajs/react';
+import { useEffect, useState } from 'react';
 import { Check, ChevronsUpDown, Gauge, Plus, Settings } from 'lucide-react';
 
-/** The workspace's initial in a tinted square (D4: no logo upload until step 6). */
-export function Mark({ name, tone, size = 'h-7 w-7 text-sm' }: { name: string; tone: string; size?: string }) {
-    return (
+/** The workspace's logo (6-D4), or its initial in a tinted square. */
+export function Mark({ name, tone, size = 'h-7 w-7 text-sm', logo = null }: { name: string; tone: string; size?: string; logo?: string | null }) {
+    // A signed link lives 10 minutes: an expired one falls back to the initial.
+    const [broken, setBroken] = useState(false);
+    useEffect(() => setBroken(false), [logo]);
+
+    return logo && !broken ? (
+        <img src={logo} alt="" onError={() => setBroken(true)} className={`${size} shrink-0 rounded-tile object-cover`} />
+    ) : (
         <span aria-hidden="true" className={`flex ${size} shrink-0 items-center justify-center rounded-tile ${tone}`}>
             {name.trim().charAt(0).toUpperCase()}
         </span>
@@ -25,7 +32,7 @@ export default function WorkspaceSwitcher() {
                 aria-label={`Workspace: ${workspace.name}. Switch workspace`}
                 className="flex h-[42px] w-full items-center gap-2.5 rounded-ctl px-2 text-start text-on-side hover:bg-side-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-side-accent"
             >
-                <Mark name={workspace.name} tone="bg-side-pill text-side-accent" />
+                <Mark name={workspace.name} tone="bg-side-pill text-side-accent" logo={workspace.logo} />
                 <span className="min-w-0 flex-1 truncate text-lg">{workspace.name}</span>
                 <ChevronsUpDown className="h-4 w-4 shrink-0 text-side-dim" aria-hidden="true" />
             </MenuButton>
@@ -35,7 +42,7 @@ export default function WorkspaceSwitcher() {
                 {workspaces.map((w) => (
                     <MenuItem key={w.slug}>
                         <Link href={route('dashboard', { workspace: w.slug })} className={item} aria-current={w.slug === workspace.slug ? 'true' : undefined}>
-                            <Mark name={w.name} tone="bg-card-2 text-text" />
+                            <Mark name={w.name} tone="bg-card-2 text-text" logo={w.logo} />
                             <span className="min-w-0 flex-1 truncate">{w.name}</span>
                             {w.slug === workspace.slug && <Check className="h-4 w-4 text-primary" aria-label="Current" />}
                         </Link>

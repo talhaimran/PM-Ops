@@ -234,6 +234,10 @@ function isolationRouteCases(): array
         'PATCH {workspace}/settings/ai/run-limits' => ['alpha/settings/ai/run-limits', ['max_steps' => 5, 'token_budget' => 5000, 'timeout_seconds' => 60]],
         'PATCH {workspace}/settings/ai/mode-c' => ['alpha/settings/ai/mode-c', ['mode_c_enabled' => false]],
         'GET {workspace}/settings/general' => ['alpha/settings/general', []],
+        // 6-D4: the logo takes no ids; A has none, so B's logo is unreachable from A's prefix and the answers match.
+        'GET {workspace}/logo' => ['alpha/logo?{LGS}', []],
+        'POST {workspace}/settings/logo' => ['alpha/settings/logo', []],
+        'DELETE {workspace}/settings/logo' => ['alpha/settings/logo', []],
         'PATCH {workspace}/settings/general' => ['alpha/settings/general', ['name' => 'Alpha', 'slug' => 'alpha', 'members_can_create_projects' => true]],
         // A wrong confirmation: deleting A for real would end the remaining cases.
         'DELETE {workspace}/settings/general' => ['alpha/settings/general', ['confirm_slug' => '{P}']],
@@ -414,7 +418,7 @@ function isolationVariants($t): array
         '{AR}' => (string) $t->bApproval->id, '{N}' => (string) $t->bNotification->id, '{ST}' => (string) $t->bStatus->id, '{STN}' => $t->bStatus->name,
         '{RUN}' => (string) $t->bRun->id, '{RCH}' => (string) $t->bRunChange->id, '{ROLE}' => (string) $t->bRole->id, '{SF}' => (string) $t->bSavedFilter->id, '{CAT}' => (string) $t->bCategory->id,
         '{G}' => (string) $t->bGroup->id, '{GH}' => $t->bGroup->handle,
-        '{AT}' => (string) $t->bAttachment->id, '{ATS}' => signedAttachmentQuery($t->bAttachment->id),
+        '{AT}' => (string) $t->bAttachment->id, '{ATS}' => signedAttachmentQuery($t->bAttachment->id), '{LGS}' => signedLogoQuery(),
     ];
     $missing = [
         '{P}' => 'NOPE', '{I}' => 'NOPE-1', '{C}' => '999999', '{COL}' => '999998', '{COLN}' => 'No such col',
@@ -422,7 +426,7 @@ function isolationVariants($t): array
         '{T}' => '999995', '{INV}' => '999994', '{U}' => '999993', '{E}' => 'nobody@example.com',
         '{AR}' => '999992', '{N}' => '999990', '{ST}' => '999991', '{STN}' => 'No such status',
         '{RUN}' => '999989', '{RCH}' => '999988', '{ROLE}' => '999987', '{SF}' => '999986', '{CAT}' => '999985', '{G}' => '999984', '{GH}' => 'nosuch',
-        '{AT}' => '999983', '{ATS}' => signedAttachmentQuery(999983),
+        '{AT}' => '999983', '{ATS}' => signedAttachmentQuery(999983), '{LGS}' => signedLogoQuery(),
     ];
     $inA = ['{P}' => 'WEB', '{I}' => 'WEB-1', '{RUN}' => (string) $t->aRun->id];
 
@@ -436,6 +440,12 @@ function isolationVariants($t): array
 function signedAttachmentQuery(int $id): string
 {
     return Str::after(URL::temporarySignedRoute('attachments.show', now()->addMinutes(10), ['workspace' => 'alpha', 'attachment' => $id], absolute: false), '?');
+}
+
+/** A valid logo link under A's prefix. */
+function signedLogoQuery(): string
+{
+    return Str::after(URL::temporarySignedRoute('workspace.logo', now()->addMinutes(10), ['workspace' => 'alpha'], absolute: false), '?');
 }
 
 function fillPlaceholders(mixed $value, array $values): mixed

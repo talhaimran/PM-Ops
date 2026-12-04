@@ -34,6 +34,7 @@ use App\Http\Controllers\Web\SupportSessionController;
 use App\Http\Controllers\Web\UsageController;
 use App\Http\Controllers\Web\WorkspaceController;
 use App\Http\Controllers\Web\WorkspaceInvitationController;
+use App\Http\Controllers\Web\WorkspaceLogoController;
 use App\Http\Controllers\Web\WorkspaceSettingsController;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\Route;
@@ -106,6 +107,9 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
     Route::get('/settings/general', [WorkspaceSettingsController::class, 'general'])->name('settings.general');
     Route::patch('/settings/general', [WorkspaceSettingsController::class, 'update'])->name('settings.general.update');
     Route::delete('/settings/general', [WorkspaceSettingsController::class, 'destroy'])->name('settings.destroy');
+    Route::get('/logo', [WorkspaceLogoController::class, 'show'])->name('workspace.logo')->middleware('signed:relative');
+    Route::post('/settings/logo', [WorkspaceLogoController::class, 'store'])->name('settings.logo.store')->middleware('throttle:30,1,logo');
+    Route::delete('/settings/logo', [WorkspaceLogoController::class, 'destroy'])->name('settings.logo.destroy');
     Route::get('/settings/members', [WorkspaceSettingsController::class, 'members'])->name('settings.members');
     Route::get('/settings/statuses', [StatusController::class, 'index'])->name('statuses.index');
     Route::patch('/settings/statuses/{status}', [StatusController::class, 'update'])->name('statuses.update')->whereNumber('status');
