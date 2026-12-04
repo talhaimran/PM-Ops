@@ -1,5 +1,5 @@
 import { usePage } from '@inertiajs/react';
-import { CreditCard, Eye, Lock } from 'lucide-react';
+import { CreditCard, Eye, HardDrive, Lock } from 'lucide-react';
 import { ReactNode } from 'react';
 
 function Banner({ icon, children }: { icon: ReactNode; children: ReactNode }) {
@@ -26,9 +26,9 @@ function BillingLink({ href }: { href: string | null | undefined }) {
     ) : null;
 }
 
-/** Notices across the top of every workspace page: a support session (3-R19), a suspended workspace (3-R16) and billing (3-R24). */
+/** Notices across the top of every workspace page: a support session (3-R19), a suspended workspace (3-R16), billing (3-R24) and storage (6-R13). */
 export default function WorkspaceBanners() {
-    const { workspace, support_session: support, billing } = usePage().props;
+    const { workspace, support_session: support, billing, storage } = usePage().props;
     const icon = 'mt-0.5 h-4 w-4 shrink-0';
 
     return (
@@ -49,6 +49,12 @@ export default function WorkspaceBanners() {
             {billing?.notice && (
                 <Banner icon={<CreditCard className={icon} aria-hidden="true" />}>
                     {notices[billing.notice]} <BillingLink href={billing.link} />
+                </Banner>
+            )}
+            {storage && (
+                <Banner icon={<HardDrive className={icon} aria-hidden="true" />}>
+                    Storage is {storage.percent}% full: {storage.used_mb.toLocaleString(undefined, { maximumFractionDigits: 1 })} MB of {storage.allowed_mb.toLocaleString()} MB.{' '}
+                    <BillingLink href={billing?.link} />
                 </Banner>
             )}
         </>

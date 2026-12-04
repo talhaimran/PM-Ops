@@ -180,6 +180,9 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
     // Spec 7.8: uploads (one bucket per person) and signed downloads (6-R9: the signature and the session's access, both).
     Route::post('/issues/{key}/attachments', [AttachmentController::class, 'store'])->name('issues.attachments.store')->middleware('throttle:30,1,attachments');
     Route::get('/attachments/{attachment}', [AttachmentController::class, 'show'])->name('attachments.show')->whereNumber('attachment')->middleware('signed:relative');
+    // 6-R12: soft delete with an Undo (signed undo_sig) that restores it.
+    Route::delete('/attachments/{attachment}', [AttachmentController::class, 'destroy'])->name('attachments.destroy')->whereNumber('attachment');
+    Route::post('/attachments/{attachment}/restore', [AttachmentController::class, 'restore'])->name('attachments.restore')->whereNumber('attachment');
     // Step B: in-app agent runs, only ever their starter's (B-D6).
     Route::post('/issues/{key}/runs', [AgentRunController::class, 'start'])->name('runs.store');
     Route::post('/runs', [AgentRunController::class, 'startMany'])->name('runs.many');

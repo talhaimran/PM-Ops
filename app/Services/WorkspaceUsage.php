@@ -6,6 +6,7 @@ use App\Enums\AgentStatus;
 use App\Enums\Entitlement;
 use App\Enums\ProjectRole;
 use App\Enums\WorkspaceRole;
+use App\Models\User;
 use App\Models\Workspace;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -32,11 +33,44 @@ class WorkspaceUsage
         return $workspace->projects()->active()->count();
     }
 
-    /** 6-R13: bytes of every attachment row until it is purged (soft-deleted ones and those of deleted issues too). */
-    public function storageBytes(Workspace $workspace): int
+    /**
+     * 6-R13: bytes of every attachment row until it is purged (soft-deleted ones and those of deleted issues too).
+     * $lock: a locking read, only for the upload's check under the workspace row lock (AttachmentService::ensureRoom), where
+     * it must see every committed row even in a transaction that read before. Displays read plainly.
+     */
+    public function storageBytes(Workspace $workspace, bool $lock = false): int
     {
-        // A locking read: under the upload's workspace row lock it sees every committed row, even in a transaction that read before.
-        return (int) DB::table('attachments')->where('workspace_id', $workspace->id)->sharedLock()->sum('size');
+        return (int) DB::table('attachments')->where('workspace_id', $workspace->id)->when($lock, fn ($q) => $q->sharedLock())->sum('size');
+    }
+
+    /** 6-R13: storageBytes() in MB, rounded up (what limits, the snapshot and the Usage page show). */
+    public function storageMb(Workspace $workspace): int
+    {
+        return (int) ceil($this->storageBytes($workspace) / 1_048_576);
+    }
+
+    /**
+     * 6-R13: for Owners and Admins, the near-limit banner (at 90% of storage_mb, compared in bytes); null otherwise.
+     * shortcut: a SUM on every Owner/Admin page load; keep a counter column if it shows in slow logs.
+     *
+     * used_mb: rounded down (so it never reads as the limit while under it), to one decimal under 10 MB (0.9), whole from 10 MB.
+     *
+     * @return array{percent: int, used_mb: int|float, allowed_mb: int}|null
+     */
+    public function storageWarning(Workspace $workspace, User $user): ?array
+    {
+        if (! in_array($user->workspaceRole($workspace), [WorkspaceRole::Owner, WorkspaceRole::Admin], true)) {
+            return null;
+        }
+        $allowed = app(Entitlements::class)->get($workspace, Entitlement::StorageMb);
+        $bytes = $allowed ? $this->storageBytes($workspace) : 0;
+        if (! $allowed || $bytes * 10 < $allowed * 1_048_576 * 9) {
+            return null;
+        }
+
+        $used = $bytes < 10 * 1_048_576 ? intdiv($bytes * 10, 1_048_576) / 10.0 : intdiv($bytes, 1_048_576);
+
+        return ['percent' => intdiv($bytes * 100, $allowed * 1_048_576), 'used_mb' => $used, 'allowed_mb' => $allowed];
     }
 
     /**
@@ -55,8 +89,7 @@ class WorkspaceUsage
             'viewers' => count($members) - $billed,
             'pending_billed_invitations' => count(array_filter($this->people($workspace))) - $billed,
             'projects' => $this->projects($workspace),
-            // 3-R20: attachments arrive in step 6.
-            'storage_mb' => 0,
+            'storage_mb' => $this->storageMb($workspace),
         ];
     }
 
@@ -96,7 +129,7 @@ class WorkspaceUsage
     {
         $entitlements = app(Entitlements::class);
         $over = [];
-        foreach ([Entitlement::BilledUsers, Entitlement::Viewers, Entitlement::Projects] as $key) {
+        foreach ([Entitlement::BilledUsers, Entitlement::Viewers, Entitlement::Projects, Entitlement::StorageMb] as $key) {
             $allowed = $entitlements->get($workspace, $key);
             $current = $this->current($workspace, $key);
             if ($allowed !== null && $current > $allowed) {
@@ -113,6 +146,7 @@ class WorkspaceUsage
             Entitlement::BilledUsers => $this->billedUsers($workspace),
             Entitlement::Viewers => $this->viewers($workspace),
             Entitlement::Projects => $this->projects($workspace),
+            Entitlement::StorageMb => $this->storageMb($workspace),
         };
     }
 

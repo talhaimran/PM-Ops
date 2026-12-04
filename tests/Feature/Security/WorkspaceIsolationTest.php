@@ -138,6 +138,9 @@ function isolationRouteCases(): array
         // Spec 7.8: a link signed for A's prefix naming B's attachment. The upload needs a file, so it has its own case below.
         'GET {workspace}/attachments/{attachment}' => ['alpha/attachments/{AT}?{ATS}', []],
         'POST {workspace}/issues/{key}/attachments' => ['alpha/issues/{I}/attachments', []],
+        // 6-R12: B's attachment deleted, then restored with a made-up Undo, from A's prefix.
+        'DELETE {workspace}/attachments/{attachment}' => ['alpha/attachments/{AT}', []],
+        'POST {workspace}/attachments/{attachment}/restore' => ['alpha/attachments/{AT}/restore', ['undo_sig' => 'x']],
         'POST {workspace}/approvals/{approval}/approve' => ['alpha/approvals/{AR}/approve', ['confirm_changed' => true]],
         'POST {workspace}/approvals/{approval}/reject' => ['alpha/approvals/{AR}/reject', ['note' => 'x']],
         // Step B: B's issue and ann's B agent; then ann's own run in B, and (child in A) her run in A with B's change.

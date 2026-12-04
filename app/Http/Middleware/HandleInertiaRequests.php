@@ -9,6 +9,7 @@ use App\Services\CurrentWorkspace;
 use App\Services\NotificationService;
 use App\Services\ProjectService;
 use App\Services\SavedFilterService;
+use App\Services\WorkspaceUsage;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -59,6 +60,9 @@ class HandleInertiaRequests extends Middleware
             // 3-R24: the Billing link and banners (WorkspaceBanners).
             'billing' => fn () => ($workspace = app(CurrentWorkspace::class)->id() ? app(CurrentWorkspace::class)->get() : null) && $request->user()
                 ? app(BillingLink::class)->banners($workspace, $request->user(), $request->attributes->has('support_session')) : null,
+            // 6-R13: {percent, used_mb, allowed_mb} at 90% of storage_mb, for Owners and Admins (WorkspaceBanners).
+            'storage' => fn () => app(CurrentWorkspace::class)->id() && $request->user()
+                ? app(WorkspaceUsage::class)->storageWarning(app(CurrentWorkspace::class)->get(), $request->user()) : null,
             'workspaces' => fn () => $request->user()?->workspaces()
                 ->when($request->attributes->get('support_session'), fn ($q, $s) => $q->whereKey($s->workspace_id))
                 ->orderBy('name')->get(['name', 'slug'])

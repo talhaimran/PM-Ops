@@ -13,7 +13,7 @@ class WorkspaceService
 {
     public const DELETION_DAYS = 7;
 
-    public function __construct(private ProjectService $projects, private AuditLogger $audit, private Entitlements $entitlements) {}
+    public function __construct(private ProjectService $projects, private AuditLogger $audit, private Entitlements $entitlements, private AttachmentService $attachments) {}
 
     /** Creates a workspace with $owner as its Owner; a user with no current workspace switches to it. */
     public function create(User $owner, string $name, ?string $slug = null): Workspace
@@ -118,6 +118,8 @@ class WorkspaceService
         DB::transaction(function () use ($workspace) {
             $workspace->projects()->each(fn ($project) => $this->projects->delete($project));
             $workspace->delete();
+            // 6-R12: everything left under its folder (files the project deletes didn't name) goes once this commits.
+            $this->attachments->forgetFolder($workspace);
             $this->audit->system('workspace.deleted', $workspace, null, ['slug' => $workspace->slug]);
         });
     }

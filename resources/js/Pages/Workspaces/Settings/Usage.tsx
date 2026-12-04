@@ -21,7 +21,7 @@ export default function Usage({ plan, workspaceLimits, tokenLimits }: { plan: st
                 {workspaceLimits && (
                     <section className={card}>
                         <h2 className="text-lg text-text">Workspace</h2>
-                        <p className="mt-1 text-sm text-muted">Pending invitations count as the people they would add.</p>
+                        <p className="mt-1 text-sm text-muted">Pending invitations count as the people they would add. Deleted files count toward storage until they are removed for good, 30 days later.</p>
                         <ul className="mt-4 space-y-4">
                             {workspaceLimits.map((l) => {
                                 const full = l.allowed !== null && l.current >= l.allowed;
@@ -30,7 +30,7 @@ export default function Usage({ plan, workspaceLimits, tokenLimits }: { plan: st
                                         <div className="flex items-baseline justify-between gap-3 text-md">
                                             <span className="text-text">{l.label}</span>
                                             <span className={full ? 'text-t-warn' : 'text-muted'}>
-                                                {l.allowed === null ? `${l.current} · Unlimited` : `${l.current} of ${l.allowed}`}
+                                                {l.allowed === null ? `${l.current.toLocaleString()} · Unlimited` : `${l.current.toLocaleString()} of ${l.allowed.toLocaleString()}`}
                                             </span>
                                         </div>
                                         {l.allowed !== null && (

@@ -18,6 +18,8 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Http\File;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
@@ -138,7 +140,7 @@ class AttachmentService
         if ($allowed === null) {
             return;
         }
-        $used = $this->usage->storageBytes($workspace);
+        $used = $this->usage->storageBytes($workspace, lock: true);
         if ($used + $bytes > $allowed * self::MB) {
             throw new PlanLimitReached(Entitlement::StorageMb, $allowed, (int) ceil($used / self::MB));
         }
@@ -146,16 +148,91 @@ class AttachmentService
 
     /**
      * $id among the attachments of issues $viewer can see now (not deleted, nor their issue), or the 404 any other id gets.
-     * Archived projects stay readable (5-R3).
+     * Archived projects stay readable (5-R3). $deleted: only a deleted one (for its restore).
      */
-    public function resolve(User $viewer, int|string $id): Attachment
+    public function resolve(User $viewer, int|string $id, bool $deleted = false): Attachment
     {
-        $attachment = ctype_digit((string) $id) ? Attachment::whereKey($id)->whereHas('issue', fn ($q) => $q->visibleTo($viewer))->first() : null;
+        $attachment = ctype_digit((string) $id) ? Attachment::whereKey($id)->when($deleted, fn ($q) => $q->onlyTrashed())->whereHas('issue', fn ($q) => $q->visibleTo($viewer))->first() : null;
         if (! $attachment) {
             throw ValidationException::withMessages(['attachment' => "Attachment {$id} was not found. Get the issue to see its attachments."])->status(404);
         }
 
         return $attachment;
+    }
+
+    /** 6-R12: soft, so it still counts toward storage until the purge; the caller authorized it (AttachmentPolicy::delete). */
+    public function delete(Attachment $attachment, User $actor): void
+    {
+        $this->lifecycle($attachment, $actor, delete: true);
+    }
+
+    /** Undo of delete(): the row never stopped counting, so no storage check. Refused if its issue was deleted meanwhile. */
+    public function restore(Attachment $attachment, User $actor): void
+    {
+        $this->lifecycle($attachment, $actor, delete: false);
+    }
+
+    /**
+     * Holding the project row (so an archive in between can't slip past the check), then the attachment's; a second click
+     * that finds it already deleted (or restored) changes nothing. 6-R11: no notification, no version bump.
+     */
+    private function lifecycle(Attachment $attachment, User $actor, bool $delete): void
+    {
+        $issue = $attachment->issue;
+        DB::transaction(function () use ($attachment, $actor, $delete, $issue) {
+            ProjectPolicy::ensureWritable(Project::whereKey($issue->project_id)->lockForUpdate()->firstOrFail());
+            Issue::whereKey($issue->id)->sharedLock()->exists()
+                || throw ValidationException::withMessages(['attachment' => "{$issue->key} was deleted. Restore it first."])->status(404);
+            $row = Attachment::withTrashed()->whereKey($attachment->id)->lockForUpdate()->firstOrFail();
+            if ($row->trashed() === $delete) {
+                return;
+            }
+            $delete ? $row->delete() : $row->restore();
+            $attachment->setRawAttributes($row->getAttributes(), true);
+            $this->activity->log($issue, $actor, $delete ? 'attachment_deleted' : 'attachment_restored', [
+                'attachment' => ['from' => $delete ? $row->name : null, 'to' => $delete ? null : $row->name, 'id' => $row->id],
+            ]);
+        });
+    }
+
+    /**
+     * Purges $attachments for good: rows now, files once the transaction commits (a rollback keeps them). Call it before
+     * anything that would delete the rows by cascade (an issue's force delete).
+     *
+     * @param  iterable<Attachment>  $attachments
+     */
+    public function forget(iterable $attachments): void
+    {
+        $attachments = collect($attachments);
+        if ($attachments->isEmpty()) {
+            return;
+        }
+        $ids = $attachments->pluck('id')->all();
+        $paths = $attachments->flatMap(fn (Attachment $a) => [$a->path, $a->thumb_path])->filter()->values()->all();
+        Attachment::withTrashed()->whereKey($ids)->forceDelete();
+        // shortcut: a failed delete leaves the file and storage undercounts; add a sweep/retry if the warning shows up.
+        DB::afterCommit(fn () => $this->deleteOrWarn(fn () => $this->disk()->delete($paths), 'Attachment files were not deleted.', ['attachments' => $ids, 'paths' => $paths]));
+    }
+
+    /** A deleted project's or workspace's folder (rows go by cascade), once the transaction commits; orphan files go with it. */
+    public function forgetFolder(Project|Workspace $of): void
+    {
+        $folder = $of instanceof Project ? "{$of->workspace_id}/{$of->id}" : (string) $of->id;
+        // shortcut: a failed delete leaves the files (the rows are gone); add a sweep/retry if the warning shows up.
+        DB::afterCommit(fn () => $this->deleteOrWarn(fn () => $this->disk()->deleteDirectory($folder), 'Attachment folder was not deleted.', ['folder' => $folder]));
+    }
+
+    /**
+     * Runs after commit, when the rows are already gone: a false return and a throw (the disk has 'throw' => true) log the
+     * same warning and never reach the caller (a web delete that happened, or the rest of issues:purge).
+     */
+    private function deleteOrWarn(callable $delete, string $message, array $context): void
+    {
+        try {
+            $delete() || Log::warning($message, $context);
+        } catch (Throwable $e) {
+            Log::warning($message, [...$context, 'exception' => $e::class.': '.$e->getMessage()]);
+        }
     }
 
     /** 6-R9: the web link, signed for pm.attachment_link_minutes and relative to this host. Access is checked again on use. */

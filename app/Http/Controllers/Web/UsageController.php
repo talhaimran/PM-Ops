@@ -19,7 +19,7 @@ class UsageController extends Controller
     {
         $workspace = $current->get();
         Gate::authorize('viewUsage', $workspace);
-        $labels = [Entitlement::BilledUsers->value => 'Billed users', Entitlement::Viewers->value => 'Viewers', Entitlement::Projects->value => 'Projects'];
+        $labels = [Entitlement::BilledUsers->value => 'Billed users', Entitlement::Viewers->value => 'Viewers', Entitlement::Projects->value => 'Projects', Entitlement::StorageMb->value => 'Storage (MB)'];
 
         return Inertia::render('Workspaces/Settings/Usage', [
             // 3-R24: informational, set by Platform management.
