@@ -7,6 +7,7 @@ use App\Mcp\Resources\IssueResource;
 use App\Mcp\Resources\ProjectResource;
 use App\Mcp\Tools\AddComment;
 use App\Mcp\Tools\AddReaction;
+use App\Mcp\Tools\AttachFile;
 use App\Mcp\Tools\BulkCreateIssues;
 use App\Mcp\Tools\BulkUpdateIssues;
 use App\Mcp\Tools\CloneIssue;
@@ -22,6 +23,7 @@ use App\Mcp\Tools\DeleteIssue;
 use App\Mcp\Tools\DeleteLabel;
 use App\Mcp\Tools\DeleteProject;
 use App\Mcp\Tools\DeleteSprint;
+use App\Mcp\Tools\GetAttachment;
 use App\Mcp\Tools\GetBacklog;
 use App\Mcp\Tools\GetBoard;
 use App\Mcp\Tools\GetIssue;
@@ -106,6 +108,8 @@ class PmServer extends Server
         AddComment::class,
         UpdateComment::class,
         DeleteComment::class,
+        AttachFile::class,
+        GetAttachment::class,
         ListLabels::class,
         CreateLabel::class,
         UpdateLabel::class,

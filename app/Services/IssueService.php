@@ -564,6 +564,7 @@ class IssueService
             'subtasks' => fn ($q) => $q->with('status')->orderBy('number'),
             'epicIssues' => fn ($q) => $q->with('status')->orderBy('number')->limit(100),
             'comments' => fn ($q) => $q->with(['author', 'agent.owner', 'reactions.user', 'reactions.agent.owner'])->oldest()->limit(100),
+            'attachments' => fn ($q) => $q->with(['user', 'agent.owner'])->orderBy('id'),
             'pendingApprovals.agent.owner',
         ]);
     }
