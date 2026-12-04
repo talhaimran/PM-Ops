@@ -125,13 +125,16 @@ class AttachmentService
     public function storeBase64(Issue $issue, User $actor, string $base64, string $name, ?Comment $comment = null): Attachment
     {
         $issue->loadMissing('project');
-        // Exact without whitespace (padding counted off); an upper bound with it. store() checks the real bytes again.
-        $bytes = intdiv(strlen($base64) * 3, 4) - substr_count(substr($base64, -2), '=');
+        // Line-wrapped base64 (\r\n, \t, spaces) is counted without its whitespace and padding, with no copy of the string
+        // until it passes. store() checks the real bytes again.
+        $space = ["\r", "\n", "\t", ' '];
+        $chars = strlen($base64) - array_sum(array_map(fn ($c) => substr_count($base64, $c), $space));
+        $bytes = intdiv($chars * 3, 4) - substr_count(substr(rtrim(substr($base64, -8), "\r\n\t "), -2), '=');
         $workspace = Workspace::findOrFail($issue->project->workspace_id);
         $this->entitlements->ensureCount($workspace, Entitlement::MaxFileMb, (int) ceil($bytes / self::MB), 0);
         $this->ensureFileSize($workspace, $issue, self::cleanName($name), $bytes, 'content_base64');
 
-        $data = base64_decode($base64, true);
+        $data = base64_decode(str_replace($space, '', $base64), true);
         if ($data === false) {
             throw ValidationException::withMessages(['content_base64' => 'content_base64 is not valid base64. Send the file\'s bytes base64-encoded (standard alphabet), without a "data:" prefix.']);
         }

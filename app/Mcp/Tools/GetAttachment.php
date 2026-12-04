@@ -30,6 +30,7 @@ class GetAttachment extends Tool
             return Response::error("{$attachment->name} ({$attachment->mime}) is not an image. Download it over REST: GET /api/v1/attachments/{$attachment->id} with your token.");
         }
 
+        // shortcut: the full image goes inline (~4/3 of max_file_mb as base64 JSON); send the thumbnail or cap the size if MCP clients choke.
         return Response::make([
             $this->result("{$attachment->name} on {$attachment->issue->key}.", new AttachmentResource($attachment)),
             Response::image($attachments->contents($attachment), $attachment->mime),

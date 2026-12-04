@@ -121,7 +121,19 @@ test('base64 is measured from its length before decoding: over max_file_mb is pl
     expect(Attachment::count())->toBe(1)->and(($this->disk)())->toHaveCount(1);
 });
 
-test('get_issue and the REST issue list non-deleted attachments only', function () {
+test('line-wrapped base64 is measured and decoded without its whitespace: just under the limit fits', function () {
+    app(Entitlements::class)->set($this->ws, Entitlement::MaxFileMb, '1', 'override');
+    $bytes = str_repeat('a', 1_048_576 - 10);
+    // 76-character lines with CRLF (MIME style), a tab and a trailing newline: ~2.7% longer than the bare base64.
+    $wrapped = "\t".chunk_split(base64_encode($bytes), 76, "\r\n")."\n";
+
+    $result = attachMcp($this->bobToken, 'attach_file', ['issue' => 'WEB-1', 'name' => 'wrapped.bin', 'content_base64' => $wrapped]);
+
+    expect($result['isError'])->toBeFalse()
+        ->and(Storage::disk('attachments')->get(Attachment::sole()->path))->toBe($bytes);
+});
+
+test('get_issue and REST GET /issues/{key} carry the non-deleted attachments only', function () {
     $kept = ($this->stored)('keep.txt', 'kept');
     $gone = ($this->stored)('gone.txt', 'g');
     app(AttachmentService::class)->delete($gone, $this->bob);
@@ -223,5 +235,16 @@ test('an Idempotency-Key replay of an upload returns the first response and stor
     ($this->restUpload)($this->bobToken, UploadedFile::fake()->createWithContent('a.txt', 'other'), [], $headers)
         ->assertUnprocessable()->assertJsonPath('message', fn ($m) => str_contains($m, 'already used with a different request body'));
     ($this->restUpload)($this->bobToken, UploadedFile::fake()->createWithContent('a.txt', 'first'), ['comment_id' => 1], $headers)->assertUnprocessable();
+    // The same bytes under another name: another request, not a replay.
+    ($this->restUpload)($this->bobToken, UploadedFile::fake()->createWithContent('b.txt', 'first'), [], $headers)
+        ->assertUnprocessable()->assertJsonPath('message', fn ($m) => str_contains($m, 'already used with a different request body'));
     expect(Attachment::count())->toBe(1);
+});
+
+test('an upload PHP rejected (over upload_max_filesize) with an Idempotency-Key reaches the validation 422, not a 500', function () {
+    $rejected = new UploadedFile('/nonexistent/php-upload', 'huge.bin', null, UPLOAD_ERR_INI_SIZE, true);
+
+    ($this->restUpload)($this->bobToken, $rejected, [], ['Idempotency-Key' => 'upload-2'])
+        ->assertUnprocessable()->assertJsonValidationErrors('file');
+    expect(Attachment::count())->toBe(0);
 });

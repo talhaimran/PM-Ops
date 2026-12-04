@@ -41,9 +41,10 @@ class Idempotent
             default => 'user:'.$request->user()?->id,
         };
         $cacheKey = 'idempotency:'.sha1("{$owner}|{$request->path()}|{$key}");
-        // A multipart body (an attachment upload) isn't in getContent(): its fields and each file's bytes stand in for it.
-        $files = Arr::flatten($request->allFiles());
-        $hash = sha1($request->getContent().($files ? json_encode($request->post()).implode(',', array_map(fn ($f) => sha1_file($f->getRealPath()), $files)) : ''));
+        // A multipart body (an attachment upload) isn't in getContent(): its fields and each file's name and bytes stand in
+        // for it. A file PHP rejected (over upload_max_filesize) has no bytes; validation answers it.
+        $files = array_map(fn ($f) => $f->getClientOriginalName().':'.($f->isValid() ? sha1_file($f->getRealPath()) : 'invalid'), Arr::flatten($request->allFiles()));
+        $hash = sha1($request->getContent().($files ? json_encode($request->post()).json_encode($files) : ''));
 
         if ($stored = Cache::get($cacheKey)) {
             return $this->replay($stored, $hash);
