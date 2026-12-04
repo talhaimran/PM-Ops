@@ -5,7 +5,11 @@ namespace App\Services;
 use App\Enums\WorkspaceRole;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Support\ImageCleaner;
+use finfo;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -57,6 +61,61 @@ class WorkspaceService
             $this->logChanges('workspace.updated', $workspace, $before, $workspace->only('name', 'slug'));
 
             return $workspace;
+        });
+    }
+
+    /**
+     * 6-D4: the logo goes through ImageCleaner (metadata gone, megapixel check), is scaled to 256 px as WebP and stored on the
+     * attachments disk at {workspace_id}/logo/{uuid}.webp (never a client name). The old file goes after the row changes commit.
+     * Not counted in storage. The audit row says "changed" or "removed", never a name or bytes.
+     */
+    public function setLogo(Workspace $workspace, UploadedFile $file): void
+    {
+        $tmp = tempnam(sys_get_temp_dir(), 'pm-logo');
+        $thumb = null;
+        $path = null;
+        try {
+            copy($file->getRealPath(), $tmp) || throw new \RuntimeException('Could not read the upload.');
+            // The request judged the upload's own claim; this is the stored bytes' type, the one that counts.
+            $mime = (new finfo(FILEINFO_MIME_TYPE))->file($tmp) ?: '';
+            in_array($mime, ['image/png', 'image/jpeg', 'image/webp'], true) || throw ValidationException::withMessages(['logo' => 'The logo must be a PNG, JPEG or WebP image.']);
+            try {
+                $thumb = app(ImageCleaner::class)->clean($tmp, $mime)['thumb'];
+            } catch (ValidationException $e) {
+                throw ValidationException::withMessages(['logo' => 'The logo '.$e->getMessage()]);
+            }
+            $img = imagecreatefromwebp($thumb);
+            $scale = min(1, 256 / max(imagesx($img), imagesy($img)));
+            $img = $scale < 1 ? imagescale($img, max(1, (int) round(imagesx($img) * $scale)), max(1, (int) round(imagesy($img) * $scale))) : $img;
+            imagealphablending($img, false);
+            imagesavealpha($img, true);
+            imagewebp($img, $tmp, 85);
+            $path = "{$workspace->id}/logo/".Str::uuid().'.webp';
+            Storage::disk(config('pm.attachment_disk'))->put($path, (string) file_get_contents($tmp));
+            $this->swapLogo($workspace, $path, 'changed');
+        } catch (\Throwable $e) {
+            $path && Storage::disk(config('pm.attachment_disk'))->delete($path);
+
+            throw $e;
+        } finally {
+            @unlink($tmp);
+            $thumb && @unlink($thumb);
+        }
+    }
+
+    public function removeLogo(Workspace $workspace): void
+    {
+        $workspace->logo_path && $this->swapLogo($workspace, null, 'removed');
+    }
+
+    private function swapLogo(Workspace $workspace, ?string $path, string $what): void
+    {
+        DB::transaction(function () use ($workspace, $path, $what) {
+            $old = $workspace->logo_path;
+            $workspace->forceFill(['logo_path' => $path])->save();
+            $this->audit->log('workspace.updated', $workspace, ['before' => ['logo' => $old ? 'changed' : null], 'after' => ['logo' => $what]], $workspace);
+            // shortcut: a failed delete leaves an orphan logo file; add a sweep if it shows up.
+            $old && DB::afterCommit(fn () => Storage::disk(config('pm.attachment_disk'))->delete($old));
         });
     }
 

@@ -19,6 +19,8 @@ export interface CurrentWorkspace {
     role: WorkspaceRole | null;
     /** 3-R16/3-R17: suspended shows the read-only notice; archived pages render Workspaces/Archived instead. */
     state: 'active' | 'suspended' | 'archived';
+    /** 6-D4: signed link to the logo, null without one. */
+    logo: string | null;
 }
 
 export type PageProps<
@@ -28,7 +30,7 @@ export type PageProps<
         user: User;
     };
     workspace: CurrentWorkspace | null;
-    workspaces: { name: string; slug: string }[];
+    workspaces: { name: string; slug: string; logo: string | null }[];
     /** 4-D2: the most issues one bulk edit takes (PM_BULK_LIMIT). */
     bulkLimit: number;
     edition: 'self_hosted' | 'cloud';
@@ -123,6 +125,21 @@ export interface AgentRef {
     owner: string;
 }
 
+/** Spec 7.8 on the issue page: signed `url` / `thumb` (10 minutes) only for what this viewer may open; `can_delete` is the server's answer. */
+export interface AttachmentItem {
+    id: number;
+    name: string;
+    mime: string;
+    size: number;
+    by: UserSummary | null;
+    agent: AgentRef | null;
+    comment_id: number | null;
+    created_at: string;
+    url: string;
+    thumb: string | null;
+    can_delete: boolean;
+}
+
 export interface Issue {
     id: number;
     key: string;
@@ -157,6 +174,7 @@ export interface Issue {
     subtasks?: IssueLink[];
     epic_issues?: IssueLink[];
     comments?: Comment[];
+    attachments?: AttachmentItem[];
     pending_approvals?: ApprovalRequest[];
     /** Spec 5.1: the viewer's latest agent run here and what "Ask agent" offers (null without Mode C or a provider). */
     ai?: { run: AgentRun | null; ask: AskAgentData | null };

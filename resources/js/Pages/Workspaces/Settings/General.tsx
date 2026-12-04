@@ -8,8 +8,9 @@ import WarningConfirm from '@/Components/WarningConfirm';
 import WorkspaceSettingsHeader from '@/Components/WorkspaceSettingsHeader';
 import { Mark } from '@/Components/WorkspaceSwitcher';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, useForm } from '@inertiajs/react';
-import { FormEventHandler, useState } from 'react';
+import { Head, router, useForm, usePage } from '@inertiajs/react';
+import { FormEventHandler, useRef, useState } from 'react';
+import SecondaryButton from '@/Components/SecondaryButton';
 
 type Settings = { name: string; slug: string; members_can_create_projects: boolean };
 
@@ -19,6 +20,9 @@ export default function General({ settings, can }: { settings: Settings; can: { 
     const form = useForm(settings);
     const remove = useForm({ confirm_slug: '' });
     const [confirming, setConfirming] = useState(false);
+    const { workspace, errors } = usePage().props;
+    const logoInput = useRef<HTMLInputElement>(null);
+    const [sending, setSending] = useState(false);
 
     const save: FormEventHandler = (e) => {
         e.preventDefault();
@@ -39,9 +43,34 @@ export default function General({ settings, can }: { settings: Settings; can: { 
                 <section className={card}>
                     <h2 className="text-lg text-text">General</h2>
                     <form onSubmit={save} className="mt-4 space-y-4">
-                        <div className="flex items-center gap-3">
-                            <Mark name={form.data.name || settings.name} tone="tint-cobalt" size="h-12 w-12 text-heading-2xl" />
-                            <p className="text-sm text-muted">The workspace's mark is its first letter. Logo upload comes later.</p>
+                        <div className="flex flex-wrap items-center gap-3">
+                            <Mark name={form.data.name || settings.name} tone="tint-cobalt" size="h-12 w-12 text-heading-2xl" logo={workspace?.logo} />
+                            <div className="min-w-0 flex-1">
+                                <input
+                                    ref={logoInput}
+                                    type="file"
+                                    hidden
+                                    accept="image/png,image/jpeg,image/webp"
+                                    aria-label="Choose a logo"
+                                    onChange={(e) => {
+                                        const logo = e.target.files?.[0];
+                                        e.target.value = '';
+                                        logo && router.post(route('settings.logo.store'), { logo }, { forceFormData: true, preserveScroll: true, onStart: () => setSending(true), onFinish: () => setSending(false) });
+                                    }}
+                                />
+                                <div className="flex flex-wrap gap-2">
+                                    <SecondaryButton disabled={sending} onClick={() => logoInput.current?.click()}>
+                                        {workspace?.logo ? 'Replace logo' : 'Upload logo'}
+                                    </SecondaryButton>
+                                    {workspace?.logo && (
+                                        <SecondaryButton disabled={sending} onClick={() => router.delete(route('settings.logo.destroy'), { preserveScroll: true })}>
+                                            Remove logo
+                                        </SecondaryButton>
+                                    )}
+                                </div>
+                                <p className="mt-1 text-sm text-muted">PNG, JPEG or WebP, up to 1 MB. Without a logo the workspace shows its first letter.</p>
+                                <InputError message={(errors as Record<string, string>).logo} className="mt-1" />
+                            </div>
                         </div>
                         <div>
                             <InputLabel htmlFor="name" value="Name" />

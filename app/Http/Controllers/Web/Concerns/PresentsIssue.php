@@ -12,6 +12,7 @@ use App\Models\Issue;
 use App\Models\Project;
 use App\Models\User;
 use App\Services\AiSettingsService;
+use App\Services\AttachmentService;
 use App\Services\IssueService;
 use App\Services\ProjectService;
 use App\Services\RenderedText;
@@ -33,6 +34,14 @@ trait PresentsIssue
             ...$data['comments'][$i],
             'body_html' => $html[$i],
             'can_edit' => $comment->isWrittenBy($user),
+        ])->all();
+        // Spec 7.8: signed links (10 minutes, checked again on use) for the files this viewer can see, and what they may delete.
+        $files = app(AttachmentService::class);
+        $data['attachments'] = $issue->attachments->values()->map(fn ($file, $i) => [
+            ...$data['attachments'][$i],
+            'url' => $files->url($file),
+            'thumb' => $file->thumb_path ? $files->url($file, true) : null,
+            'can_delete' => $user->can('delete', $file->setRelation('issue', $issue)),
         ])->all();
         $data['pending_approvals'] = $issue->pendingApprovals->map(fn ($approval, $i) => [
             ...$data['pending_approvals'][$i],

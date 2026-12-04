@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\URL;
 
 #[Fillable(['name', 'slug', 'settings'])]
 class Workspace extends Model
@@ -24,6 +25,12 @@ class Workspace extends Model
         'two-factor-challenge', 'auth', 'profile', 'dashboard', 'projects', 'issues', 'comments', 'search',
         'settings', 'invitations', 'workspaces', 'api', 'mcp', 'docs', 'internal', 'up', 'build', 'storage', 'admin', 'new', 'support',
     ];
+
+    /** 6-D4: the logo's signed link (members of this workspace only, checked again on use), or null without one. */
+    public function logoUrl(): ?string
+    {
+        return $this->logo_path ? URL::temporarySignedRoute('workspace.logo', now()->addMinutes((int) config('pm.attachment_link_minutes')), ['workspace' => $this->slug], absolute: false) : null;
+    }
 
     protected function casts(): array
     {

@@ -17,7 +17,7 @@ test('switching workspace changes what the projects page lists, and current_work
     $this->actingAs($this->ann)->get('/alpha/projects')
         ->assertInertia(fn (Assert $page) => $page->has('projects', 1)->where('projects.0.key', 'AAA')
             ->where('workspace.slug', 'alpha')->where('workspace.role', 'owner')
-            ->where('workspaces', [['name' => 'Alpha', 'slug' => 'alpha'], ['name' => 'Bravo', 'slug' => 'bravo']]));
+            ->where('workspaces', [['name' => 'Alpha', 'slug' => 'alpha', 'logo' => null], ['name' => 'Bravo', 'slug' => 'bravo', 'logo' => null]]));
     expect($this->ann->fresh()->current_workspace_id)->toBe($this->a->id);
 
     $this->actingAs($this->ann)->get('/bravo/projects')

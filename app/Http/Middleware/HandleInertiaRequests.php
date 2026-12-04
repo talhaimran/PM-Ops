@@ -51,6 +51,7 @@ class HandleInertiaRequests extends Middleware
                     'role' => $request->user()->workspaceRole($workspace)?->value,
                     // 3-R16: WorkspaceBanners shows the suspended notice.
                     'state' => $workspace->state(),
+                    'logo' => $workspace->logoUrl(),
                 ] : null;
             },
             // 3-R19: "Support session: {staff} is viewing as {user}, ends at HH:MM" (server time).
@@ -65,8 +66,8 @@ class HandleInertiaRequests extends Middleware
                 ? app(WorkspaceUsage::class)->storageWarning(app(CurrentWorkspace::class)->get(), $request->user()) : null,
             'workspaces' => fn () => $request->user()?->workspaces()
                 ->when($request->attributes->get('support_session'), fn ($q, $s) => $q->whereKey($s->workspace_id))
-                ->orderBy('name')->get(['name', 'slug'])
-                ->map(fn ($w) => ['name' => $w->name, 'slug' => $w->slug])->all() ?? [],
+                ->orderBy('name')->get(['name', 'slug', 'logo_path'])
+                ->map(fn ($w) => ['name' => $w->name, 'slug' => $w->slug, 'logo' => $w->logoUrl()])->all() ?? [],
             // Spec 8 (A5): only whether a provider is set; plain-English search and Mode C hide their controls without one.
             'ai' => fn () => ['enabled' => app(CurrentWorkspace::class)->id() && app(AiSettingsService::class)->for(app(CurrentWorkspace::class)->get()) !== null],
             // 3-R25: the bell's count; one indexed query.

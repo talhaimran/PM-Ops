@@ -1,3 +1,4 @@
+import { PLAN_LIMIT_EVENT } from '@/uploadAttachment';
 import { DialogTitle } from '@headlessui/react';
 import { Link, usePage } from '@inertiajs/react';
 import { Gauge } from 'lucide-react';
@@ -7,7 +8,7 @@ import SecondaryButton from './SecondaryButton';
 
 export type PlanLimit = { error: 'plan_limit'; limit: string; allowed: number; current: number; message: string; upgrade_url: string | null };
 
-const titles: Record<string, string> = { billed_users: 'Billed user limit reached', viewers: 'Viewer limit reached', projects: 'Project limit reached' };
+const titles: Record<string, string> = { billed_users: 'Billed user limit reached', viewers: 'Viewer limit reached', projects: 'Project limit reached', max_file_mb: 'File too large for your plan', storage_mb: 'Storage limit reached' };
 
 /**
  * Design system plan-limit dialog (spec 7.0c): shown after the server refused an action, nothing was changed.
@@ -21,6 +22,13 @@ export default function PlanLimitDialog() {
     useEffect(() => {
         if (flash?.planLimit) setShown(flash.planLimit);
     }, [flash?.planLimit]);
+
+    // A refusal that came back as JSON (an upload) rather than a page visit.
+    useEffect(() => {
+        const show = (e: Event) => setShown((e as CustomEvent<PlanLimit>).detail);
+        window.addEventListener(PLAN_LIMIT_EVENT, show);
+        return () => window.removeEventListener(PLAN_LIMIT_EVENT, show);
+    }, []);
 
     const owner = workspace?.role === 'owner';
     const seats = shown?.limit === 'billed_users' || shown?.limit === 'viewers';

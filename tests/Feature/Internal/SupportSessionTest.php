@@ -227,7 +227,7 @@ test('a support session shows nothing of the user\'s other workspaces', function
 
     $this->get('/acme/dashboard')->assertOk()->assertInertia(fn (Assert $page) => $page
         ->where('workspace.slug', 'acme')
-        ->where('workspaces', [['name' => $this->ws->name, 'slug' => 'acme']]));
+        ->where('workspaces', [['name' => $this->ws->name, 'slug' => 'acme', 'logo' => null]]));
     $auth = fn ($ws, $project) => $this->postJson('/broadcasting/auth', ['socket_id' => '1234.5678', 'channel_name' => "private-workspace.{$ws->id}.project.{$project->id}"]);
     $auth($other, $otherProject)->assertForbidden();
     $auth($this->ws, $this->project)->assertOk();
