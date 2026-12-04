@@ -195,3 +195,10 @@ test('6-D2: a HEIF-family file is refused from its ftyp bytes whatever its name 
 
     expect(($this->disk)())->toBe([]);
 });
+
+test('6-R4: with a max_file_mb entitlement above the server ceiling, the entitlement is the limit, not the ceiling', function () {
+    app(Entitlements::class)->set($this->ws, Entitlement::MaxFileMb, '150', 'override');
+
+    // A reported 120 MB (the fake holds no bytes): past the 100 MB ceiling, inside the plan.
+    ($this->upload)($this->bob, UploadedFile::fake()->create('video.mp4', 120 * 1024))->assertCreated();
+});
