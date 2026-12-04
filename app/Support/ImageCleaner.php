@@ -7,9 +7,10 @@ use Illuminate\Validation\ValidationException;
 
 /**
  * Spec 7.8 "strip EXIF" (6-R7, 6-D2), GD only. JPEG, PNG and WebP are re-encoded in their own format, which drops every
- * metadata block (JPEG gets its EXIF orientation applied first); GIF and BMP carry no EXIF and are kept byte for byte.
- * Any other raster image is refused: we can't remove its location data. Not images (and SVG, a text format) pass untouched.
- * shortcut: GIF comment/XMP extension blocks are kept, strip them if anyone asks.
+ * metadata block (JPEG gets its EXIF orientation applied first); a GIF loses its comment and application blocks (XMP)
+ * but keeps its image data and animation loop; BMP carries no metadata and is kept byte for byte. Any other raster image
+ * is refused: we can't remove its location data. Not images (and SVG, a text format) pass untouched.
+ * shortcut: video (MP4/MOV) location metadata is kept; strip it when ffmpeg or a package is approved.
  */
 class ImageCleaner
 {
@@ -49,6 +50,10 @@ class ImageCleaner
             throw ValidationException::withMessages(['file' => 'is '.number_format(ceil($size[0] * $size[1] / 1_000_000)).' megapixels; the largest image is '.number_format($max / 1_000_000).'.']);
         }
 
+        if ($mime === 'image/gif') {
+            $this->stripGif($path);
+        }
+
         $limit = ini_get('memory_limit');
         $raise = $limit !== '-1' && ini_parse_quantity($limit) < 512 * 1024 * 1024;
         $raise && ini_set('memory_limit', '512M');
@@ -83,6 +88,66 @@ class ImageCleaner
         }
 
         return $this->thumb($img);
+    }
+
+    /**
+     * Rewrites the GIF at $path without comment extensions and application extensions other than the animation loop
+     * (NETSCAPE2.0, ANIMEXTS1.0); graphic control, plain text and image blocks are kept as they are. A GIF that doesn't
+     * parse block by block to its trailer, with nothing after it, is refused.
+     */
+    private function stripGif(string $path): void
+    {
+        $b = (string) file_get_contents($path);
+        $n = strlen($b);
+        if ($n < 13 || ! in_array(substr($b, 0, 6), ['GIF87a', 'GIF89a'], true)) {
+            throw $this->unreadable();
+        }
+        // Header, logical screen descriptor and the global color table.
+        $pos = 13 + $this->colorTable(ord($b[10]));
+        $out = substr($b, 0, $pos);
+        while (true) {
+            $start = $pos;
+            $byte = $b[$pos] ?? null;
+            if ($byte === "\x3B" && $pos === $n - 1) {
+                file_put_contents($path, $out."\x3B");
+
+                return;
+            }
+            if ($byte === "\x2C" && $pos + 11 <= $n) {
+                // Image descriptor, local color table, LZW minimum code size, then the data sub-blocks.
+                $pos = $this->subBlocks($b, $pos + 10 + $this->colorTable(ord($b[$pos + 9])) + 1);
+                $out .= substr($b, $start, $pos - $start);
+            } elseif ($byte === "\x21" && $pos + 2 <= $n) {
+                $label = $b[$pos + 1];
+                $pos = $this->subBlocks($b, $pos + 2);
+                $keep = $label === "\xF9" || $label === "\x01"
+                    || ($label === "\xFF" && in_array(substr($b, $start + 2, 12), ["\x0BNETSCAPE2.0", "\x0BANIMEXTS1.0"], true));
+                $keep && $out .= substr($b, $start, $pos - $start);
+            } else {
+                throw $this->unreadable();
+            }
+        }
+    }
+
+    /** Bytes of the color table a GIF flags byte announces. */
+    private function colorTable(int $flags): int
+    {
+        return $flags & 0x80 ? 3 * (2 << ($flags & 7)) : 0;
+    }
+
+    /** The position after the sub-blocks starting at $pos (each a length byte and that many bytes, ended by a 0). */
+    private function subBlocks(string $b, int $pos): int
+    {
+        while (true) {
+            if ($pos >= strlen($b)) {
+                throw $this->unreadable();
+            }
+            $length = ord($b[$pos]);
+            $pos += 1 + $length;
+            if ($length === 0) {
+                return $pos;
+            }
+        }
     }
 
     private function cantClean(): ValidationException

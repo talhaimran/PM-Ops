@@ -5,6 +5,7 @@ use App\Enums\Entitlement;
 use App\Enums\ProjectRole;
 use App\Models\Activity;
 use App\Models\Attachment;
+use App\Models\AuditLog;
 use App\Models\InboxItem;
 use App\Models\User;
 use App\Services\AttachmentService;
@@ -14,6 +15,7 @@ use App\Services\IssueService;
 use App\Services\ProjectService;
 use App\Services\WatcherService;
 use App\Services\WorkspaceUsage;
+use App\Support\ImageCleaner;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Gate;
@@ -201,4 +203,17 @@ test('6-R4: with a max_file_mb entitlement above the server ceiling, the entitle
 
     // A reported 120 MB (the fake holds no bytes): past the 100 MB ceiling, inside the plan.
     ($this->upload)($this->bob, UploadedFile::fake()->create('video.mp4', 120 * 1024))->assertCreated();
+});
+
+test('an upload over max_file_mb is refused from its raw size before it is copied or cleaned', function () {
+    app(Entitlements::class)->set($this->ws, Entitlement::MaxFileMb, '1', 'override');
+    $this->mock(ImageCleaner::class)->shouldNotReceive('clean');
+    $temp = fn () => count(glob(sys_get_temp_dir().'/pm-upload*'));
+    $before = $temp();
+
+    ($this->upload)($this->bob, UploadedFile::fake()->create('big.png', 2 * 1024))
+        ->assertForbidden()->assertJson(['error' => 'plan_limit', 'limit' => 'max_file_mb', 'allowed' => 1, 'current' => 2]);
+
+    expect(($this->disk)())->toBe([])->and($temp())->toBe($before)
+        ->and(AuditLog::where('action', 'plan_limit.reached')->count())->toBe(1);
 });

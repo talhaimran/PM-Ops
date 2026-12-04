@@ -71,7 +71,7 @@ test('a PNG loses its tEXt chunk and keeps its alpha', function () {
         ->and(imagecolorsforindex($img, imagecolorat($img, 39, 10))['alpha'])->toBe(60);
 });
 
-test('a GIF is kept byte for byte, with a thumbnail', function () {
+test('a GIF with no metadata blocks is kept byte for byte, with a thumbnail', function () {
     $gif = imageBytes('gif');
     $a = ($this->store)('a.gif', $gif);
 
@@ -123,3 +123,38 @@ test('memory_limit is raised only around the decode and is back afterwards, also
         ini_set('memory_limit', $before);
     }
 });
+
+/** $gif with $blocks inserted right after its header, logical screen descriptor and global color table. */
+function gifWithBlocks(string $gif, string $blocks): string
+{
+    $at = 13 + (ord($gif[10]) & 0x80 ? 3 * (2 << (ord($gif[10]) & 7)) : 0);
+
+    return substr($gif, 0, $at).$blocks.substr($gif, $at);
+}
+
+test('a GIF loses its XMP and comment blocks, keeps its NETSCAPE2.0 loop and every byte of image data', function () {
+    $gif = imageBytes('gif');
+    $loop = "\x21\xFF\x0BNETSCAPE2.0\x03\x01\x00\x00\x00";
+    $xmpData = '<x:xmpmeta><exif:GPSLatitude>51,30.0N</exif:GPSLatitude></x:xmpmeta>';
+    $xmp = "\x21\xFF\x0BXMP DataXMP".chr(strlen($xmpData)).$xmpData."\x00";
+    $comment = "\x21\xFE\x0Esecret comment\x00";
+    $control = "\x21\xF9\x04\x00\x0A\x00\x00\x00";
+
+    $a = ($this->store)('anim.gif', gifWithBlocks($gif, $loop.$xmp.$comment.$control));
+
+    $stored = Storage::disk('attachments')->get($a->path);
+    expect($stored)->toBe(gifWithBlocks($gif, $loop.$control))
+        ->and($stored)->not->toContain('GPSLatitude')->not->toContain('secret')
+        ->and(imagecreatefromstring($stored))->toBeInstanceOf(GdImage::class)
+        ->and($a->size)->toBe(strlen($stored));
+});
+
+test('a GIF that does not parse to its trailer is refused, and nothing is stored', function (string $bytes) {
+    expect(fn () => ($this->store)('bad.gif', $bytes))->toThrow(ValidationException::class, "WEB-1: bad.gif can't be read as an image.");
+    expect(Storage::disk('attachments')->allFiles())->toBe([]);
+})->with([
+    'truncated' => [substr(imageBytes('gif'), 0, -10)],
+    'no trailer' => [substr(imageBytes('gif'), 0, -1)],
+    'data after the trailer' => [imageBytes('gif').'<html><script>x</script>'],
+    'unknown block' => [gifWithBlocks(imageBytes('gif'), "\x99")],
+]);

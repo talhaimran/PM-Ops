@@ -53,6 +53,12 @@ class AttachmentService
             throw ValidationException::withMessages(['comment_id' => "Comment {$comment->id} is not on {$issue->key}. Get the issue to see its comment ids."])->status(404);
         }
 
+        // Over max_file_mb by its raw size: refused before anything is copied or decoded. The locked check on the cleaned
+        // bytes below stays the final guard (so an image just over the limit is refused even if cleaning would shrink it).
+        $raw = $file instanceof UploadedFile ? (int) $file->getSize() : (int) @filesize($file);
+        $workspace = Workspace::findOrFail($issue->project->workspace_id);
+        $this->entitlements->ensureCount($workspace, Entitlement::MaxFileMb, (int) ceil($raw / self::MB), 0);
+
         $tmp = tempnam(sys_get_temp_dir(), 'pm-upload');
         $thumb = null;
         $stored = [];
@@ -68,8 +74,6 @@ class AttachmentService
             $dir = "{$issue->project->workspace_id}/{$issue->project_id}";
             $path = $stored[] = $this->disk()->putFileAs($dir, new File($tmp), (string) Str::uuid());
             $thumbPath = $thumb ? ($stored[] = $this->disk()->putFileAs($dir, new File($thumb), Str::uuid().'-thumb')) : null;
-
-            $workspace = Workspace::findOrFail($issue->project->workspace_id);
 
             return $this->entitlements->lockedAfter(
                 $workspace,
