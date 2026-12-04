@@ -386,3 +386,19 @@ function runAgentNow(AgentRun $run): AgentRun
 
     return $run->fresh();
 }
+
+/** Step 6: an image made by GD, as bytes: jpeg, png (with alpha), gif, webp or bmp; one colour per half, so rotation shows. */
+function imageBytes(string $type, int $width = 40, int $height = 20): string
+{
+    $img = imagecreatetruecolor($width, $height);
+    imagealphablending($img, false);
+    imagesavealpha($img, true);
+    imagefilledrectangle($img, 0, 0, intdiv($width, 2), $height, imagecolorallocatealpha($img, 200, 30, 30, 0));
+    imagefilledrectangle($img, intdiv($width, 2) + 1, 0, $width, $height, imagecolorallocatealpha($img, 30, 30, 200, 60));
+    ob_start();
+    match ($type) {
+        'jpeg' => imagejpeg($img), 'png' => imagepng($img), 'gif' => imagegif($img), 'webp' => imagewebp($img), 'bmp' => imagebmp($img),
+    };
+
+    return ob_get_clean();
+}

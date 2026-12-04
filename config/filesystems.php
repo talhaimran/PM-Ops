@@ -47,6 +47,17 @@ return [
             'report' => false,
         ],
 
+        // Spec 7.8 (6-R2): attachments, private and never served by the framework's own route (the `local` disk's
+        // `serve` would hand out any signed path with a guessed type). Every byte goes out through AttachmentService::response().
+        'attachments' => [
+            'driver' => 'local',
+            'root' => storage_path('app/attachments'),
+            'serve' => false,
+            'visibility' => 'private',
+            'throw' => true,
+            'report' => false,
+        ],
+
         's3' => [
             'driver' => 's3',
             'key' => env('AWS_ACCESS_KEY_ID'),

@@ -8,6 +8,7 @@ use App\Http\Controllers\Web\AgentRoleController;
 use App\Http\Controllers\Web\AgentRunController;
 use App\Http\Controllers\Web\AiSettingsController;
 use App\Http\Controllers\Web\ApprovalController;
+use App\Http\Controllers\Web\AttachmentController;
 use App\Http\Controllers\Web\AuditLogController;
 use App\Http\Controllers\Web\BillingController;
 use App\Http\Controllers\Web\BoardController;
@@ -176,6 +177,9 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
     Route::post('/issues/{key}/move', [BoardController::class, 'move'])->name('issues.move');
     Route::post('/issues/{key}/rank', [SprintController::class, 'rank'])->name('issues.rank');
     Route::post('/issues/{key}/comments', [IssueController::class, 'comment'])->name('issues.comments.store');
+    // Spec 7.8: uploads (one bucket per person) and signed downloads (6-R9: the signature and the session's access, both).
+    Route::post('/issues/{key}/attachments', [AttachmentController::class, 'store'])->name('issues.attachments.store')->middleware('throttle:30,1,attachments');
+    Route::get('/attachments/{attachment}', [AttachmentController::class, 'show'])->name('attachments.show')->whereNumber('attachment')->middleware('signed:relative');
     // Step B: in-app agent runs, only ever their starter's (B-D6).
     Route::post('/issues/{key}/runs', [AgentRunController::class, 'start'])->name('runs.store');
     Route::post('/runs', [AgentRunController::class, 'startMany'])->name('runs.many');

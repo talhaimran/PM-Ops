@@ -190,6 +190,7 @@ class NotificationService
 
         return match ($item->event) {
             'commented' => "{$who} commented on {$key}",
+            'attached' => "{$who} attached {$last['to']} to {$key}",
             'status_changed' => "{$who} moved {$key} to {$last['to']}",
             'assignee_changed' => $last['to'] ? "{$who} assigned {$key} to {$last['to']}" : "{$who} unassigned {$key}",
             'resolved' => "{$who} resolved {$key} as ".str_replace('_', ' ', (string) $last['to']),

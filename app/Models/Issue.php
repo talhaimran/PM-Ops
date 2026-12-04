@@ -135,6 +135,12 @@ class Issue extends Model
         return $this->hasMany(Comment::class);
     }
 
+    /** Spec 7.8: its files, not deleted ones. */
+    public function attachments(): HasMany
+    {
+        return $this->hasMany(Attachment::class);
+    }
+
     public function activities(): HasMany
     {
         return $this->hasMany(Activity::class);

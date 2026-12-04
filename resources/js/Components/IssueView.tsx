@@ -635,6 +635,9 @@ function CommentItem({
     );
 }
 
+// Actions whose stored word doesn't read as a verb (spec 7.8); the rest show as stored ("commented", "linked").
+const ACTION_TEXT: Record<string, string> = { attached: 'attached a file', attachment_deleted: 'deleted a file', attachment_restored: 'restored a file' };
+
 function ActivityList({ entries }: { entries: ActivityEntry[] }) {
     const show = (v: unknown) => (v === null || v === undefined || v === '' ? 'None' : String(v));
 
@@ -650,7 +653,7 @@ function ActivityList({ entries }: { entries: ActivityEntry[] }) {
                         {agentActed ? <Avatar agent name={a.agent!.name} size="md" /> : a.user ? <Avatar name={a.user.name} email={a.user.email} size="md" /> : <span className="h-8 w-8 shrink-0 rounded-pill bg-card-2" />}
                         <div className="min-w-0 flex-1">
                             <div className="text-muted">
-                                {agentActed ? <AgentLabel agent={a.agent!} avatar={false} /> : <strong className="font-semibold text-text">{a.user?.name ?? 'Someone'}</strong>} {a.action}{' '}
+                                {agentActed ? <AgentLabel agent={a.agent!} avatar={false} /> : <strong className="font-semibold text-text">{a.user?.name ?? 'Someone'}</strong>} {ACTION_TEXT[a.action] ?? a.action}{' '}
                                 {a.approval_request && a.agent && (
                                     <>
                                         <Avatar agent name={a.agent.name} className="align-middle" />{' '}

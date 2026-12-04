@@ -32,6 +32,13 @@ class WorkspaceUsage
         return $workspace->projects()->active()->count();
     }
 
+    /** 6-R13: bytes of every attachment row until it is purged (soft-deleted ones and those of deleted issues too). */
+    public function storageBytes(Workspace $workspace): int
+    {
+        // A locking read: under the upload's workspace row lock it sees every committed row, even in a transaction that read before.
+        return (int) DB::table('attachments')->where('workspace_id', $workspace->id)->sharedLock()->sum('size');
+    }
+
     /**
      * What Platform management bills from (spec 9; also every system event's snapshot). billed_users and viewers are
      * members; pending_billed_invitations are the extra billed people pending invitations would add.

@@ -27,7 +27,7 @@ trait PresentsIssue
         $data = (new IssueResource($issue))->resolve();
         $text = app(RenderedText::class);
         // One lookup for the description and every comment (3-R12).
-        $html = $text->htmlMany([$issue->description, ...$issue->comments->values()->pluck('body')->all()], $user, $issue->project);
+        $html = $text->htmlMany([$issue->description, ...$issue->comments->values()->pluck('body')->all()], $user, $issue);
         $data['description_html'] = array_shift($html);
         $data['comments'] = $issue->comments->values()->map(fn ($comment, $i) => [
             ...$data['comments'][$i],
