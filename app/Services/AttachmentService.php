@@ -175,8 +175,9 @@ class AttachmentService
         $mime = $thumb ? 'image/webp' : $attachment->mime;
         $inline = in_array($mime, Attachment::INLINE, true);
         $name = $thumb ? pathinfo($attachment->name, PATHINFO_FILENAME).'.webp' : $attachment->name;
-        // Symfony refuses non-ASCII, "%", "/" and "\" in the fallback.
+        // Symfony refuses non-ASCII, "%", "/" and "\" in the fallback; a name with no ASCII spelling (照片, 📄.pdf) falls back to "file".
         $fallback = preg_replace('/[^\x20-\x7e]|[%\/\\\\]/', '_', Str::ascii($name));
+        $fallback = $fallback === '' || str_starts_with($fallback, '.') ? 'file'.$fallback : $fallback;
         $headers = [
             'Content-Type' => $inline ? $mime : 'application/octet-stream',
             'Content-Disposition' => HeaderUtils::makeDisposition($inline ? 'inline' : 'attachment', $name, $fallback),
@@ -200,7 +201,7 @@ class AttachmentService
     public static function cleanName(string $name): string
     {
         $name = preg_replace('/[\p{Cc}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{061C}\/\\\\]/u', '', mb_scrub($name, 'UTF-8'));
-        $name = trim(ltrim(trim(preg_replace('/\s+/u', ' ', $name)), '.'));
+        $name = trim(preg_replace('/^[\s.]+/u', '', preg_replace('/\s+/u', ' ', $name)));
         if (mb_strlen($name) > 200) {
             $ext = pathinfo($name, PATHINFO_EXTENSION);
             $ext = $ext !== '' && mb_strlen($ext) <= 20 ? '.'.$ext : '';

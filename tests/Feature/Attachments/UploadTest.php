@@ -180,3 +180,18 @@ test('only the uploader (a person) or a project admin may delete, never an agent
     apiAs($this->bob, AgentLevel::Delete);
     expect(Gate::forUser($this->bob)->allows('delete', $a))->toBeFalse();
 });
+
+test('6-R5: every leading dot and space goes, however they mix', function () {
+    expect(AttachmentService::cleanName('. .env'))->toBe('env')
+        ->and(AttachmentService::cleanName(' . . ..hidden name.txt'))->toBe('hidden name.txt')
+        ->and(AttachmentService::cleanName(' . . '))->toBe('file');
+});
+
+test('6-D2: a HEIF-family file is refused from its ftyp bytes whatever its name and sniffed type', function () {
+    // jxl: libmagic here calls it application/octet-stream, as an older libmagic calls HEIC.
+    ($this->upload)($this->bob, UploadedFile::fake()->createWithContent('photo.bin', "\0\0\0\x18ftypjxl \0\0\0\0mif1heic".str_repeat("\0", 32)))
+        ->assertUnprocessable()
+        ->assertJsonPath('errors.file.0', "WEB-1: photo.bin can't be uploaded: convert it to JPEG or PNG first (we remove location data from photos and can't for this type).");
+
+    expect(($this->disk)())->toBe([]);
+});

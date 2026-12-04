@@ -150,3 +150,14 @@ test('a member of another workspace gets 404, even with a link signed for that w
     $signed = URL::temporarySignedRoute('attachments.show', now()->addMinutes(10), ['workspace' => $other->slug, 'attachment' => $a->id], absolute: false);
     $this->actingAs($eve)->get($signed)->assertNotFound();
 });
+
+test('a name with no ASCII spelling still downloads, with a "file" fallback and the UTF-8 name', function (string $name, string $fallback) {
+    $a = ($this->store)($name, 'x');
+
+    $response = $this->actingAs($this->bob)->get(($this->url)($a))->assertOk();
+    expect($response->headers->get('Content-Disposition'))->toBe("attachment; filename={$fallback}; filename*=utf-8''".rawurlencode($name));
+})->with([
+    'cjk' => ['照片', 'file'],
+    'emoji with extension' => ['📄.pdf', 'file.pdf'],
+    'only emoji' => ['😀😀', 'file'],
+]);

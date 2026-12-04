@@ -19,6 +19,9 @@ class ImageCleaner
 
     private const THUMB_SIDE = 480;
 
+    /** ftyp brands of still and sequence images that can carry EXIF we can't remove (HEIF/HEIC, AVIF, MIAF, JPEG XL). */
+    private const HEIF_BRANDS = ['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'hevm', 'hevs', 'mif1', 'mif2', 'msf1', 'miaf', 'avif', 'avis', 'avci', 'avcs', 'jxl '];
+
     /**
      * Cleans the file at $path in place. Messages are the end of a sentence that starts with the file's name.
      *
@@ -26,11 +29,15 @@ class ImageCleaner
      */
     public function clean(string $path, string $mime): array
     {
+        // From the bytes too: an older libmagic calls HEIC application/octet-stream, which would keep its GPS.
+        if ($this->heifFamily($path)) {
+            throw $this->cantClean();
+        }
         if (! str_starts_with($mime, 'image/') || $mime === 'image/svg+xml') {
             return ['mime' => $mime, 'thumb' => null];
         }
         if (! in_array($mime, [...self::REENCODE, ...self::KEEP], true) || ($mime === 'image/webp' && $this->animated($path))) {
-            throw ValidationException::withMessages(['file' => "can't be uploaded: convert it to JPEG or PNG first (we remove location data from photos and can't for this type)."]);
+            throw $this->cantClean();
         }
         // From the header only, before anything is decoded.
         $size = @getimagesize($path);
@@ -46,27 +53,54 @@ class ImageCleaner
         $raise = $limit !== '-1' && ini_parse_quantity($limit) < 512 * 1024 * 1024;
         $raise && ini_set('memory_limit', '512M');
         try {
-            $img = match ($mime) {
-                'image/jpeg' => @imagecreatefromjpeg($path),
-                'image/png' => @imagecreatefrompng($path),
-                'image/webp' => @imagecreatefromwebp($path),
-                'image/gif' => @imagecreatefromgif($path),
-                default => @imagecreatefrombmp($path),
-            };
-            if (! $img) {
-                throw $this->unreadable();
-            }
-            if ($mime === 'image/jpeg') {
-                $img = $this->orient($img, (int) ((@exif_read_data($path) ?: [])['Orientation'] ?? 1));
-            }
-            if (in_array($mime, self::REENCODE, true)) {
-                $this->encode($img, $mime, $path);
-            }
-
-            return ['mime' => $mime, 'thumb' => $this->thumb($img)];
+            // In its own call, so every GD image is freed before the limit goes back down.
+            return ['mime' => $mime, 'thumb' => $this->decodeAndClean($path, $mime)];
         } finally {
-            $raise && ini_set('memory_limit', $limit);
+            // With bundled libgd an image still held (an exception's trace) counts toward usage and the lower limit is
+            // refused with a warning; never let that turn the upload into a 500 (the limit then stays raised for this request).
+            $raise && @ini_set('memory_limit', $limit);
         }
+    }
+
+    /** @return string the thumbnail's temp path */
+    private function decodeAndClean(string $path, string $mime): string
+    {
+        $img = match ($mime) {
+            'image/jpeg' => @imagecreatefromjpeg($path),
+            'image/png' => @imagecreatefrompng($path),
+            'image/webp' => @imagecreatefromwebp($path),
+            'image/gif' => @imagecreatefromgif($path),
+            default => @imagecreatefrombmp($path),
+        };
+        if (! $img) {
+            throw $this->unreadable();
+        }
+        if ($mime === 'image/jpeg') {
+            $img = $this->orient($img, (int) ((@exif_read_data($path) ?: [])['Orientation'] ?? 1));
+        }
+        if (in_array($mime, self::REENCODE, true)) {
+            $this->encode($img, $mime, $path);
+        }
+
+        return $this->thumb($img);
+    }
+
+    private function cantClean(): ValidationException
+    {
+        return ValidationException::withMessages(['file' => "can't be uploaded: convert it to JPEG or PNG first (we remove location data from photos and can't for this type)."]);
+    }
+
+    /** An ISO-BMFF file (an ftyp box at offset 4) whose major or compatible brands name a HEIF, AVIF or JPEG XL image. */
+    private function heifFamily(string $path): bool
+    {
+        $head = (string) file_get_contents($path, length: 256);
+        if (strlen($head) < 16 || substr($head, 4, 4) !== 'ftyp') {
+            return false;
+        }
+        $end = min(strlen($head), max(16, unpack('N', $head)[1]));
+        $brands = [substr($head, 8, 4), ...str_split(substr($head, 16, $end - 16), 4)];
+
+        return (bool) array_intersect($brands, self::HEIF_BRANDS);
     }
 
     private function unreadable(): ValidationException

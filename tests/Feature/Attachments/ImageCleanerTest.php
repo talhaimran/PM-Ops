@@ -98,3 +98,28 @@ test('the cleaner refuses what GD can\'t clean, and leaves other files alone', f
     expect($cleaner->clean(($this->tmp)('<svg/>'), 'image/svg+xml'))->toBe(['mime' => 'image/svg+xml', 'thumb' => null])
         ->and($cleaner->clean(($this->tmp)('%PDF-1.4'), 'application/pdf'))->toBe(['mime' => 'application/pdf', 'thumb' => null]);
 });
+
+test('the ftyp brand check does not depend on finfo: HEIF and AVIF brands are refused even as application/octet-stream', function (string $brands) {
+    expect(fn () => app(ImageCleaner::class)->clean(($this->tmp)("\0\0\0\x18ftyp{$brands}".str_repeat("\0", 32)), 'application/octet-stream'))
+        ->toThrow(ValidationException::class, "can't be uploaded");
+})->with(['heic' => ["heic\0\0\0\0mif1heic"], 'compatible mif1' => ["xxxx\0\0\0\0isommif1"], 'avif' => ["avif\0\0\0\0avifmiaf"]]);
+
+test('an MP4 (ftyp isom/mp42) is not mistaken for a photo', function () {
+    expect(app(ImageCleaner::class)->clean(($this->tmp)("\0\0\0\x18ftypmp42\0\0\0\0mp42isom".str_repeat("\0", 32)), 'video/mp4'))->toBe(['mime' => 'video/mp4', 'thumb' => null]);
+});
+
+test('memory_limit is raised only around the decode and is back afterwards, also when the image is large', function () {
+    $before = ini_get('memory_limit');
+    ini_set('memory_limit', '256M');
+    try {
+        $path = ($this->tmp)(imageBytes('jpeg', 4000, 3000));
+        $result = app(ImageCleaner::class)->clean($path, 'image/jpeg');
+
+        expect(ini_get('memory_limit'))->toBe('256M')->and($result['thumb'])->toBeFile();
+        // A refusal after the raise restores it too.
+        expect(fn () => app(ImageCleaner::class)->clean(($this->tmp)('not a jpeg but '.str_repeat('x', 100)), 'image/jpeg'))->toThrow(ValidationException::class);
+        expect(ini_get('memory_limit'))->toBe('256M');
+    } finally {
+        ini_set('memory_limit', $before);
+    }
+});
