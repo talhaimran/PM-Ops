@@ -48,9 +48,18 @@ pest()->extend(TestCase::class)
     ->in('Feature');
 
 // Project and workspace deletes remove attachment folders by id; ids start at 1 like a dev install's, so never the real disk.
-pest()->beforeEach(fn () => Storage::fake('attachments'))
-    ->afterEach(fn () => array_map('unlink', glob(sys_get_temp_dir().'/pm-{thumb,export}*', GLOB_BRACE) ?: []))
+// Temp files the test made (thumbnails, export zips) are removed after it; ones that were already there (a dev server's) stay.
+pest()->beforeEach(function () {
+    Storage::fake('attachments');
+    $this->pmTempBefore = pmTempFiles();
+})
+    ->afterEach(fn () => array_map('unlink', array_diff(pmTempFiles(), $this->pmTempBefore ?? [])))
     ->in('Feature');
+
+function pmTempFiles(): array
+{
+    return glob(sys_get_temp_dir().'/pm-{thumb,export}*', GLOB_BRACE) ?: [];
+}
 
 // Tests that spawn real processes need committed rows, so they truncate instead of using transactions.
 pest()->extend(TestCase::class)
