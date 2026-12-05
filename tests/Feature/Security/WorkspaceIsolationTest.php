@@ -89,7 +89,7 @@ function isolationRouteCases(): array
         'POST api/v1/issues/{key}/move' => ['api/v1/issues/{I}/move', ['status' => '{COLN}']],
         'POST api/v1/issues/{key}/rank' => ['api/v1/issues/{I}/rank', ['sprint' => '{SN}']],
         // Links: B's issue as the target (from A's WEB-1), and as the issue in the URL.
-        'POST api/v1/issues/{key}/clone' => ['api/v1/issues/{I}/clone', ['links' => true]],
+        'POST api/v1/issues/{key}/clone' => ['api/v1/issues/{I}/clone', ['links' => true, 'attachments' => true]],
         'POST api/v1/issues/{key}/links' => ['api/v1/issues/WEB-1/links', ['type' => 'blocks', 'to' => '{I}']],
         'DELETE api/v1/issues/{key}/links' => ['api/v1/issues/{I}/links', ['type' => 'blocks', 'to' => 'WEB-1']],
         'POST api/v1/comments/{comment}/reactions' => ['api/v1/comments/{C}/reactions', ['emoji' => '👍']],
@@ -177,7 +177,7 @@ function isolationRouteCases(): array
         'POST {workspace}/issues/{key}/move' => ['alpha/issues/{I}/move', ['status' => '{COLN}']],
         'POST {workspace}/issues/{key}/rank' => ['alpha/issues/{I}/rank', ['sprint' => '{SN}']],
         'POST {workspace}/issues/{key}/restore' => ['alpha/issues/{I}/restore', []],
-        'POST {workspace}/issues/{key}/clone' => ['alpha/issues/{I}/clone', ['links' => true]],
+        'POST {workspace}/issues/{key}/clone' => ['alpha/issues/{I}/clone', ['links' => true, 'attachments' => true]],
         'POST {workspace}/issues/{key}/links' => ['alpha/issues/WEB-1/links', ['type' => 'blocks', 'to' => '{I}']],
         'DELETE {workspace}/issues/{key}/links' => ['alpha/issues/{I}/links', ['type' => 'blocks', 'to' => 'WEB-1']],
         'POST {workspace}/comments/{comment}/reactions' => ['alpha/comments/{C}/reactions', ['emoji' => '👍']],
@@ -252,7 +252,7 @@ function isolationRouteCases(): array
         'POST {workspace}/projects/{project}/import/preview' => ['alpha/projects/{P}/import/preview', ['mapping' => ['title' => 0]]],
         'POST {workspace}/projects/{project}/import' => ['alpha/projects/{P}/import', ['mapping' => ['title' => 0], 'upload' => str_repeat('0', 64)]],
         // 5-R18: the project export. B's project answers like a missing one.
-        'GET {workspace}/projects/{project}/export.json' => ['alpha/projects/{P}/export.json', []],
+        'GET {workspace}/projects/{project}/export.zip' => ['alpha/projects/{P}/export.zip', []],
         'GET {workspace}/settings/projects' => ['alpha/settings/projects', []],
         'POST {workspace}/settings/categories' => ['alpha/settings/categories', ['name' => 'x'], false],
         'PATCH {workspace}/settings/categories/{category}' => ['alpha/settings/categories/{CAT}', ['name' => 'x']],

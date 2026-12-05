@@ -10,6 +10,7 @@ use App\Enums\SprintState;
 use App\Enums\StatusCategory;
 use App\Models\Activity;
 use App\Models\Agent;
+use App\Models\Attachment;
 use App\Models\Comment;
 use App\Models\Group;
 use App\Models\Issue;
@@ -40,7 +41,7 @@ class FilterService
         'created', 'updated', 'resolved', 'due', 'start', 'overdue',
         'sprint', 'parent', 'epic', 'estimate',
         'blocked', 'blocked_by', 'predecessors_open', 'linked_to',
-        'q', 'changed_by_agent', 'via', 'by_agent',
+        'q', 'changed_by_agent', 'via', 'by_agent', 'has_attachments',
     ];
 
     /** Activity `via` values (ActivityLogger::via). */
@@ -54,7 +55,7 @@ class FilterService
     /** Date field => column; "today" is UTC (4-R5). shortcut: UTC days, switch to the viewer's timezone when users get one. */
     private const DATES = ['created' => 'created_at', 'updated' => 'updated_at', 'resolved' => 'resolved_at', 'due' => 'due_date', 'start' => 'start_date'];
 
-    private const BOOLEANS = ['overdue', 'blocked', 'predecessors_open', 'changed_by_agent'];
+    private const BOOLEANS = ['overdue', 'blocked', 'predecessors_open', 'changed_by_agent', 'has_attachments'];
 
     private const KEY = '/^([A-Za-z][A-Za-z0-9]{1,9})-(\d+)$/';
 
@@ -183,6 +184,10 @@ class FilterService
             ->when(isset($f['changed_by_agent']), fn ($q) => $f['changed_by_agent']
                 ? $q->whereIn('issues.id', $activity()->whereNotNull('agent_id'))
                 : $q->whereNotIn('issues.id', $activity()->whereNotNull('agent_id')))
+            // Attachment's soft-delete scope leaves out deleted files (6-R18).
+            ->when(isset($f['has_attachments']), fn ($q) => $f['has_attachments']
+                ? $q->whereIn('issues.id', Attachment::select('issue_id'))
+                : $q->whereNotIn('issues.id', Attachment::select('issue_id')))
             ->when($f['via'] ?? null, fn ($q, $v) => $q->whereIn('issues.id', $activity()->whereIn('via', $v)))
             ->when($f['by_agent'] ?? null, fn ($q, $v) => $q->whereIn('issues.id', $activity()->whereIn('agent_id', Agent::whereIn('name', $v)->select('id'))));
     }
@@ -253,6 +258,7 @@ class FilterService
                 'changed_by_agent' => $bool('true: an agent changed it at least once; false: never.'),
                 'via' => $list('Changed at least once via.', self::VIA),
                 'by_agent' => $list('Agent name: changed at least once by that agent.'),
+                'has_attachments' => $bool('true: has at least one file attached (deleted ones don\'t count); false: none.'),
             ],
         ];
     }

@@ -98,7 +98,7 @@ class Entitlements
         }
     }
 
-    private function logReached(Workspace $workspace, PlanLimitReached $e): void
+    public function logReached(Workspace $workspace, PlanLimitReached $e): void
     {
         $this->audit->log('plan_limit.reached', null, ['limit' => $e->limit->value, 'allowed' => $e->allowed, 'current' => $e->current], $workspace);
     }

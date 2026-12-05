@@ -10,7 +10,9 @@ use App\Enums\Resolution;
 use App\Enums\SprintState;
 use App\Enums\StatusCategory;
 use App\Exceptions\EditConflict;
+use App\Exceptions\PlanLimitReached;
 use App\Models\Activity;
+use App\Models\Attachment;
 use App\Models\Column;
 use App\Models\Group;
 use App\Models\Issue;
@@ -18,6 +20,7 @@ use App\Models\IssueLink;
 use App\Models\Project;
 use App\Models\Status;
 use App\Models\User;
+use App\Models\Workspace;
 use App\Policies\ProjectPolicy;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
@@ -26,6 +29,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Throwable;
 
 class IssueService
 {
@@ -43,15 +47,17 @@ class IssueService
         private WatcherService $watchers,
         private MentionService $mentions,
         private FilterService $filters,
+        private AttachmentService $attachments,
+        private Entitlements $entitlements,
     ) {}
 
     /**
      * Create an issue. $data uses the shared input shape: status = status name, assignee = email,
      * labels = names, epic/parent = issue keys.
      */
-    public function create(Project $project, User $actor, array $data, ?Issue $clonedFrom = null): Issue
+    public function create(Project $project, User $actor, array $data, ?Issue $clonedFrom = null, int $attached = 0): Issue
     {
-        return DB::transaction(function () use ($project, $actor, $data, $clonedFrom) {
+        return DB::transaction(function () use ($project, $actor, $data, $clonedFrom, $attached) {
             // The project row first (as moves and column changes do), so the status read below can't race a column delete.
             Project::whereKey($project->id)->lockForUpdate()->first();
             [$attributes, $labelIds, $status] = $this->resolveInput($project, $data, null);
@@ -81,7 +87,7 @@ class IssueService
             $issue->setRelation('project', $project);
             $this->activity->log($issue, $actor, 'created', match (true) {
                 (bool) $original => ['duplicate_of' => ['from' => null, 'to' => $original->key]],
-                (bool) $clonedFrom => ['cloned_from' => ['from' => null, 'to' => $clonedFrom->key]],
+                (bool) $clonedFrom => ['cloned_from' => ['from' => null, 'to' => $clonedFrom->key], ...($attached ? ['attachments' => ['from' => null, 'to' => $attached]] : [])],
                 default => null,
             });
             $this->linkDuplicate($issue, $original, $actor);
@@ -103,20 +109,24 @@ class IssueService
      * Spec 7.9 (2-R7): a copy of $issue in its project: title, description, type, labels and story points, in the first To Do
      * status, unassigned, with no sprint, epic or dates, linked "copy clones original". $subtasks clones each sub-task under
      * it by the same rules; $links copies the blocks, precedes and relates to links whose other end $actor can see (2-D2),
-     * through LinkService::link so its checks and activity apply. All in one transaction: a failure leaves nothing behind.
+     * through LinkService::link so its checks and activity apply. $attachments copies the live files of the issue (and of each
+     * cloned sub-task) as new files and rows (6-R16). All in one transaction: a failure leaves nothing behind (the copied
+     * files are deleted).
      * shortcut: a sub-task's own links and sub-tasks are not copied, and a sub-task cloned alone becomes a top-level issue;
      * add them when asked.
      */
-    public function clone(Issue $issue, User $actor, bool $subtasks = false, bool $links = false): Issue
+    public function clone(Issue $issue, User $actor, bool $subtasks = false, bool $links = false, bool $attachments = false): Issue
     {
         // A bounded unit (owner review): a fast refusal counted before any lock or write, then the clone itself reads at most
         // limit + 1 of each inside its transaction and refuses (rolling back) if more arrived meanwhile, so the work under the
         // project row and the workspace link lock never exceeds the cap. pm.clone_limit (PM_CLONE_LIMIT) caps each option.
         ProjectPolicy::ensureWritable($issue->loadMissing('project')->project);
         $limit = (int) config('pm.clone_limit');
-        $tooMany = fn (string $option, int|string $count) => ValidationException::withMessages([$option => $option === 'subtasks'
-            ? "{$issue->key} has {$count} sub-tasks; a clone copies at most {$limit}. Clone it without sub-tasks."
-            : "{$issue->key} has {$count} links to copy; a clone copies at most {$limit}. Clone it without links."]);
+        $tooMany = fn (string $option, int|string $count) => ValidationException::withMessages([$option => match ($option) {
+            'subtasks' => "{$issue->key} has {$count} sub-tasks; a clone copies at most {$limit}. Clone it without sub-tasks.",
+            'attachments' => "{$issue->key} has {$count} attachments; a clone copies at most {$limit}. Clone it without attachments.",
+            default => "{$issue->key} has {$count} links to copy; a clone copies at most {$limit}. Clone it without links.",
+        }]);
         if ($subtasks && ($count = Issue::where('parent_id', $issue->id)->count()) > $limit) {
             throw $tooMany('subtasks', $count);
         }
@@ -124,7 +134,17 @@ class IssueService
             throw $tooMany('links', $count);
         }
 
-        $run = fn () => DB::transaction(function () use ($issue, $actor, $subtasks, $links, $limit, $tooMany) {
+        // Files first, outside every lock (6-R16): new uuid paths next to the originals; the transaction below adds the rows.
+        $files = [];
+        $sources = fn () => $subtasks ? Issue::where('parent_id', $issue->id)->orderBy('number')->limit($limit + 1)->pluck('id')->prepend($issue->id) : collect([$issue->id]);
+        if ($attachments) {
+            if (($count = Attachment::whereIn('issue_id', $sources())->count()) > $limit) {
+                throw $tooMany('attachments', $count);
+            }
+            $files = $this->attachments->copyFiles(Attachment::whereIn('issue_id', $sources())->orderBy('id')->limit($limit + 1)->get());
+        }
+
+        $run = fn () => DB::transaction(function () use ($issue, $actor, $subtasks, $links, $attachments, $limit, $tooMany, $files) {
             // Own copy of each sub-task's labels, loaded once.
             $subs = $subtasks ? Issue::where('parent_id', $issue->id)->with('labels')->orderBy('number')->limit($limit + 1)->get() : collect();
             $copies = $links ? $this->copyableLinks($issue, $actor)->with(['source.project', 'target.project'])->orderBy('id')->limit($limit + 1)->get() : collect();
@@ -134,31 +154,70 @@ class IssueService
                 }
             }
 
-            $clone = $this->copy($issue, $actor);
-            $subs->each(fn (Issue $sub) => $this->copy($sub->setRelation('project', $issue->project), $actor, $clone->key));
+            // Read again under the transaction: files added since the copy are a retry, ones deleted since are left out.
+            $rows = $attachments ? Attachment::whereIn('issue_id', [$issue->id, ...$subs->pluck('id')])->orderBy('id')->limit($limit + 1)->get() : collect();
+            if ($rows->count() > $limit) {
+                throw $tooMany('attachments', "more than {$limit}");
+            }
+            $rows->pluck('id')->diff(array_keys($files))->isNotEmpty()
+                && throw ValidationException::withMessages(['attachments' => "Attachments on {$issue->key} changed while cloning. Try again."])->status(409);
+            $byIssue = $rows->groupBy('issue_id');
+
+            $made = [$this->copy($issue, $actor, null, $byIssue->get($issue->id, collect()))];
+            $clone = $made[0][1];
+            foreach ($subs as $sub) {
+                $made[] = $this->copy($sub->setRelation('project', $issue->project), $actor, $clone->key, $byIssue->get($sub->id, collect()));
+            }
+            $used = [];
+            if ($rows->isNotEmpty()) {
+                // Lock sequence: the project row (create), then the workspace row here, then the other issues the links lock.
+                // Before the link copies, so no issue row of another project is held while waiting for the workspace row
+                // (a status merge there takes project, workspace, issue).
+                $workspace = Workspace::findOrFail($issue->project->workspace_id);
+                $this->entitlements->locked($workspace, function () use ($workspace, $rows, $made, $byIssue, $actor, $files, &$used) {
+                    $this->attachments->ensureRoom($workspace, (int) $rows->sum('size'));
+                    foreach ($made as [$from, $copy]) {
+                        $used += $this->attachments->copy($byIssue->get($from->id, collect()), $copy, $actor, $files);
+                    }
+                });
+            }
+
             $copies->each(fn (IssueLink $l) => $l->source_issue_id === $issue->id
                 ? $this->links->link($clone, $l->type->value, $l->target, $actor)
                 : $this->links->link($l->source, $l->type->value, $clone, $actor));
 
-            return $clone;
+            return [$clone, $used];
         });
 
         // The named lock first, before any transaction or row lock (a date shift takes it, then project rows; waiting for it
         // while holding a row would stall that shift). It is re-entrant, so each link() inside takes and releases it again.
-        return $links ? $this->links->withLinkLock($issue, $run) : $run();
+        try {
+            [$clone, $used] = $links ? $this->links->withLinkLock($issue, $run) : $run();
+        } catch (Throwable $e) {
+            $this->attachments->discard($files);
+            // locked() logged the refusal inside the transaction that just rolled back.
+            $e instanceof PlanLimitReached && $this->entitlements->logReached(Workspace::findOrFail($issue->project->workspace_id), $e);
+
+            throw $e;
+        }
+        // Copied for a file that was deleted before the transaction read it again.
+        $this->attachments->discard(array_diff_key($files, $used));
+
+        return $clone;
     }
 
-    private function copy(Issue $from, User $actor, ?string $parent = null): Issue
+    /** @return array{0: Issue, 1: Issue} the original and its copy */
+    private function copy(Issue $from, User $actor, ?string $parent = null, Collection $attached = new Collection): array
     {
         $todo = $from->project->statuses()->get()->first(fn (Status $s) => $s->category === StatusCategory::ToDo);
         $copy = $this->create($from->project, $actor, [
             'title' => $from->title, 'description' => $from->description, 'type' => $from->type->value, 'story_points' => $from->story_points,
             'labels' => $from->labels->pluck('name')->all(),
             ...($todo ? ['status' => $todo->name] : []), ...($parent ? ['parent' => $parent] : []),
-        ], clonedFrom: $from);
+        ], clonedFrom: $from, attached: $attached->count());
         $this->links->link($copy, LinkType::Clones->value, $from, $actor);
 
-        return $copy;
+        return [$from, $copy];
     }
 
     /** The original's blocks, precedes and relates-to links whose other end the actor can see (2-D2). */
