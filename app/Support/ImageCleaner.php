@@ -218,7 +218,10 @@ class ImageCleaner
         imagealphablending($thumb, false);
         imagesavealpha($thumb, true);
         $path = tempnam(sys_get_temp_dir(), 'pm-thumb');
-        imagewebp($thumb, $path, 80);
+        if (! imagewebp($thumb, $path, 80)) {
+            @unlink($path);
+            throw $this->unreadable();
+        }
 
         return $path;
     }
