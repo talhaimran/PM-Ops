@@ -26,6 +26,7 @@ use Illuminate\Foundation\Testing\DatabaseTruncation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Broadcast;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Laravel\Fortify\Fortify;
 use PragmaRX\Google2FA\Google2FA;
@@ -44,6 +45,11 @@ use Tests\TestCase;
 
 pest()->extend(TestCase::class)
     ->use(RefreshDatabase::class)
+    ->in('Feature');
+
+// Project and workspace deletes remove attachment folders by id; ids start at 1 like a dev install's, so never the real disk.
+pest()->beforeEach(fn () => Storage::fake('attachments'))
+    ->afterEach(fn () => array_map('unlink', glob(sys_get_temp_dir().'/pm-{thumb,export}*', GLOB_BRACE) ?: []))
     ->in('Feature');
 
 // Tests that spawn real processes need committed rows, so they truncate instead of using transactions.

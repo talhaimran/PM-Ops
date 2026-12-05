@@ -52,12 +52,14 @@ class ResolveWorkspace
         URL::defaults(['workspace' => $workspace->slug]);
         $route->forgetParameter('workspace');
 
-        // Staff viewing as someone (3-D4) change nothing of theirs, not even these.
-        if (! $support && $user->current_workspace_id !== $workspace->id) {
+        // Staff viewing as someone (3-D4) change nothing of theirs, not even these. Nor does the switcher's logo fetch for
+        // another workspace: it isn't a visit.
+        $visit = ! $support && ! $route->named('workspace.logo');
+        if ($visit && $user->current_workspace_id !== $workspace->id) {
             $user->forceFill(['current_workspace_id' => $workspace->id])->save();
         }
         $lastActive = $member->pivot->last_active_at;
-        if (! $support && (! $lastActive || now()->diffInMinutes($lastActive, true) >= 5)) {
+        if ($visit && (! $lastActive || now()->diffInMinutes($lastActive, true) >= 5)) {
             $workspace->members()->updateExistingPivot($user->id, ['last_active_at' => now()]);
         }
 

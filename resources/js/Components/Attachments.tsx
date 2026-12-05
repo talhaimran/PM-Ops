@@ -3,7 +3,7 @@ import AttachmentViewer from '@/Components/AttachmentViewer';
 import EmptyState from '@/Components/EmptyState';
 import SecondaryButton from '@/Components/SecondaryButton';
 import { AttachmentItem } from '@/types';
-import { attachmentKind, formatSize, uploadAttachment } from '@/uploadAttachment';
+import { attachmentKind, formatSize, PlanLimitError, uploadAttachment } from '@/uploadAttachment';
 import { router } from '@inertiajs/react';
 import { File as FileIcon, FileText, Film, Image as ImageIcon, Loader2, Paperclip, Trash2 } from 'lucide-react';
 import { ChangeEvent, DragEvent, useRef, useState } from 'react';
@@ -32,6 +32,7 @@ export default function Attachments({ issueKey, files, canUpload }: { issueKey: 
                 await uploadAttachment(issueKey, file);
             } catch (e) {
                 failed.push(`${file.name}: ${(e as Error).message}`);
+                if (e instanceof PlanLimitError) break;
             } finally {
                 setUploading((u) => u.filter((n, i) => i !== u.indexOf(file.name)));
             }

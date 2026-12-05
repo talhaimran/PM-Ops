@@ -6,6 +6,9 @@ const IMAGES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
 /** Window event carrying a plan_limit body (PlanLimitDialog opens on it, as it does on the flash a page visit gets). */
 export const PLAN_LIMIT_EVENT = 'plan-limit:shown';
 
+/** An upload refused by a plan limit (the dialog is already open); callers stop sending the rest. */
+export class PlanLimitError extends Error {}
+
 export type AttachmentRef = { id: number; name: string; mime: string };
 
 /** How a file is shown: a thumbnail or image viewer, a video, the PDF viewer, or just an icon and a download. */
@@ -67,7 +70,7 @@ export async function uploadAttachment(issueKey: string, file: File, commentId?:
         const fail = data && typeof data === 'object' ? data : {};
         if (fail.error === 'plan_limit') window.dispatchEvent(new CustomEvent(PLAN_LIMIT_EVENT, { detail: fail }));
         const first = fail.errors ? (Object.values(fail.errors)[0] as string[] | undefined)?.[0] : undefined;
-        throw new Error(first ?? fail.message ?? `Upload failed (${response.status}).${response.status === 413 ? ' Try a smaller file.' : ''}`);
+        throw new (fail.error === 'plan_limit' ? PlanLimitError : Error)(first ?? fail.message ?? `Upload failed (${response.status}).${response.status === 413 ? ' Try a smaller file.' : ''}`);
     }
     return { id: data.id, name: data.name, mime: data.mime, markdown: attachmentMarkdown(data) };
 }

@@ -73,9 +73,9 @@ export default function MentionInput({
         router.reload({ only: ['issue', 'activity', 'peek'] });
     };
     const hasFiles = (e: DragEvent) => !!uploadTo && e.dataTransfer.types.includes('Files');
-    // A rich copy (Word, a web page) carries an image beside its text: that stays a normal paste.
+    // A rich copy (Word, a web page) carries an image beside its text: that stays a normal paste. A copied image has no text/plain.
     const paste = (e: ClipboardEvent) => {
-        if (!uploadTo || e.clipboardData.files.length === 0 || e.clipboardData.types.includes('text/html')) return;
+        if (!uploadTo || e.clipboardData.files.length === 0 || e.clipboardData.types.includes('text/plain')) return;
         e.preventDefault();
         upload(Array.from(e.clipboardData.files));
     };
