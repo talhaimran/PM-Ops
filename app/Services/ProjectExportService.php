@@ -51,27 +51,25 @@ class ProjectExportService
         $jsonPath = tempnam(sys_get_temp_dir(), 'pm-export');
         try {
             $files = [];
-            $out = fopen($jsonPath, 'wb');
+            // fwrite can write part of a chunk (a full temp disk) without throwing: a short write fails the export.
+            $out = fopen($jsonPath, 'wb') ?: throw new RuntimeException('Could not write the export file.');
             foreach ($this->stream($project, $viewer, function (Attachment $a) use (&$files) {
                 $files[] = $a;
             }) as $part) {
-                fwrite($out, $part);
+                fwrite($out, $part) === strlen($part) || throw new RuntimeException('Could not write the export file.');
             }
-            fclose($out);
+            fclose($out) || throw new RuntimeException('Could not write the export file.');
 
             $zip = new ZipArchive;
             $zip->open($zipPath, ZipArchive::OVERWRITE) === true || throw new RuntimeException('Could not create the export file.');
             $zip->addFile($jsonPath, 'export.json');
             $added = 0;
             foreach ($files as $a) {
-                // Read from the disk when the zip is closed, one file at a time (not held in memory).
-                if (is_file($path = $this->attachments->path($a))) {
-                    $zip->addFile($path, self::entry($project, $a));
-                    if (++$added % $this->reopenEvery === 0) {
-                        $zip->close() && $zip->open($zipPath) === true || throw new RuntimeException('Could not write the export file.');
-                    }
-                } else {
-                    Log::warning('An attachment file is missing from the export.', ['attachment' => $a->id, 'path' => $a->path]);
+                // Read from the disk when the zip is closed, one file at a time (not held in memory). Only files found when
+                // export.json listed them are here; one removed since then fails the export rather than dangle.
+                $zip->addFile($this->attachments->path($a), self::entry($project, $a)) || throw new RuntimeException('Could not write the export file.');
+                if (++$added % $this->reopenEvery === 0) {
+                    $zip->close() && $zip->open($zipPath) === true || throw new RuntimeException('Could not write the export file.');
                 }
             }
             $zip->close() || throw new RuntimeException('Could not write the export file.');
@@ -194,10 +192,16 @@ class ProjectExportService
             'links' => $links->get($issue->id, []),
             'watchers' => $watchers->get($issue->id, collect())->pluck('email')->all(),
             'attachments' => $attachments->get($issue->id, collect())->map(function (Attachment $a) use ($project, $who, $at, $onFile) {
-                $onFile && $onFile($a);
+                // A file missing from the disk keeps its details with `file: null`, so the manifest never names a file the zip lacks.
+                $present = is_file($this->attachments->path($a));
+                if ($present) {
+                    $onFile && $onFile($a);
+                } else {
+                    Log::warning('An attachment file is missing from the export.', ['attachment' => $a->id, 'path' => $a->path]);
+                }
 
                 return ['id' => $a->id, 'name' => $a->name, 'mime' => $a->mime, 'size' => $a->size, ...$who($a), 'created_at' => $at($a->created_at),
-                    'comment_id' => $a->comment_id, 'file' => self::entry($project, $a)];
+                    'comment_id' => $a->comment_id, 'file' => $present ? self::entry($project, $a) : null];
             })->all(),
             'comments' => $comments->get($issue->id, collect())->map(fn ($c) => [
                 'body' => $c->body, ...$who($c), 'created_at' => $at($c->created_at), 'updated_at' => $at($c->updated_at),

@@ -103,14 +103,18 @@ test('the temp files are removed when building the zip fails', function () {
         ->and(glob(sys_get_temp_dir().'/pm-export*') ?: [])->toBe($before);
 });
 
-test('a file missing from the disk is skipped with a warning, not a failed export', function () {
+test('a file missing from the disk is listed with file null, not a failed export or a dangling path', function () {
     $a = ($this->store)($this->issue, 'a.txt', 'A');
     $b = ($this->store)($this->issue, 'b.txt', 'B');
     Storage::disk('attachments')->delete($a->path);
 
     $zip = exportZip(($this->export)());
+    $listed = json_decode($zip['json'], true)['issues'][0]['attachments'];
 
-    expect(array_keys($zip['files']))->toBe(["files/WEB/{$b->id}-b.txt"]);
+    expect(array_keys($zip['files']))->toBe(["files/WEB/{$b->id}-b.txt"])
+        ->and($listed)->toHaveCount(2)
+        ->and($listed[0])->toMatchArray(['id' => $a->id, 'name' => 'a.txt', 'file' => null])
+        ->and($listed[1]['file'])->toBe("files/WEB/{$b->id}-b.txt");
 });
 
 test('only people who may export get the zip; a Member and a Viewer cannot', function () {
