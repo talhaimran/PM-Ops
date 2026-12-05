@@ -62,7 +62,7 @@ class ProjectExportService
 
             $zip = new ZipArchive;
             $zip->open($zipPath, ZipArchive::OVERWRITE) === true || throw new RuntimeException('Could not create the export file.');
-            $zip->addFile($jsonPath, 'export.json');
+            $zip->addFile($jsonPath, 'export.json') || throw new RuntimeException('Could not write the export file.');
             $added = 0;
             foreach ($files as $a) {
                 // Read from the disk when the zip is closed, one file at a time (not held in memory). Only files found when
