@@ -101,6 +101,13 @@ Spec section 5 lists the conventions for all new code; these are how step 0 buil
 - `ProjectExportService::stream()` is the only exporter (`ProjectPolicy::export`, works in every workspace and project state, streams in `pm.export_chunk` chunks). It's not a snapshot (`exported_at`).
 - Project templates: `App\Support\ProjectTemplates` and `ProjectService::create(template | copy_from)`; web form only. Every action here writes an `AuditLogger` event and nothing in step 5 adds a REST or MCP tool.
 
+## Attachments (step 6)
+- `AttachmentService` is the only writer of `attachments` and the only thing that builds a file response (`response()`); web, REST and MCP call it. Never a public disk, `Storage::url()`, `temporaryUrl()` or presigned link: downloads are signed web links re-checked against the viewer, or token routes.
+- Type comes from the bytes (`finfo`), never the client's MIME or extension; only `Attachment::INLINE` types go out inline, the rest are downloads, always with `nosniff`. The stored path is `{workspace}/{project}/{uuid}`; the name is cleaned (`cleanName`) and only used in `Content-Disposition`. Images go through `ImageCleaner` (GD; drops metadata, refuses what it can't clean).
+- `attachment:ID` in Markdown is resolved by `RenderedText` for the issue's own non-deleted attachments only; anything else is "Attachment unavailable", and other images render as links.
+- Files are deleted only after commit (`forget`, `forgetFolder`), so a rollback never loses one; a failed insert deletes what it stored. Limits are checked inside the project and workspace locks (`Entitlements::lockedAfter`, `ensureRoom`).
+- Storage is `WorkspaceUsage::storageBytes` (every row until purged); `storage:report` sends `storage.changed` from it. Demo seed: the WEB-1 PNG is made with GD and stored through the service.
+
 ## Search and filters (step 4)
 - `FilterService` is the only filter: `rules()`/`schema()` for input, `normalize()` then `apply()` on a query, `options()` for the choices a viewer may see (at most `OPTION_LIMIT` per field). Board, lists, Search, export, REST, MCP, saved filters, bulk "all matching" and plain-English search all go through it; don't add another filter path.
 - Saved filters: `SavedFilterService` is the only writer (web only); `SavedFilter::visibleTo` is the one read rule. A shared filter runs inside its project with the runner's visibility.

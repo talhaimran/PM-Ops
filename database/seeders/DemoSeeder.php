@@ -17,6 +17,7 @@ use App\Services\Ai\AiClient;
 use App\Services\Ai\AiReply;
 use App\Services\AiSettingsService;
 use App\Services\ApprovalService;
+use App\Services\AttachmentService;
 use App\Services\CommentService;
 use App\Services\CurrentWorkspace;
 use App\Services\GroupService;
@@ -129,6 +130,21 @@ class DemoSeeder extends Seeder
                 'sprint' => $sprint?->name, 'due_date' => $due, 'description' => $description,
             ], fn ($v) => $v !== null && $v !== []));
         }
+
+        // Attachments (spec 7.8): one small PNG, made with GD here (no binary in the repo), attached to WEB-1 through the service
+        // and shown inline in its description through the `attachment:ID` form RenderedText renders.
+        $png = imagecreatetruecolor(240, 80);
+        imagefilledrectangle($png, 0, 0, 239, 79, imagecolorallocate($png, 59, 130, 246));
+        imagefilledrectangle($png, 20, 20, 219, 59, imagecolorallocate($png, 255, 255, 255));
+        $tmp = tempnam(sys_get_temp_dir(), 'seed');
+        imagepng($png, $tmp);
+        $web1 = $issues->resolve($demo, 'WEB-1');
+        try {
+            $attachment = app(AttachmentService::class)->store($web1, $demo, $tmp, 'design-system-sketch.png');
+        } finally {
+            @unlink($tmp);
+        }
+        $issues->update($web1, $demo, ['description' => $web1->description."\n\n![design-system-sketch.png](attachment:{$attachment->id})"]);
 
         // Closed without being done: Done category, resolution Won't do.
         $issues->create($project, $demo, [
