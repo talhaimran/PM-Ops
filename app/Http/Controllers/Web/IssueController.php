@@ -179,7 +179,7 @@ class IssueController extends Controller
     {
         $issue = $this->issues->resolve($request->user(), $key);
         Gate::authorize('update', $issue);
-        $clone = $this->issues->clone($issue, $request->user(), $request->boolean('subtasks'), $request->boolean('links'));
+        $clone = $this->issues->clone($issue, $request->user(), $request->boolean('subtasks'), $request->boolean('links'), $request->boolean('attachments'));
 
         return redirect()->route('issues.show', $clone->key)->with('undo', [
             'message' => "{$clone->key} cloned from {$issue->key}",

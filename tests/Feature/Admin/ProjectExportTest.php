@@ -44,15 +44,13 @@ function exportAs($t, User $user, string $key = 'WEB')
     test()->flushHeaders();
     app('auth')->forgetGuards();
 
-    return $t->actingAs($user)->get(w("/projects/{$key}/export.json"));
+    return $t->actingAs($user)->get(w("/projects/{$key}/export.zip"));
 }
 
-/** The download, decoded (asserting it is one valid JSON document). */
+/** The download's export.json, decoded (asserting it is one valid JSON document). */
 function exportJson($response): array
 {
-    $response->assertOk();
-
-    return json_decode($response->streamedContent(), true, flags: JSON_THROW_ON_ERROR);
+    return json_decode(exportZip($response)['json'], true, flags: JSON_THROW_ON_ERROR);
 }
 
 /** Every key at any depth of $data. */
@@ -129,7 +127,7 @@ test('review focus 5: nothing the requester may not see, and no credentials, rea
     SavedFilter::create(['workspace_id' => $this->ws->id, 'user_id' => $this->pat->id, 'name' => 'SAVED-FILTER', 'filter' => ['type' => ['bug']], 'visibility' => 'private']);
 
     $response = exportAs($this, $this->pat);
-    $raw = $response->streamedContent();
+    $raw = exportZip($response)['json'];
     $data = json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
 
     foreach (['HIDDEN-OPS-ISSUE', 'OPS-1', 'DELETED-ISSUE', 'DELETED-COMMENT', 'RUN-PROMPT-SECRET', 'APPROVAL-NOTE', 'SAVED-FILTER', $token, hash('sha256', explode('|', $token)[1] ?? $token)] as $secret) {
@@ -149,7 +147,7 @@ test('project Admins and workspace Owners and Admins export; Members, Viewers, t
     $admin = User::factory()->create(['email' => 'wsadmin@example.com']);
     $this->ws->addMember($admin, WorkspaceRole::Admin);
 
-    exportAs($this, $this->pat)->assertOk()->assertDownload('WEB-export-'.now()->format('Y-m-d').'.json');
+    exportAs($this, $this->pat)->assertOk()->assertDownload('WEB-export-'.now()->format('Y-m-d').'.zip');
     exportAs($this, $this->owner)->assertOk();
     exportAs($this, $admin)->assertOk();
     exportAs($this, $this->sam)->assertForbidden();
@@ -159,7 +157,7 @@ test('project Admins and workspace Owners and Admins export; Members, Viewers, t
     [, $token] = makeAgent($this->pat);
     test()->flushHeaders();
     app('auth')->forgetGuards();
-    expect(asToken($token)->get(w('/projects/WEB/export.json'))->getStatusCode())->not->toBe(200);
+    expect(asToken($token)->get(w('/projects/WEB/export.zip'))->getStatusCode())->not->toBe(200);
 
     // Staff in a support session as the Owner: refused (an export is a bulk copy, and they never write).
     $support = app(SupportSessionService::class);
@@ -167,7 +165,7 @@ test('project Admins and workspace Owners and Admins export; Members, Viewers, t
     test()->flushHeaders();
     app('auth')->forgetGuards();
     $this->get(parse_url($url, PHP_URL_PATH));
-    $this->get(w('/projects/WEB/export.json'))->assertForbidden();
+    $this->get(w('/projects/WEB/export.zip'))->assertForbidden();
 });
 
 test('it writes project.exported and works when the workspace is suspended or archived and when the project is archived', function () {
@@ -269,7 +267,7 @@ test('an export in an archived workspace still needs a sign-in method the worksp
     makeIssue($this->web, $this->pat, ['title' => 'One']);
     $this->ws->forceFill(['archived_at' => now(), 'settings' => [...$this->ws->settings ?? [], 'sign_in_methods' => ['google']]])->save();
 
-    $response = $this->actingAs($this->owner)->withSession(['auth.method' => 'password'])->get(w('/projects/WEB/export.json'));
+    $response = $this->actingAs($this->owner)->withSession(['auth.method' => 'password'])->get(w('/projects/WEB/export.zip'));
 
     $response->assertForbidden()->assertInertia(fn (Assert $page) => $page->component('Workspaces/NoAccess'));
     expect($response->headers->get('Content-Disposition'))->toBeNull()
@@ -280,7 +278,7 @@ test('the export ignores ?fields=: every issue field is always there', function 
     makeIssue($this->web, $this->pat, ['title' => 'One']);
 
     $this->actingAs($this->pat);
-    $issue = json_decode($this->get(w('/projects/WEB/export.json?fields=title'))->streamedContent(), true)['issues'][0];
+    $issue = exportJson($this->get(w('/projects/WEB/export.zip?fields=title')))['issues'][0];
 
     expect($issue)->toHaveKeys(['key', 'title', 'description', 'status', 'assignee', 'labels', 'comments', 'activity', 'links']);
 });

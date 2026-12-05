@@ -146,13 +146,14 @@ class IssueController extends Controller
      * Clone an issue (spec 7.9): a new issue in the same project with its title, description, type, labels and story
      * points, in the first To Do status, unassigned, with no sprint, epic or dates, linked "clone clones original".
      * `subtasks: true` clones each sub-task under it; `links: true` copies its blocks, precedes and relates to links to
-     * issues you can see. Comments and history are never copied. Answers 201 with the new issue.
+     * issues you can see; `attachments: true` copies its files (and each cloned sub-task's) as new files, counted against
+     * storage and `max` clone size. Comments and history are never copied. Answers 201 with the new issue.
      */
     public function clone(CloneIssueRequest $request, string $key): JsonResponse
     {
         $issue = $this->issues->resolve($request->user(), $key);
         Gate::authorize('update', $issue);
-        $clone = $this->issues->clone($issue, $request->user(), $request->boolean('subtasks'), $request->boolean('links'));
+        $clone = $this->issues->clone($issue, $request->user(), $request->boolean('subtasks'), $request->boolean('links'), $request->boolean('attachments'));
 
         return (new IssueResource($clone))->response()->setStatusCode(201);
     }
