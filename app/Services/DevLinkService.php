@@ -2,11 +2,9 @@
 
 namespace App\Services;
 
-use App\Jobs\RefreshPrChecks;
 use App\Models\DevLink;
 use App\Models\GithubConnection;
 use App\Models\Issue;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -14,7 +12,7 @@ use Illuminate\Support\Str;
 use Throwable;
 
 /**
- * Spec 7.14 (7-D2, 7-R17, 7-R18): the only writer of dev_links. Links only keys of the connection's own project to its live
+ * Spec 7.14 (7-D2, 7-R17, owner decision on checks): the only writer of dev_links. Links only keys of the connection's own project to its live
  * issues; builds every URL itself (never from the payload). The payload is untrusted: every field is type-checked here,
  * since GithubWebhookController checks only the signature and the repo.
  */
@@ -28,25 +26,19 @@ class DevLinkService
         match ($event) {
             'push' => $this->push($connection, $payload),
             // Tags aren't linked.
+            // shortcut: branch create/delete have no ordering guard, so a replayed signed delivery (new delivery id) can re-add or
+            // remove a branch link; compare against the push's head time if that shows up.
             'create' => ($payload['ref_type'] ?? null) === 'branch' ? $this->write($connection, [$this->branch($connection, self::text($payload['ref'] ?? null), null)]) : null,
             'delete' => ($payload['ref_type'] ?? null) === 'branch' && is_string($payload['ref'] ?? null)
                 ? DB::table('dev_links')->where('github_connection_id', $connection->id)->where('type', 'branch')->where('external_id', "{$connection->repo}:{$payload['ref']}")->delete()
                 : null,
             'pull_request' => $this->pullRequest($connection, $payload),
-            'check_suite', 'check_run', 'status' => $this->checks($connection, $event, $payload),
+            'check_run' => $this->checkRun($connection, $payload['check_run'] ?? null),
+            'status' => $this->commitStatus($connection, $payload),
+            // Suites are skipped: their runs carry the results, and an app's suite with no runs stays queued for good.
+            'check_suite' => null,
             default => null,
         };
-    }
-
-    /** The connection's open and draft PR rows whose head is $sha (RefreshPrChecks reads and sets them). */
-    public static function openPrs(GithubConnection $connection, string $sha): Builder
-    {
-        return DevLink::where('github_connection_id', $connection->id)->where('type', 'pr')->whereIn('state', ['open', 'draft'])->where('sha', $sha);
-    }
-
-    public function setCheckStatus(GithubConnection $connection, string $sha, ?string $status): void
-    {
-        self::openPrs($connection, $sha)->update(['check_status' => $status, 'updated_at' => now()]);
     }
 
     private function push(GithubConnection $connection, array $payload): void
@@ -96,20 +88,75 @@ class DevLinkService
             'sha' => self::sha(Arr::get($pr, 'head.sha')), 'url' => "https://github.com/{$connection->repo}/pull/{$number}",
             'source_updated_at' => self::time($pr['updated_at'] ?? null),
             // A new head: its checks are unknown until the next check event.
-            ...($action === 'synchronize' ? ['check_status' => null] : []),
+            ...($action === 'synchronize' ? ['check_status' => null, 'checks' => null] : []),
         ], in_array($action, ['opened', 'reopened', 'closed'], true) ? "#{$number} {$title}" : false]]);
     }
 
-    private function checks(GithubConnection $connection, string $event, array $payload): void
+    /**
+     * One check run's latest result, keyed by app and name: a re-run (a higher run id) replaces the old result, an older run's
+     * late event is ignored, and a completed run never goes back to queued or in progress.
+     */
+    private function checkRun(GithubConnection $connection, mixed $run): void
     {
-        $sha = self::sha(match ($event) {
-            'check_suite' => Arr::get($payload, 'check_suite.head_sha'),
-            'check_run' => Arr::get($payload, 'check_run.head_sha'),
-            default => $payload['sha'] ?? null,
-        });
-        if ($sha !== null) {
-            RefreshPrChecks::dispatch($connection->id, $sha);
+        $id = is_array($run) ? ($run['id'] ?? null) : null;
+        $name = self::text($run['name'] ?? null);
+        $status = self::text($run['status'] ?? null);
+        if (! is_int($id) || $name === null || $status === null) {
+            return;
         }
+        $done = $status === 'completed';
+        $app = is_int(Arr::get($run, 'app.id')) ? Arr::get($run, 'app.id') : 0;
+        $this->recordCheck($connection, self::sha($run['head_sha'] ?? null), 'run:'.$app.':'.Str::limit($name, 100, ''), [
+            'id' => $id, 'state' => $done ? (self::text($run['conclusion'] ?? null) ?? 'neutral') : $status, 'done' => $done,
+        ], fn (array $old) => $old['id'] > $id || ($old['id'] === $id && $old['done'] && ! $done));
+    }
+
+    /** One commit status context's latest state, the newest by updated_at. */
+    private function commitStatus(GithubConnection $connection, array $payload): void
+    {
+        $context = self::text($payload['context'] ?? null);
+        $state = $payload['state'] ?? null;
+        if ($context === null || ! in_array($state, ['pending', 'success', 'failure', 'error'], true)) {
+            return;
+        }
+        $at = self::time($payload['updated_at'] ?? null)->toIso8601String();
+        $this->recordCheck($connection, self::sha($payload['sha'] ?? null), 'status:'.Str::limit($context, 100, ''), ['state' => $state, 'at' => $at],
+            fn (array $old) => ($old['at'] ?? '') > $at);
+    }
+
+    /**
+     * Merges $entry under $key into `checks` of the connection's open and draft PR rows whose head is $sha (locked), unless
+     * $stale says the stored entry is newer, and recomputes check_status. Other connections' rows are never read.
+     * shortcut: 100 checks per row, the rest ignored; raise it if a repo runs more.
+     */
+    private function recordCheck(GithubConnection $connection, ?string $sha, string $key, array $entry, \Closure $stale): void
+    {
+        if ($sha === null) {
+            return;
+        }
+        DB::transaction(function () use ($connection, $sha, $key, $entry, $stale) {
+            $rows = DevLink::where('github_connection_id', $connection->id)->where('type', 'pr')->whereIn('state', ['open', 'draft'])
+                ->where('sha', $sha)->orderBy('id')->lockForUpdate()->get();
+            foreach ($rows as $row) {
+                $checks = $row->checks ?? [];
+                if (isset($checks[$key]) ? $stale($checks[$key]) : count($checks) >= 100) {
+                    continue;
+                }
+                $checks[$key] = $entry;
+                $row->update(['checks' => $checks, 'check_status' => self::aggregate(array_column($checks, 'state'))]);
+            }
+        });
+    }
+
+    /** failing beats pending beats passing; neutral and skipped alone are no result (null). */
+    private static function aggregate(array $states): ?string
+    {
+        return match (true) {
+            (bool) array_intersect($states, ['failure', 'cancelled', 'timed_out', 'action_required', 'startup_failure', 'error']) => 'failing',
+            (bool) array_intersect($states, ['queued', 'in_progress', 'requested', 'waiting', 'pending']) => 'pending',
+            in_array('success', $states, true) => 'passing',
+            default => null,
+        };
     }
 
     /** @return array{list<int>, array<string, mixed>, false} a branch's item, or none when it doesn't fit the columns */

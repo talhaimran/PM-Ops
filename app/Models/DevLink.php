@@ -7,12 +7,12 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /** Spec 7.14 (7-R14): a branch, commit or PR linked to an issue. Written only by DevLinkService; kept after a disconnect. */
-#[Fillable(['issue_id', 'github_connection_id', 'type', 'external_id', 'title', 'state', 'check_status', 'sha', 'url', 'source_updated_at'])]
+#[Fillable(['issue_id', 'github_connection_id', 'type', 'external_id', 'title', 'state', 'check_status', 'checks', 'sha', 'url', 'source_updated_at'])]
 class DevLink extends Model
 {
     protected function casts(): array
     {
-        return ['source_updated_at' => 'datetime'];
+        return ['source_updated_at' => 'datetime', 'checks' => 'array'];
     }
 
     public function issue(): BelongsTo

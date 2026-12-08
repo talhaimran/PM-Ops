@@ -1,6 +1,5 @@
 <?php
 
-use App\Jobs\RefreshPrChecks;
 use App\Models\Activity;
 use App\Models\DevLink;
 use App\Models\InboxItem;
@@ -120,10 +119,10 @@ test('pull_request states: open, draft, ready, merged, closed; URL built by the 
 test('the head branch links a PR too, and a synchronize clears the check status', function () {
     githubPost($this->c, 'pull_request', ($this->pr)(['title' => 'No key', 'head' => ['ref' => 'web-3-fix', 'sha' => sha1('one')]]));
     $row = fn () => ($this->issue)(3)->devLinks()->where('type', 'pr')->sole();
-    $row()->update(['check_status' => 'passing']);
+    $row()->update(['check_status' => 'passing', 'checks' => ['run:15368:build' => ['id' => 1, 'state' => 'success', 'done' => true]]]);
 
     githubPost($this->c, 'pull_request', ($this->pr)(['title' => 'No key', 'head' => ['ref' => 'web-3-fix', 'sha' => sha1('two')], 'updated_at' => '2026-12-08T10:05:00Z'], 'synchronize'));
-    expect($row())->check_status->toBeNull()->sha->toBe(sha1('two'));
+    expect($row())->check_status->toBeNull()->checks->toBeNull()->sha->toBe(sha1('two'));
 });
 
 test('an old opened replayed after the merge leaves it merged and adds no activity', function () {
@@ -163,14 +162,12 @@ test('the same event applied twice (concurrent identical upserts) leaves one row
     expect(DevLink::count())->toBe(1)->and(Activity::where('action', 'pr_opened')->count())->toBe(1);
 });
 
-test('check events queue RefreshPrChecks with the head sha; a bad sha queues nothing', function () {
-    githubPost($this->c, 'check_run', ['action' => 'completed', 'check_run' => ['head_sha' => sha1('h1')]])->assertOk();
-    githubPost($this->c, 'check_suite', ['action' => 'completed', 'check_suite' => ['head_sha' => sha1('h2')]])->assertOk();
-    githubPost($this->c, 'status', ['sha' => sha1('h3'), 'state' => 'success'])->assertOk();
-    githubPost($this->c, 'status', ['sha' => 'not-a-sha'])->assertOk();
+test('branch names that differ only in case are two rows (external_id compares bytes)', function () {
+    githubPost($this->c, 'create', ['ref_type' => 'branch', 'ref' => 'Web-1-x'])->assertOk();
+    githubPost($this->c, 'create', ['ref_type' => 'branch', 'ref' => 'web-1-x'])->assertOk();
+    githubPost($this->c, 'delete', ['ref_type' => 'branch', 'ref' => 'web-1-x'])->assertOk();
 
-    Queue::assertPushed(RefreshPrChecks::class, 3);
-    Queue::assertPushed(RefreshPrChecks::class, fn (RefreshPrChecks $job) => $job->connectionId === $this->c->id && $job->sha === sha1('h3'));
+    expect(DevLink::pluck('external_id')->all())->toBe(['acme/web:Web-1-x']);
 });
 
 test('DevLink::forIssue groups branches, PRs and the latest 10 commits with a total', function () {

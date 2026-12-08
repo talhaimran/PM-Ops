@@ -10,6 +10,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use SensitiveParameter;
 
 /**
  * Spec 7.14 (7-R13, 7-R15): every write to github_connections and its audit rows. Web-only for people who manage the project
@@ -27,7 +28,7 @@ class GithubService
     public function __construct(private Entitlements $entitlements, private GithubClient $client, private AuditLogger $audit) {}
 
     /** @return array{connection: GithubConnection, url: string, secret: string} the URL and secret are shown this once */
-    public function connect(Project $project, User $user, string $repo, string $token): array
+    public function connect(Project $project, User $user, string $repo, #[SensitiveParameter] string $token): array
     {
         $this->entitlements->ensureEnabled($project->workspace, Entitlement::Github);
         $repo = strtolower(trim($repo));
@@ -60,7 +61,7 @@ class GithubService
     }
 
     /** Re-verified before it replaces the old one. */
-    public function updateToken(GithubConnection $connection, User $user, string $token): void
+    public function updateToken(GithubConnection $connection, User $user, #[SensitiveParameter] string $token): void
     {
         $project = $connection->project;
         $this->entitlements->ensureEnabled($project->workspace, Entitlement::Github);
@@ -82,7 +83,7 @@ class GithubService
         });
     }
 
-    private static function checkToken(string $token): void
+    private static function checkToken(#[SensitiveParameter] string $token): void
     {
         if (! preg_match(self::TOKEN_PATTERN, $token)) {
             throw ValidationException::withMessages(['token' => 'Paste a GitHub personal access token (it starts with github_pat_ or ghp_).']);

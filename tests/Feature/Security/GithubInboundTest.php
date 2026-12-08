@@ -1,6 +1,5 @@
 <?php
 
-use App\Jobs\RefreshPrChecks;
 use App\Models\DevLink;
 use App\Models\GithubConnection;
 use App\Models\User;
@@ -72,7 +71,7 @@ test('a malformed payload of the right repo is answered without a 500', function
     'a JSON string' => [['push', '"just a string"']],
 ]);
 
-test('after connect, inbound deliveries and checks the token and the secret appear in no row, job payload, response, log or exception', function () {
+test('after connect, inbound deliveries and check events the token and the secret appear in no row, job payload, response, log or exception', function () {
     $token = 'github_pat_SECRET_TOKEN_0123456789abcdef';
     Http::fake(['api.github.com/repos/acme/web' => Http::response([])]);
     ['connection' => $c, 'secret' => $secret] = app(GithubService::class)->connect($this->project, $this->ann, 'acme/web', $token);
@@ -82,14 +81,15 @@ test('after connect, inbound deliveries and checks the token and the secret appe
     $responses[] = githubPost($c->fresh(), 'pull_request', ['action' => 'opened', 'pull_request' => [
         'number' => 3, 'title' => 'WEB-1', 'state' => 'open', 'draft' => false, 'merged' => false, 'head' => ['ref' => 'web-1', 'sha' => sha1('h')], 'updated_at' => '2026-12-08T10:00:00Z',
     ]])->getContent();
-    $responses[] = githubPost($c->fresh(), 'check_run', ['check_run' => ['head_sha' => sha1('h')]])->getContent();
+    $responses[] = githubPost($c->fresh(), 'check_run', ['check_run' => ['id' => 1, 'name' => 'build', 'head_sha' => sha1('h'), 'status' => 'completed', 'conclusion' => 'success']])->getContent();
     $responses[] = githubPost($c->fresh(), 'push', [], secret: 'wrong')->getContent();
-    expect(DB::table('jobs')->where('payload', 'like', '%RefreshPrChecks%')->count())->toBe(1);
+    expect(DevLink::where('type', 'pr')->sole()->check_status)->toBe('passing');
 
+    // A failed verify whose ConnectionException quotes the token.
     Http::fake(fn () => throw new ConnectionException("cURL error 7 with Authorization: Bearer {$token}"));
     $thrown = '';
     try {
-        app()->call([new RefreshPrChecks($c->id, sha1('h')), 'handle']);
+        app(GithubService::class)->updateToken($c->fresh(), $this->ann, $token);
     } catch (Throwable $e) {
         $thrown = $e->getMessage().get_class($e->getPrevious() ?? $e).($e->getPrevious()?->getMessage() ?? '');
     }
