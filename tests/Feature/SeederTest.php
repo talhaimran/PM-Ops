@@ -13,6 +13,8 @@ use App\Models\AiProvider;
 use App\Models\ApprovalRequest;
 use App\Models\Attachment;
 use App\Models\CommentReaction;
+use App\Models\DevLink;
+use App\Models\GithubConnection;
 use App\Models\Group;
 use App\Models\InboxItem;
 use App\Models\Issue;
@@ -23,6 +25,8 @@ use App\Models\Project;
 use App\Models\SavedFilter;
 use App\Models\Status;
 use App\Models\User;
+use App\Models\Webhook;
+use App\Models\WebhookDelivery;
 use App\Models\Workspace;
 use App\Services\AgentRunService;
 use App\Services\SavedFilterService;
@@ -175,4 +179,20 @@ test('demo seed attaches a PNG to WEB-1 and shows it in the description', functi
         ->and($attachment->mime)->toBe('image/png')
         ->and($web1->description)->toContain("](attachment:{$attachment->id})");
     Storage::disk('attachments')->assertExists($attachment->path);
+});
+
+test('demo seed has an off webhook and a GitHub connection with WEB-3 linked', function () {
+    // The seeder fakes GitHub's one request and DNS only while it runs, so seeding needs no network.
+    $this->artisan('db:seed')->assertSuccessful();
+
+    $web3 = Issue::where('number', 3)->sole();
+    $webhook = Webhook::sole();
+    $links = DevLink::where('issue_id', $web3->id)->get()->groupBy('type');
+    $pr = $links['pr']->sole();
+
+    expect($webhook->url)->toBe('https://example.com/hooks/pm')->and($webhook->active)->toBeFalse()
+        ->and(GithubConnection::sole()->repo)->toBe('acme/website')
+        ->and($links['branch'])->toHaveCount(1)->and($links['commit'])->toHaveCount(2)
+        ->and([$pr->state, $pr->check_status])->toBe(['merged', 'passing'])
+        ->and(WebhookDelivery::count())->toBe(0);
 });

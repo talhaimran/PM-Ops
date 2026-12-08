@@ -102,6 +102,8 @@ When a limit is reached, the web app shows a dialog naming it (with an upgrade l
 | `PM_BILLING_LINK_SECRET` | — | Signs the Billing link's 5-minute token. The link is hidden unless this and `PM_BILLING_URL` are set. The token rides in the URL and its claims are readable: the billing side should accept each nonce once and keep the query string out of its logs. |
 | `PM_SYSTEM_EVENTS_URL`, `PM_SYSTEM_EVENTS_SECRET` | — | Where Cloud sends signed system events (members, projects, workspace changes) for Platform management; retried for 24 hours. Delivery is at least once, so the receiver should dedupe by `X-Pm-Event-Id`. Both empty: nothing is recorded. |
 | `PM_INTERNAL_API_TOKEN`, `PM_INTERNAL_API_TOKEN_NEXT` | — | Service token(s) for the internal admin API (`/internal/v1`) Platform management calls on Cloud. Empty: the API is off and every path answers 404. `_NEXT` is accepted too, so you can rotate: set the new token as `_NEXT`, switch Platform management to it, then move it to `PM_INTERNAL_API_TOKEN`. |
+| `PM_WEBHOOK_FAILURE_LIMIT`, `PM_WEBHOOKS_PER_PROJECT` | `10`, `20` | Failed sends in a row (with nothing delivered for 24 hours) before a webhook turns itself off, and most webhooks one project may have. See [Webhooks](#webhooks). |
+| `PM_GITHUB_MAX_KB`, `PM_GITHUB_MAX_LINKS` | `5120`, `200` | Largest GitHub delivery accepted (KB), and most issue links one delivery may write. See [GitHub](#github). |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | — | Google sign-in. Leave empty to hide the button. See below. |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | — | GitHub sign-in. Leave empty to hide the button. See below. |
 
@@ -265,6 +267,54 @@ For Platform management on Cloud; self-hosted installs leave all of it off.
 - **Support sessions:** staff open a read-only, time-boxed (1-60 minutes) session through a single-use link; they never write, and a banner shows while one is open. `support-sessions:end` runs every minute.
 - **System events:** members, projects and workspace changes are recorded in an outbox and POSTed, signed, to `PM_SYSTEM_EVENTS_URL` (see the env table; schemas in `docs/contract/events/`). `system-events:activity` runs daily at 00:20 and `system-events:pending` every 10 minutes to queue events that were never attempted (a failed delivery retries on its own, with backoff, for 24 hours). Delivery runs on the queue, so system events need a running queue worker.
 - **Billing link:** with `PM_BILLING_URL` and `PM_BILLING_LINK_SECRET` set, Owners get a **Billing** link that redirects with a signed 5-minute token (`docs/contract/billing-token.json`). Banners tell Owners about a trial ending, a past-due or canceling plan, and everyone about going over a limit.
+
+## Webhooks
+
+A project's Admins (people, not agents) add webhooks under **Project settings → Webhooks**: a URL, the events to send, and an optional filter (the same filter bar as the board, or a copy of a saved filter; no `me`). Each send is a signed `POST` of JSON; the secret is shown once when you create or rotate it.
+
+- **Events:** `issue.created`, `issue.updated`, `issue.moved`, `issue.resolved`, `issue.reopened`, `issue.deleted`, `issue.restored`, `comment.added`, `comment.edited`, `comment.deleted`, `link.added`, `link.removed`, `attachment.added`, `sprint.started`, `sprint.completed`. The body has `id`, `event`, `occurred_at`, `workspace`, `project`, `issue`, `comment`, `sprint`, `changes` and `actor`. People appear by name only, never by email, and only the webhook's own project's issue keys are named.
+- **Headers:** `X-Pm-Event`, `X-Pm-Delivery` (a stable id per delivery, so dedupe on it: a retry or **Resend** repeats it), `X-Pm-Timestamp` (Unix seconds) and `X-Pm-Signature: sha256=<hex>`, the HMAC-SHA256 of `{timestamp}.{raw body}` with the secret. Verify the raw bytes before parsing, compare in constant time and reject a timestamp more than 5 minutes old.
+- **Delivery:** only a `2xx` counts; redirects are not followed and the response body is not read. A failure is retried after 1, 5, 15 and 60 minutes, then hourly, for 24 hours, then marked failed. The delivery log (30 days) shows each attempt's status and lets you **Resend**. After `PM_WEBHOOK_FAILURE_LIMIT` failures in a row with nothing delivered for 24 hours, the webhook turns itself off and project Admins get an inbox notice. A webhook that is off, or paused because the plan no longer includes webhooks, sends nothing.
+- **URL:** `https://` only, to a public address (private, loopback, link-local, reserved, shared and cloud-metadata addresses are refused when you save and again on every send). `http://localhost` is accepted only with `APP_ENV=local`.
+- **Queue:** deliveries run on the queue, so a worker (`php artisan queue:work`) and the scheduler (`php artisan schedule:run` every minute: it re-queues deliveries no job picked up and purges the log) must be running.
+
+```php
+$body = file_get_contents('php://input');
+$ts = $_SERVER['HTTP_X_PM_TIMESTAMP'] ?? '';
+$sig = $_SERVER['HTTP_X_PM_SIGNATURE'] ?? '';
+$ok = ctype_digit($ts) && abs(time() - (int) $ts) <= 300
+    && hash_equals('sha256='.hash_hmac('sha256', "{$ts}.{$body}", $secret), $sig);
+if (! $ok) { http_response_code(401); exit; }
+```
+
+```js
+// Express: app.post('/hooks/pm', express.raw({ type: 'application/json' }), handler)
+const crypto = require('node:crypto');
+function verify(req, secret) {
+  const ts = req.get('X-Pm-Timestamp') ?? '';
+  const sig = Buffer.from(req.get('X-Pm-Signature') ?? '');
+  if (!/^\d+$/.test(ts) || Math.abs(Date.now() / 1000 - Number(ts)) > 300) return false;
+  const want = Buffer.from('sha256=' + crypto.createHmac('sha256', secret).update(`${ts}.`).update(req.body).digest('hex'));
+  return sig.length === want.length && crypto.timingSafeEqual(sig, want);
+}
+```
+
+## GitHub
+
+Connect a repository to a project under **Project settings → GitHub** (project Admins; needs a plan with the GitHub integration). Branches, commits and pull requests that name the project's issue keys then show on the issue under **Development**, a pull request badge appears on cards and rows, and agents see them in `get_issue` (`dev_links`). github.com only; GitHub Enterprise Server is not supported.
+
+1. In GitHub, create a **fine-grained personal access token** limited to that one repository with **Read-only access to Metadata** and nothing else (no Contents, Pull requests or Checks). PmOps uses it only when you connect or update the token, to check that the repository exists and the token can read it. Everything else arrives by webhook.
+2. In PmOps, enter `owner/name` and the token. PmOps shows a **Payload URL** and a **Secret** once.
+3. In the repository's **Settings → Webhooks → Add webhook**, paste the URL, set content type `application/json`, paste the secret, choose **Let me select individual events** and tick: Pushes, Pull requests, Branch or tag creation, Branch or tag deletion, Check suites, Check runs, Statuses. Save. The URL must be reachable from GitHub (a public address).
+
+How it links: an issue key (`WEB-12`) in a branch name (any case, at a word edge: `feature/web-12-login`), or in a commit message, pull request title or description (uppercase), links that item to the project's own issue. Another project's keys are ignored, and one delivery writes at most `PM_GITHUB_MAX_LINKS` links. A pull request opened, merged or closed adds an entry to the issue's activity. Disconnecting keeps the existing links and stops new ones.
+
+Check status comes from GitHub's `check_run` and `status` events (check suites are ignored), so it has limits:
+- A pull request opened after its checks finished shows no status until the next check event.
+- A missed or failed delivery leaves the status stale until the next one (GitHub's **Recent deliveries** can redeliver).
+- A `stale` check counts as failing; a pull request keeps at most 100 checks.
+
+Each delivery is checked against the secret before anything is read, and a delivery id is processed once (a duplicate that arrives while the first is still being processed gets `409`, and GitHub's redelivery then succeeds). Deliveries over `PM_GITHUB_MAX_KB` are refused.
 
 ## Agents
 

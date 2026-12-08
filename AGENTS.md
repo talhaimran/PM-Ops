@@ -117,6 +117,8 @@ Permissions: **Admins** manage settings, members, columns and the project itself
 | `q` | text in the title, description or comments (words of 3+ letters match as prefixes), or a key; without `sort` results rank by relevance |
 | `changed_by_agent`, `via` (`web`, `api`, `mcp`, `agent_run`), `by_agent` (agent name) | from the activity log |
 
+REST issue lists (and board cards) carry a `pr` field: `open` (an open or draft pull request), `merged` or null.
+
 **Development filters:** `has_open_pr: true` keeps issues with an open or draft GitHub pull request, `pr_merged: true` those with a merged one, `has_branch: true` those with a linked branch (`false` the opposite); REST takes `has_open_pr=true` and so on. Put the issue key in your branch name, e.g. `WEB-12-fix-login`; PR titles and commit messages with the key link too.
 
 **Attachments filter:** `has_attachments: true` keeps issues with at least one file (deleted files don't count), `false` those with none; REST takes `has_attachments=true`.
