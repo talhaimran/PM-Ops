@@ -6,7 +6,6 @@ use App\Models\WebhookDelivery;
 use App\Services\WebhookService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
-use RuntimeException;
 use Throwable;
 
 /**
@@ -34,8 +33,10 @@ class DeliverWebhook implements ShouldQueue
     public function handle(WebhookService $webhooks): void
     {
         if (! $webhooks->deliver($this->deliveryId)) {
-            // The row's error is a class of failure only: never the URL, the secret or the response.
-            throw new RuntimeException("Webhook delivery {$this->deliveryId} failed: ".WebhookDelivery::whereKey($this->deliveryId)->value('error'));
+            // A failed send is expected (the row says why): released for the next try rather than thrown, so a dead endpoint
+            // isn't reported on every attempt. retryUntil still ends it, then failed() marks the row.
+            $backoff = $this->backoff();
+            $this->release($backoff[min($this->attempts(), count($backoff)) - 1]);
         }
     }
 

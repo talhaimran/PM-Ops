@@ -59,7 +59,7 @@ test('a host public at save that resolves to a private address at send is refuse
     makeIssue($this->project, $this->ann);
     AiRequestGuard::resolveUsing(fn () => ['10.0.0.5']);
 
-    expect(fn () => app()->call([new DeliverWebhook(WebhookDelivery::sole()->id), 'handle']))->toThrow(RuntimeException::class);
+    app()->call([new DeliverWebhook(WebhookDelivery::sole()->id), 'handle']);
 
     Http::assertNothingSent();
     expect(WebhookDelivery::sole()->error)->toStartWith('Refused: ')->toContain('private')
@@ -81,7 +81,7 @@ test('a 302 to 127.0.0.1 is a failure and is not followed', function () {
     makeIssue($this->project, $this->ann);
     Http::fake(['hooks.example.com/*' => Http::response('', 302, ['Location' => 'http://127.0.0.1/']), '127.0.0.1/*' => Http::response('', 200)]);
 
-    expect(fn () => app()->call([new DeliverWebhook(WebhookDelivery::sole()->id), 'handle']))->toThrow(RuntimeException::class);
+    app()->call([new DeliverWebhook(WebhookDelivery::sole()->id), 'handle']);
 
     Http::assertSentCount(1);
     Http::assertNotSent(fn ($r) => str_contains($r->url(), '127.0.0.1'));

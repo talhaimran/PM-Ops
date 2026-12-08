@@ -44,13 +44,8 @@ test('after create, rotate, deliveries and failures the secrets and the URL toke
     $delivery = WebhookDelivery::sole();
     Http::fake(fn () => throw new ConnectionException("cURL error 7: could not reach https://hooks.example.com/pm?token=url-token-123 with {$second}"));
 
-    $thrown = null;
-    try {
-        app()->call([new DeliverWebhook($delivery->id), 'handle']);
-    } catch (RuntimeException $e) {
-        $thrown = $e->getMessage();
-    }
-    expect($thrown)->not->toBeNull()->not->toContain($second)->not->toContain('url-token-123');
+    // A failed attempt is released for a retry, never thrown, so no exception (or failed_jobs row) can carry the request.
+    app()->call([new DeliverWebhook($delivery->id), 'handle']);
     app(WebhookService::class)->sendTest($hook->fresh(), $this->ann);
 
     expect(DB::table('jobs')->count())->toBeGreaterThan(0)

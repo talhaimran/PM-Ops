@@ -29,9 +29,14 @@ afterEach(function () {
     Carbon::setTestNow();
 });
 
-function runDelivery(WebhookDelivery $delivery): void
+/** Runs the job as the worker would on attempt $attempt; a failed send releases it with the backoff instead of throwing. */
+function runDelivery(WebhookDelivery $delivery, int $attempt = 1): DeliverWebhook
 {
-    app()->call([new DeliverWebhook($delivery->id), 'handle']);
+    $job = (new DeliverWebhook($delivery->id))->withFakeQueueInteractions();
+    $job->job->attempts = $attempt;
+    app()->call([$job, 'handle']);
+
+    return $job;
 }
 
 test('the stored payload is POSTed with the 7-R7 headers and a signature that verifies', function () {
@@ -60,7 +65,7 @@ test('the stored payload is POSTed with the 7-R7 headers and a signature that ve
 test('500, a timeout and a 302 are failures that retry; the redirect is not followed', function ($reply, string $error) {
     Http::fake(['hooks.example.com/*' => $reply, '127.0.0.1/*' => Http::response('', 200)]);
 
-    expect(fn () => runDelivery($this->delivery))->toThrow(RuntimeException::class);
+    runDelivery($this->delivery)->assertReleased(60)->assertNotFailed();
 
     expect($this->delivery->fresh())->status->toBe('pending')->attempts->toBe(1)->error->toBe($error);
     Http::assertNotSent(fn ($r) => str_contains($r->url(), '127.0.0.1'));
@@ -78,12 +83,21 @@ test('backoff is 1, 5, 15, 60 minutes then hourly; retryUntil is 24 hours after 
         ->and($job->retryUntil()->equalTo($this->delivery->created_at->copy()->addDay()))->toBeTrue();
 });
 
+test('a failed attempt is released with the backoff for its attempt (1, 5, 15, 60 minutes, then hourly), not thrown', function () {
+    Http::fake(['hooks.example.com/*' => Http::response('', 500)]);
+
+    foreach ([1 => 60, 2 => 300, 3 => 900, 4 => 3600, 9 => 3600] as $attempt => $delay) {
+        runDelivery($this->delivery, $attempt)->assertReleased($delay);
+    }
+    expect($this->delivery->fresh())->status->toBe('pending')->attempts->toBe(5);
+});
+
 test('after 24 hours the row is failed and nothing is sent; failed() marks a pending row failed', function () {
     Http::fake(['hooks.example.com/*' => Http::response('', 500)]);
-    expect(fn () => runDelivery($this->delivery))->toThrow(RuntimeException::class);
+    runDelivery($this->delivery)->assertReleased(60);
 
     Carbon::setTestNow(now()->addHours(25));
-    runDelivery($this->delivery);
+    runDelivery($this->delivery)->assertNotReleased();
 
     expect($this->delivery->fresh()->status)->toBe('failed');
     Http::assertSentCount(1);
@@ -143,7 +157,7 @@ test('the sweep re-queues pending rows no job tried after 10 minutes, once per 1
 
 test('the sweep skips a row whose first job already ran', function () {
     Http::fake(['hooks.example.com/*' => Http::response('', 500)]);
-    expect(fn () => runDelivery($this->delivery))->toThrow(RuntimeException::class);
+    runDelivery($this->delivery);
 
     $this->travel(11)->minutes();
     expect(app(WebhookService::class)->dispatchPending())->toBe(0);

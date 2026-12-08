@@ -93,7 +93,7 @@ test('two failing jobs racing past the limit disable it, audit and notify exactl
         return Http::response('', 500);
     });
 
-    expect(fn () => app()->call([new DeliverWebhook($a), 'handle']))->toThrow(RuntimeException::class);
+    app()->call([new DeliverWebhook($a), 'handle']);
 
     expect(AuditLog::where('action', 'webhook.disabled')->count())->toBe(1)
         ->and(InboxItem::where('event', 'webhook_disabled')->count())->toBe(2)

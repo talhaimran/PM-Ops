@@ -189,6 +189,18 @@ test('Resend makes a new row with the same payload and queues it; refused when o
     expect(WebhookDelivery::count())->toBe(2);
 });
 
+test('Resend copies the stored JSON, so an empty changes object stays {}', function () {
+    ['webhook' => $hook] = makeWebhook($this->project, $this->ann);
+    Http::fake(['hooks.example.com/*' => Http::response('', 500)]);
+    $ping = $this->hooks->sendTest($hook, $this->ann);
+
+    $again = $this->hooks->resend($ping, $this->ann);
+
+    $raw = fn ($d) => WebhookDelivery::whereKey($d->id)->toBase()->value('payload');
+    expect(str_replace(' ', '', $raw($again)))->toContain('"changes":{}')
+        ->and(json_decode($raw($again)))->toEqual(json_decode($raw($ping)));
+});
+
 test('deliveries older than 30 days are purged', function () {
     makeWebhook($this->project, $this->ann);
     $this->travelTo(now()->subDays(31));

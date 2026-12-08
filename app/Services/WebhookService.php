@@ -129,7 +129,8 @@ class WebhookService
         if (! $webhook->active) {
             throw ValidationException::withMessages(['webhook' => 'Turn the webhook on to resend.']);
         }
-        $again = $webhook->deliveries()->create(['event' => $delivery->event, 'payload' => $delivery->payload]);
+        // The stored JSON, decoded to objects, so an empty `changes` stays {} rather than becoming [].
+        $again = $webhook->deliveries()->create(['event' => $delivery->event, 'payload' => json_decode($delivery->getRawOriginal('payload'))]);
         DeliverWebhook::dispatch($again->id);
 
         return $again;
