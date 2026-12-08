@@ -105,6 +105,19 @@ test('an email of a user in another workspace or of nobody is replaced by [email
         ->and(payloadJson())->not->toMatch('/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]/');
 });
 
+test('email matching is linear: 65,000 letters then an @ with no domain builds fast and comes through unchanged (claude-security F1)', function () {
+    $long = str_repeat('a', 65000).'@';
+    Issue::whereKey($this->issue->id)->update(['title' => 'Ping sam@example.com', 'description' => $long]);
+
+    $started = hrtime(true);
+    $p = WebhookPayload::build($this->project, 'issue.updated', ['issue' => $this->issue], $this->ann);
+    $seconds = (hrtime(true) - $started) / 1e9;
+
+    expect($seconds)->toBeLessThan(0.5)
+        ->and($p['issue']['description'])->toBe($long)
+        ->and($p['issue']['title'])->toBe('Ping Sam Lee');
+});
+
 test('a soft-deleted issue is sent with deleted: true', function () {
     app(IssueService::class)->delete($this->issue, $this->ann);
 

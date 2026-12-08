@@ -23,7 +23,12 @@ class WebhookPayload
     /** Changes whose value is an issue key. */
     private const KEYED = ['duplicate_of', 'shifted_by', 'cloned_from', 'epic', 'parent'];
 
-    private const EMAIL = '/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/';
+    /**
+     * An email address, in linear time (claude-security F1): the lookbehind means a match can only start at the beginning of a
+     * run of local-part characters, so a long run is scanned once, not once per position. Lengths aren't capped: a capped
+     * pattern would leave an over-long address in the payload unscrubbed.
+     */
+    private const EMAIL = '/(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/';
 
     /**
      * `activity` in $data gives the actor's via and agent as recorded; without it they come from ActivityLogger::attribution($actor) now.
@@ -147,15 +152,21 @@ class WebhookPayload
      */
     private static function withoutEmails(Project $project, array $payload): array
     {
-        preg_match_all(self::EMAIL, json_encode($payload), $found);
-        $emails = array_values(array_unique(array_map('strtolower', $found[0])));
+        // Per string field, and only those with an @: never one scan over the whole JSON.
+        $found = [];
+        array_walk_recursive($payload, function ($value) use (&$found) {
+            if (is_string($value) && str_contains($value, '@') && preg_match_all(self::EMAIL, $value, $m)) {
+                array_push($found, ...$m[0]);
+            }
+        });
+        $emails = array_values(array_unique(array_map('strtolower', $found)));
         if (! $emails) {
             return $payload;
         }
         $names = $project->workspace->allMembers()->whereIn('users.email', $emails)->pluck('users.name', 'users.email')
             ->mapWithKeys(fn ($name, $email) => [strtolower($email) => $name]);
         array_walk_recursive($payload, function (&$value) use ($names) {
-            if (is_string($value)) {
+            if (is_string($value) && str_contains($value, '@')) {
                 $value = preg_replace_callback(self::EMAIL, fn ($m) => $names[strtolower($m[0])] ?? '[email]', $value);
             }
         });
