@@ -5,6 +5,7 @@ use App\Enums\WorkspaceRole;
 use App\Models\InboxItem;
 use App\Models\User;
 use App\Services\NotificationService;
+use App\Services\ProjectService;
 use App\Services\WorkspaceMemberService;
 
 // PR 79 review: a "webhook turned off" notice shows only while its reader is still an active Admin of that project.
@@ -49,6 +50,10 @@ test('after being made a Member, removed from the project or deactivated it is g
     'removed' => [
         fn ($t) => $t->project->members()->detach($t->bob->id),
         fn ($t) => $t->project->members()->attach($t->bob->id, ['role' => 'admin', 'direct_role' => 'admin']),
+    ],
+    'archived' => [
+        fn ($t) => app(ProjectService::class)->archive($t->project, $t->ann),
+        fn ($t) => app(ProjectService::class)->restore($t->project, $t->ann),
     ],
     'deactivated' => [
         fn ($t) => app(WorkspaceMemberService::class)->deactivate($t->project->workspace, $t->ann, $t->bob),

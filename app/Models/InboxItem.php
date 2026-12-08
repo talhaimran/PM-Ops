@@ -44,13 +44,14 @@ class InboxItem extends Model
 
     /**
      * 7-R10: a "webhook turned off" notice has no issue; its reader must still be an active Admin of the project it names
-     * (`changes[0].project`, a key) in the notice's own workspace: the people it was sent to. Any other issue-less event stays hidden.
+     * (`changes[0].project`, a key) in the notice's own workspace, and the project must not be archived (the rule of
+     * ProjectPolicy::manage, so the link never leads to a refusal): the people it was sent to. Any other issue-less event stays hidden.
      */
     private static function projectAdminOf(User $user): Closure
     {
         return fn ($q) => $q->from('project_user')->join('projects as noticed', 'noticed.id', '=', 'project_user.project_id')
             ->where('project_user.user_id', $user->id)->where('project_user.role', ProjectRole::Admin->value)
-            ->whereColumn('noticed.workspace_id', 'notifications.workspace_id')
+            ->whereColumn('noticed.workspace_id', 'notifications.workspace_id')->whereNull('noticed.archived_at')
             ->whereRaw("noticed.`key` = JSON_UNQUOTE(JSON_EXTRACT(notifications.changes, '$[0].project'))")
             ->whereNotExists(Project::deactivatedRow())->select(DB::raw(1));
     }
