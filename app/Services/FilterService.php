@@ -12,6 +12,7 @@ use App\Models\Activity;
 use App\Models\Agent;
 use App\Models\Attachment;
 use App\Models\Comment;
+use App\Models\DevLink;
 use App\Models\Group;
 use App\Models\Issue;
 use App\Models\IssueLink;
@@ -42,6 +43,7 @@ class FilterService
         'sprint', 'parent', 'epic', 'estimate',
         'blocked', 'blocked_by', 'predecessors_open', 'linked_to',
         'q', 'changed_by_agent', 'via', 'by_agent', 'has_attachments',
+        'has_open_pr', 'pr_merged', 'has_branch',
     ];
 
     /** Activity `via` values (ActivityLogger::via). */
@@ -55,7 +57,7 @@ class FilterService
     /** Date field => column; "today" is UTC (4-R5). shortcut: UTC days, switch to the viewer's timezone when users get one. */
     private const DATES = ['created' => 'created_at', 'updated' => 'updated_at', 'resolved' => 'resolved_at', 'due' => 'due_date', 'start' => 'start_date'];
 
-    private const BOOLEANS = ['overdue', 'blocked', 'predecessors_open', 'changed_by_agent', 'has_attachments'];
+    private const BOOLEANS = ['overdue', 'blocked', 'predecessors_open', 'changed_by_agent', 'has_attachments', 'has_open_pr', 'pr_merged', 'has_branch'];
 
     private const KEY = '/^([A-Za-z][A-Za-z0-9]{1,9})-(\d+)$/';
 
@@ -188,8 +190,20 @@ class FilterService
             ->when(isset($f['has_attachments']), fn ($q) => $f['has_attachments']
                 ? $q->whereIn('issues.id', Attachment::select('issue_id'))
                 : $q->whereNotIn('issues.id', Attachment::select('issue_id')))
+            // 7-R19: dev links from GitHub (open or draft PR, merged PR, any branch).
+            ->when(isset($f['has_open_pr']), fn ($q) => $this->devLinked($q, $f['has_open_pr'], 'pr', ['open', 'draft']))
+            ->when(isset($f['pr_merged']), fn ($q) => $this->devLinked($q, $f['pr_merged'], 'pr', ['merged']))
+            ->when(isset($f['has_branch']), fn ($q) => $this->devLinked($q, $f['has_branch'], 'branch'))
             ->when($f['via'] ?? null, fn ($q, $v) => $q->whereIn('issues.id', $activity()->whereIn('via', $v)))
             ->when($f['by_agent'] ?? null, fn ($q, $v) => $q->whereIn('issues.id', $activity()->whereIn('agent_id', Agent::whereIn('name', $v)->select('id'))));
+    }
+
+    /** @param list<string>|null $states PR states that count */
+    private function devLinked(Builder $q, bool $want, string $type, ?array $states = null): Builder
+    {
+        $links = DevLink::where('type', $type)->when($states, fn ($l) => $l->whereIn('state', $states))->select('issue_id');
+
+        return $want ? $q->whereIn('issues.id', $links) : $q->whereNotIn('issues.id', $links);
     }
 
     /**
@@ -259,6 +273,9 @@ class FilterService
                 'via' => $list('Changed at least once via.', self::VIA),
                 'by_agent' => $list('Agent name: changed at least once by that agent.'),
                 'has_attachments' => $bool('true: has at least one file attached (deleted ones don\'t count); false: none.'),
+                'has_open_pr' => $bool('true: has an open or draft GitHub pull request linked; false: none.'),
+                'pr_merged' => $bool('true: has a merged GitHub pull request linked; false: none.'),
+                'has_branch' => $bool('true: has a GitHub branch linked; false: none.'),
             ],
         ];
     }

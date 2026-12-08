@@ -13,6 +13,7 @@ use App\Http\Controllers\Web\AuditLogController;
 use App\Http\Controllers\Web\BillingController;
 use App\Http\Controllers\Web\BoardController;
 use App\Http\Controllers\Web\BulkEditController;
+use App\Http\Controllers\Web\GithubConnectionController;
 use App\Http\Controllers\Web\GroupController;
 use App\Http\Controllers\Web\ImportController;
 use App\Http\Controllers\Web\InvitationController;
@@ -229,6 +230,11 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
         Route::post('/import/preview', [ImportController::class, 'preview'])->name('import.preview')->middleware('throttle:10,1,import');
         Route::post('/import', [ImportController::class, 'store'])->name('import.store')->middleware('throttle:10,1,import');
         // Spec 7.14 (7-R20): webhooks (web and people only, project Admins). Test and Resend share one bucket per person.
+        // 7-R15: GitHub repos (web and people only, project Admins). Connect and token update call GitHub, so they share a bucket.
+        Route::get('/github', [GithubConnectionController::class, 'index'])->name('github.index');
+        Route::post('/github', [GithubConnectionController::class, 'store'])->name('github.store')->middleware('throttle:10,1,github');
+        Route::patch('/github/{connection}', [GithubConnectionController::class, 'update'])->name('github.update')->whereNumber('connection')->middleware('throttle:10,1,github');
+        Route::delete('/github/{connection}', [GithubConnectionController::class, 'destroy'])->name('github.destroy')->whereNumber('connection');
         Route::get('/webhooks', [WebhookController::class, 'index'])->name('webhooks.index');
         Route::post('/webhooks', [WebhookController::class, 'store'])->name('webhooks.store');
         Route::patch('/webhooks/{webhook}', [WebhookController::class, 'update'])->name('webhooks.update')->whereNumber('webhook');

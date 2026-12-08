@@ -1,4 +1,4 @@
-import { Archive, Download, Trash2, Webhook, X } from 'lucide-react';
+import { Archive, Download, GitBranch, Trash2, Webhook, X } from 'lucide-react';
 import ColumnStatusAdder from '@/Components/ColumnStatusAdder';
 import Checkbox from '@/Components/Checkbox';
 import DangerButton from '@/Components/DangerButton';
@@ -583,10 +583,14 @@ export default function Settings({
                 {can.manage && (
                     <section className={card}>
                         <h3 className={heading}>Integrations</h3>
-                        <p className="mt-1 text-sm text-muted">Send changes in {project.key} to another app.</p>
+                        <p className="mt-1 text-sm text-muted">Send changes in {project.key} to another app, or link its issues to GitHub branches and pull requests.</p>
                         <Link href={route('projects.webhooks.index', project.key)} className="mt-4 inline-flex h-control-h items-center gap-1.5 rounded-ctl border border-line-2 bg-card px-4 text-md text-text hover:bg-card-2">
                             <Webhook className="h-4 w-4" aria-hidden="true" />
                             Webhooks
+                        </Link>
+                        <Link href={route('projects.github.index', project.key)} className="ms-2 mt-4 inline-flex h-control-h items-center gap-1.5 rounded-ctl border border-line-2 bg-card px-4 text-md text-text hover:bg-card-2">
+                            <GitBranch className="h-4 w-4" aria-hidden="true" />
+                            GitHub
                         </Link>
                     </section>
                 )}

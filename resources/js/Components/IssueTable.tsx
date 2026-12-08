@@ -1,4 +1,5 @@
 import Avatar from '@/Components/Avatar';
+import PrBadge from '@/Components/PrBadge';
 import IssueTypeIcon from '@/Components/IssueTypeIcon';
 import PriorityIcon from '@/Components/PriorityIcon';
 import { resolutionLabels } from '@/Components/ResolutionChip';
@@ -42,6 +43,9 @@ const columns: Column[] = [
             <span className="flex flex-col items-start gap-0.5">
                 <StatusLozenge status={i.status} category={i.category} color={i.status_color} />
                 {i.resolution && i.resolution !== 'done' && <span className="text-xs text-muted">{resolutionLabels[i.resolution]}</span>}
+                <span className="text-xs">
+                    <PrBadge pr={i.pr} />
+                </span>
                 {i.blocked && (
                     <span className="flex items-center gap-1 text-xs text-t-bad">
                         <Ban className="h-3 w-3" aria-hidden="true" />

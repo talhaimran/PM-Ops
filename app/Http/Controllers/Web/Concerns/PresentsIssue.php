@@ -8,6 +8,7 @@ use App\Http\Resources\IssueResource;
 use App\Models\Agent;
 use App\Models\AgentRole;
 use App\Models\AgentRun;
+use App\Models\DevLink;
 use App\Models\Issue;
 use App\Models\Project;
 use App\Models\User;
@@ -46,8 +47,11 @@ trait PresentsIssue
                 'thumb' => $file->thumb_path ? $links->url($file, true) : null,
                 'can_delete' => $user->can('delete', $file->setRelation('issue', $issue)),
             ])->all();
+            // 7-R19: the panel holds the latest 100 commits ("Show all" expands them); the total tells when there are more.
+            // shortcut: panel loads 100 commits; page them if anyone has more.
+            $data['dev_links'] = [...DevLink::forIssue($issue, 100), 'connected' => $issue->project->githubConnections()->exists()];
         } else {
-            unset($data['attachments']);
+            unset($data['attachments'], $data['dev_links']);
         }
         $data['pending_approvals'] = $issue->pendingApprovals->map(fn ($approval, $i) => [
             ...$data['pending_approvals'][$i],
