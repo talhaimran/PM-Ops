@@ -239,3 +239,33 @@ test('a project without webhooks costs one webhook query per activity', function
     $webhookQueries = collect(DB::getQueryLog())->filter(fn ($q) => str_contains($q['query'], 'webhook'));
     expect($webhookQueries)->toHaveCount(1);
 });
+
+test('a filter owner who left: inside the transaction the webhook is only skipped; it is turned off once after commit, not on rollback', function () {
+    $bob = addMember($this->project, User::factory()->create(['name' => 'Bob Admin']), ProjectRole::Admin);
+    $tasks = makeWebhook($this->project, $bob, ['events' => ['issue.updated'], 'filter' => ['type' => 'task']])['webhook'];
+    app(MembershipService::class)->remove($this->project, $bob);
+    $audits = fn () => AuditLog::where('action', 'webhook.disabled')->count();
+
+    try {
+        DB::transaction(function () {
+            app(IssueService::class)->update($this->issue, $this->ann, ['title' => 'Rolled back']);
+            throw new RuntimeException('rolled back');
+        });
+    } catch (RuntimeException) {
+    }
+    expect($tasks->fresh()->active)->toBeTrue()->and($audits())->toBe(0);
+
+    DB::transaction(function () use ($tasks, $audits) {
+        app(IssueService::class)->update($this->issue, $this->ann, ['title' => 'Kept']);
+        app(IssueService::class)->update($this->issue->fresh(), $this->ann, ['title' => 'Kept again']);
+
+        expect(sent($tasks))->toBe([])
+            ->and($tasks->fresh()->active)->toBeTrue()
+            ->and($audits())->toBe(0)
+            ->and(InboxItem::where('event', 'webhook_disabled')->count())->toBe(0);
+    });
+
+    expect($tasks->fresh())->active->toBeFalse()->disabled_reason->toBe('filter_owner_left')
+        ->and($audits())->toBe(1)
+        ->and(InboxItem::where('event', 'webhook_disabled')->count())->toBe(1);
+});

@@ -218,7 +218,8 @@ class WebhookService
 
     /**
      * 7-R8: the filter runs on the event's issue (deleted ones too, this project only) with its owner's visibility; an owner who
-     * can no longer see the project turns the webhook off. Sprint events (no issue) ignore it.
+     * can no longer see the project gets no row and turns the webhook off after commit. Sprint events (no issue) ignore it.
+     * Inside the change's transaction this only reads; the one write is the delivery row (webhooks / webhook_deliveries).
      */
     private function matches(Webhook $webhook, Project $project, ?Issue $issue): bool
     {
@@ -231,7 +232,10 @@ class WebhookService
         try {
             $sees = $owner && $project->workspace->members()->whereKey($owner->id)->exists() && $owner->accessibleProjects()->whereKey($project->id)->exists();
             if (! $sees) {
-                $this->disable($webhook, 'filter_owner_left');
+                // Skipped now; turned off after the change commits. Its audit and inbox rows lock the workspace row, which
+                // mustn't be taken inside a transaction that already holds the issue (CLAUDE.md lock order). disable() is
+                // a conditional update, so several events in one change still turn it off (and notify) once.
+                DB::afterCommit(fn () => $this->disable($webhook, 'filter_owner_left'));
 
                 return false;
             }
