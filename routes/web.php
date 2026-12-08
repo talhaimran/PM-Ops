@@ -32,6 +32,7 @@ use App\Http\Controllers\Web\SprintController;
 use App\Http\Controllers\Web\StatusController;
 use App\Http\Controllers\Web\SupportSessionController;
 use App\Http\Controllers\Web\UsageController;
+use App\Http\Controllers\Web\WebhookController;
 use App\Http\Controllers\Web\WorkspaceController;
 use App\Http\Controllers\Web\WorkspaceInvitationController;
 use App\Http\Controllers\Web\WorkspaceLogoController;
@@ -227,6 +228,15 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
         Route::post('/import/upload', [ImportController::class, 'upload'])->name('import.upload')->middleware('throttle:10,1,import');
         Route::post('/import/preview', [ImportController::class, 'preview'])->name('import.preview')->middleware('throttle:10,1,import');
         Route::post('/import', [ImportController::class, 'store'])->name('import.store')->middleware('throttle:10,1,import');
+        // Spec 7.14 (7-R20): webhooks (web and people only, project Admins). Test and Resend share one bucket per person.
+        Route::get('/webhooks', [WebhookController::class, 'index'])->name('webhooks.index');
+        Route::post('/webhooks', [WebhookController::class, 'store'])->name('webhooks.store');
+        Route::patch('/webhooks/{webhook}', [WebhookController::class, 'update'])->name('webhooks.update')->whereNumber('webhook');
+        Route::delete('/webhooks/{webhook}', [WebhookController::class, 'destroy'])->name('webhooks.destroy')->whereNumber('webhook');
+        Route::post('/webhooks/{webhook}/rotate', [WebhookController::class, 'rotate'])->name('webhooks.rotate')->whereNumber('webhook');
+        Route::post('/webhooks/{webhook}/test', [WebhookController::class, 'test'])->name('webhooks.test')->whereNumber('webhook')->middleware('throttle:10,1,webhooks');
+        Route::get('/webhooks/{webhook}/deliveries', [WebhookController::class, 'deliveries'])->name('webhooks.deliveries')->whereNumber('webhook');
+        Route::post('/webhooks/{webhook}/deliveries/{delivery}/resend', [WebhookController::class, 'resend'])->name('webhooks.resend')->whereNumber('webhook')->middleware('throttle:10,1,webhooks');
         Route::post('/labels', [LabelController::class, 'store'])->name('labels.store');
         Route::patch('/labels/{label}', [LabelController::class, 'update'])->name('labels.update')->scopeBindings();
         Route::delete('/labels/{label}', [LabelController::class, 'destroy'])->name('labels.destroy')->scopeBindings();

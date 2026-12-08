@@ -301,6 +301,7 @@ export default function FilterBar({
     actions,
     saved,
     ai = false,
+    text = true,
 }: {
     filter: Filter;
     options: FilterOptions;
@@ -310,6 +311,8 @@ export default function FilterBar({
     actions?: React.ReactNode;
     saved?: { items: SavedFilterItem[]; saveTo: string[] };
     ai?: boolean;
+    /** False drops the search box: a webhook's filter can't depend on who is looking. */
+    text?: boolean;
 }) {
     const [search, setSearch] = useState((filter.q as string | undefined) ?? '');
     // The latest filter, so a debounced search never sends an older one.
@@ -335,10 +338,12 @@ export default function FilterBar({
 
     return (
         <div className="flex flex-wrap items-center gap-2">
-            <div className="relative w-full sm:w-52">
-                <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden="true" />
-                <TextInput type="search" aria-label="Filter issues by text" placeholder="Filter issues" maxLength={100} className="w-full !h-control-h ps-9" value={search} onChange={(e) => setSearch(e.target.value)} />
-            </div>
+            {text && (
+                <div className="relative w-full sm:w-52">
+                    <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden="true" />
+                    <TextInput type="search" aria-label="Filter issues by text" placeholder="Filter issues" maxLength={100} className="w-full !h-control-h ps-9" value={search} onChange={(e) => setSearch(e.target.value)} />
+                </div>
+            )}
             {ai && <PlainSearch options={options} onApply={onChange} />}
             {[...active, ...pendingNow].map((name) => {
                 const d = def(name)!;

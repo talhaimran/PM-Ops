@@ -8,7 +8,9 @@ import SecondaryButton from './SecondaryButton';
 
 export type PlanLimit = { error: 'plan_limit'; limit: string; allowed: number; current: number; message: string; upgrade_url: string | null };
 
-const titles: Record<string, string> = { billed_users: 'Billed user limit reached', viewers: 'Viewer limit reached', projects: 'Project limit reached', max_file_mb: 'File too large for your plan', storage_mb: 'Storage limit reached' };
+const titles: Record<string, string> = { billed_users: 'Billed user limit reached', viewers: 'Viewer limit reached', projects: 'Project limit reached', max_file_mb: 'File too large for your plan', storage_mb: 'Storage limit reached', webhooks: 'Webhooks aren’t in your plan', github: 'GitHub isn’t in your plan' };
+// Feature switches (7-R3): the message says it all, so there is no "0 of 0" bar.
+const switches = ['webhooks', 'github'];
 
 /**
  * Design system plan-limit dialog (spec 7.0c): shown after the server refused an action, nothing was changed.
@@ -44,21 +46,23 @@ export default function PlanLimitDialog() {
                         <DialogTitle className="pt-1.5 text-heading-2xl text-text">{titles[shown.limit] ?? 'Plan limit reached'}</DialogTitle>
                     </div>
                     <p className="text-md text-text">{shown.message}</p>
-                    <div>
-                        <div
-                            role="progressbar"
-                            aria-valuemin={0}
-                            aria-valuemax={shown.allowed}
-                            aria-valuenow={shown.current}
-                            aria-valuetext={`${shown.current} of ${shown.allowed} used`}
-                            className="h-2 overflow-hidden rounded-pill bg-card-2"
-                        >
-                            <div className="h-full w-full rounded-pill bg-c-warn" />
+                    {!switches.includes(shown.limit) && (
+                        <div>
+                            <div
+                                role="progressbar"
+                                aria-valuemin={0}
+                                aria-valuemax={shown.allowed}
+                                aria-valuenow={shown.current}
+                                aria-valuetext={`${shown.current} of ${shown.allowed} used`}
+                                className="h-2 overflow-hidden rounded-pill bg-card-2"
+                            >
+                                <div className="h-full w-full rounded-pill bg-c-warn" />
+                            </div>
+                            <p className="mt-1 text-sm text-muted">
+                                {shown.current} of {shown.allowed} used
+                            </p>
                         </div>
-                        <p className="mt-1 text-sm text-muted">
-                            {shown.current} of {shown.allowed} used
-                        </p>
-                    </div>
+                    )}
                     {!owner && <p className="text-sm text-muted">Ask an Owner to upgrade.</p>}
                     <div className="flex flex-wrap justify-end gap-2">
                         {owner && seats && (

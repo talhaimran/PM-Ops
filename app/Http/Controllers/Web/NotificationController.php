@@ -31,6 +31,12 @@ class NotificationController extends Controller
         if (! $request->boolean('open')) {
             return back();
         }
+        if ($item->event === 'webhook_disabled') {
+            // Only while they still manage the project; otherwise the inbox, with nothing hinted.
+            $project = $request->user()->accessibleProjects()->where('projects.key', collect($item->changes)->last()['project'] ?? '')->first();
+
+            return $project && $request->user()->can('manage', $project) ? redirect()->route('projects.webhooks.index', $project->key) : redirect()->route('notifications.index');
+        }
         // Opening: the issue's page, or the inbox again when the reader can no longer see it (nothing is hinted).
         $issue = $item->issue_id ? Issue::visibleTo($request->user())->with('project')->find($item->issue_id) : null;
 
