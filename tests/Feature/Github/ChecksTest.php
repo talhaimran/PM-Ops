@@ -40,6 +40,9 @@ test('the aggregation table', function (array $runs, array $statuses, ?string $e
     'a timeout' => [[['completed', 'timed_out']], [], 'failing'],
     'action required' => [[['completed', 'action_required']], [], 'failing'],
     'a startup failure' => [[['completed', 'startup_failure']], [], 'failing'],
+    // PR 80 review: GitHub doesn't count a stale run as passing, and won't re-run it on its own.
+    'only stale' => [[['completed', 'stale']], [], 'failing'],
+    'stale beside a success' => [[['completed', 'success'], ['completed', 'stale']], [], 'failing'],
     'an error status' => [[['completed', 'success']], ['error'], 'failing'],
     'a failure status beats a running job' => [[['in_progress', null]], ['failure'], 'failing'],
     'queued' => [[['queued', null], ['completed', 'success']], [], 'pending'],

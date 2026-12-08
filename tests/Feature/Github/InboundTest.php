@@ -4,9 +4,11 @@ use App\Enums\Entitlement;
 use App\Models\AuditLog;
 use App\Models\DevLink;
 use App\Models\User;
+use App\Services\DevLinkService;
 use App\Services\Entitlements;
 use App\Services\ProjectService;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
@@ -73,6 +75,36 @@ test('the same X-GitHub-Delivery twice is linked once; the second answers duplic
 
     githubPost($this->c, 'push', $this->push, $headers)->assertOk()->assertJson(['message' => 'duplicate']);
     expect(DevLink::count())->toBe(0);
+});
+
+/** PR 80 review: a worker that dies mid-delivery leaves only a short lease, so GitHub's redelivery is processed once it lapses. */
+test('a delivery interrupted mid-processing is a retryable 409 while its lease lasts, then processed on redelivery', function () {
+    $headers = ['HTTP_X_GITHUB_DELIVERY' => 'd-2'];
+    // What a killed worker leaves: the lease taken before processing, never replaced by the done marker or forgotten.
+    Cache::add("pm:gh:{$this->c->hook_id}:d-2", 'processing', now()->addMinutes(5));
+
+    githubPost($this->c, 'push', $this->push, $headers)->assertStatus(409);
+    expect(DevLink::count())->toBe(0);
+
+    $this->travel(6)->minutes();
+    githubPost($this->c, 'push', $this->push, $headers)->assertOk()->assertJson(['message' => 'ok']);
+    expect(DevLink::count())->toBe(1);
+
+    // Done is remembered for the full day, past the lease.
+    $this->travel(10)->minutes();
+    githubPost($this->c, 'push', $this->push, $headers)->assertOk()->assertJson(['message' => 'duplicate']);
+});
+
+test('a delivery that errors is forgotten, so its redelivery is processed at once', function () {
+    $headers = ['HTTP_X_GITHUB_DELIVERY' => 'd-3'];
+    $this->withoutExceptionHandling();
+    $real = app(DevLinkService::class);
+    app()->instance(DevLinkService::class, Mockery::mock(DevLinkService::class)->shouldReceive('handle')->andThrow(new RuntimeException('db down'))->getMock());
+    expect(fn () => githubPost($this->c, 'push', $this->push, $headers))->toThrow(RuntimeException::class);
+
+    app()->instance(DevLinkService::class, $real);
+    githubPost($this->c, 'push', $this->push, $headers)->assertOk()->assertJson(['message' => 'ok']);
+    expect(DevLink::count())->toBe(1);
 });
 
 test('invalid JSON is a 400 and another repo is a 422, neither echoing the payload', function () {

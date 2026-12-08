@@ -154,11 +154,11 @@ class DevLinkService
         });
     }
 
-    /** failing beats pending beats passing; neutral and skipped alone are no result (null). */
+    /** failing beats pending beats passing; neutral and skipped alone are no result (null). Stale is failing: GitHub doesn't count it as passing. */
     private static function aggregate(array $states): ?string
     {
         return match (true) {
-            (bool) array_intersect($states, ['failure', 'cancelled', 'timed_out', 'action_required', 'startup_failure', 'error']) => 'failing',
+            (bool) array_intersect($states, ['failure', 'cancelled', 'timed_out', 'action_required', 'startup_failure', 'stale', 'error']) => 'failing',
             (bool) array_intersect($states, ['queued', 'in_progress', 'requested', 'waiting', 'pending']) => 'pending',
             in_array('success', $states, true) => 'passing',
             default => null,

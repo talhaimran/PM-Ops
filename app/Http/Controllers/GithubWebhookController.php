@@ -51,11 +51,13 @@ class GithubWebhookController extends Controller
         if (! $project->isWritable()) {
             return self::answer(ProjectPolicy::archived($project), 403);
         }
-        // GitHub's redelivery reuses the id, so a delivery that failed here is forgotten (below) and can be sent again.
+        // GitHub's redelivery reuses the id. A short lease covers processing and becomes "done" for a day only after it
+        // succeeds; an error forgets it (below), and a worker killed mid-way leaves only the lease, so a redelivery works
+        // once it lapses. Processing twice is harmless (links and checks are idempotent).
         $delivery = $request->header('X-GitHub-Delivery');
         $dedupe = is_string($delivery) && preg_match('/^[A-Za-z0-9-]{1,64}$/D', $delivery) ? "pm:gh:{$hookId}:{$delivery}" : null;
-        if ($dedupe && ! Cache::add($dedupe, 1, now()->addDay())) {
-            return self::answer('duplicate', 200);
+        if ($dedupe && ! Cache::add($dedupe, 'processing', now()->addMinutes(5))) {
+            return Cache::get($dedupe) === 'done' ? self::answer('duplicate', 200) : self::answer('This delivery is still being processed. Redeliver it later.', 409);
         }
         try {
             $payload = json_decode($raw, true);
@@ -80,9 +82,13 @@ class GithubWebhookController extends Controller
 
             return self::answer('ok', 200);
         } catch (Throwable $e) {
+            $failed = true;
             $dedupe && Cache::forget($dedupe);
 
             throw $e;
+        } finally {
+            // Every answer above (ok, 400, 422, 204) is final for this delivery.
+            ! isset($failed) && $dedupe && Cache::put($dedupe, 'done', now()->addDay());
         }
     }
 
