@@ -1,4 +1,4 @@
-import { Archive, Download, Trash2, X } from 'lucide-react';
+import { Archive, Download, Trash2, Webhook, X } from 'lucide-react';
 import ColumnStatusAdder from '@/Components/ColumnStatusAdder';
 import Checkbox from '@/Components/Checkbox';
 import DangerButton from '@/Components/DangerButton';
@@ -14,7 +14,7 @@ import StatusLozenge from '@/Components/StatusLozenge';
 import TextInput from '@/Components/TextInput';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Invitation, Label, Project, ProjectRole, StatusCategory } from '@/types';
-import { Head, router, useForm, usePage } from '@inertiajs/react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { FormEventHandler, useState } from 'react';
 
 export default function Settings({
@@ -577,6 +577,17 @@ export default function Settings({
                                 ))}
                             </ul>
                         )}
+                    </section>
+                )}
+
+                {can.manage && (
+                    <section className={card}>
+                        <h3 className={heading}>Integrations</h3>
+                        <p className="mt-1 text-sm text-muted">Send changes in {project.key} to another app.</p>
+                        <Link href={route('projects.webhooks.index', project.key)} className="mt-4 inline-flex h-control-h items-center gap-1.5 rounded-ctl border border-line-2 bg-card px-4 text-md text-text hover:bg-card-2">
+                            <Webhook className="h-4 w-4" aria-hidden="true" />
+                            Webhooks
+                        </Link>
                     </section>
                 )}
 

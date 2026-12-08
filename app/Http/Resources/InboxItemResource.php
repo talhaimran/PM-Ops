@@ -21,6 +21,8 @@ class InboxItemResource extends JsonResource
             'event' => $this->event,
             'text' => NotificationService::describe($this->resource),
             'issue' => $this->issue?->key,
+            // Items with no issue that still lead somewhere: a webhook that was turned off links to its project's webhooks (7-R10).
+            'link' => $this->event === 'webhook_disabled' ? route('projects.webhooks.index', collect($this->changes)->last()['project'], false) : null,
             'agent' => $this->agent ? ['name' => $this->agent->name, 'owner' => $this->agent->owner?->name ?? ''] : null,
             'actor' => $this->actor?->only(['name', 'email']),
             // The keys a daily summary names.

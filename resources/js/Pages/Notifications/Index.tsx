@@ -13,6 +13,8 @@ interface Item {
     event: string;
     text: string;
     issue: string | null;
+    /** Where an item with no issue leads (a webhook that was turned off). */
+    link: string | null;
     agent: { name: string; owner: string } | null;
     actor: { name: string; email: string } | null;
     keys: string[];
@@ -55,8 +57,8 @@ export default function Index({ items }: { items: Paginated<Item> }) {
                                 <span className={`h-2 w-2 shrink-0 rounded-full ${item.read ? '' : 'bg-primary'}`} aria-label={item.read ? undefined : 'Unread'} />
                                 {item.agent ? <Avatar agent name={item.agent.name} size="sm" /> : <Avatar name={item.actor?.name ?? 'PmOps'} email={item.actor?.email} size="sm" />}
                                 <div className="min-w-0 flex-1">
-                                    {item.issue ? (
-                                        <Link href={issueUrl(item.issue)} onClick={open(item)} className={`block break-words hover:underline ${item.read ? 'text-muted' : 'text-text'}`}>
+                                    {item.issue || item.link ? (
+                                        <Link href={item.issue ? issueUrl(item.issue) : item.link!} onClick={open(item)} className={`block break-words hover:underline ${item.read ? 'text-muted' : 'text-text'}`}>
                                             {item.text}
                                         </Link>
                                     ) : (

@@ -98,9 +98,12 @@ export const isEmpty = (value: unknown) =>
 /** The chips in use, in field order. */
 export const activeFields = (filter: Filter) => FIELD_DEFS.filter((d) => !isEmpty(filter[d.name])).map((d) => d.name);
 
-/** What "Add filter" offers: fields not in use; Project only where the page spans projects. */
-export const addable = (filter: Filter, options: FilterOptions) =>
-    FIELD_DEFS.filter((d) => isEmpty(filter[d.name]) && (d.name !== 'project' || options.projects.length > 0));
+/**
+ * What "Add filter" offers: fields not in use; Project only where the page spans projects. `exclude` names fields a page
+ * can't use (and `q`, the search box, and `me`, a value, which the bar also reads from it).
+ */
+export const addable = (filter: Filter, options: FilterOptions, exclude: string[] = []) =>
+    FIELD_DEFS.filter((d) => isEmpty(filter[d.name]) && !exclude.includes(d.name) && (d.name !== 'project' || options.projects.length > 0));
 
 /** The filter with one field set, or dropped when the value is empty (false is a value). */
 export function withField(filter: Filter, name: string, value: FilterValue | undefined): Filter {

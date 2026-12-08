@@ -64,7 +64,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 const B_MARKER = 'B-SECRET';
 
-/** Placeholders: {P} project key, {I} issue key, {C} comment id, {COL}/{COLN} column id/name, {L}/{LN} label id/name, {S}/{SN} sprint id/name, {T} token id, {INV} invitation id, {AR} approval request id, {N} notification id, {U} user id, {E} member email, {RUN}/{RCH} agent run/change id, {ROLE} custom agent role id, {SF} saved filter id, {CAT} project category id, {G}/{GH} group id/handle, {AT}/{ATS} attachment id and its link's signed query (for A's prefix). */
+/** Placeholders: {P} project key, {I} issue key, {C} comment id, {COL}/{COLN} column id/name, {L}/{LN} label id/name, {S}/{SN} sprint id/name, {T} token id, {INV} invitation id, {AR} approval request id, {N} notification id, {U} user id, {E} member email, {RUN}/{RCH} agent run/change id, {ROLE} custom agent role id, {SF} saved filter id, {CAT} project category id, {G}/{GH} group id/handle, {WH}/{WD} webhook id and delivery id, {AT}/{ATS} attachment id and its link's signed query (for A's prefix). */
 function isolationRouteCases(): array
 {
     $confirm = ['confirm' => true];
@@ -251,6 +251,15 @@ function isolationRouteCases(): array
         'POST {workspace}/projects/{project}/import/upload' => ['alpha/projects/{P}/import/upload', []],
         'POST {workspace}/projects/{project}/import/preview' => ['alpha/projects/{P}/import/preview', ['mapping' => ['title' => 0]]],
         'POST {workspace}/projects/{project}/import' => ['alpha/projects/{P}/import', ['mapping' => ['title' => 0], 'upload' => str_repeat('0', 64)]],
+        // Spec 7.14: webhooks and their log. B's project, webhook and delivery answer like missing ones, before anything is sent.
+        'GET {workspace}/projects/{project}/webhooks' => ['alpha/projects/{P}/webhooks', []],
+        'POST {workspace}/projects/{project}/webhooks' => ['alpha/projects/{P}/webhooks', ['url' => 'https://hooks.example.com/x', 'events' => ['issue.created']]],
+        'PATCH {workspace}/projects/{project}/webhooks/{webhook}' => ['alpha/projects/{P}/webhooks/{WH}', ['active' => false]],
+        'DELETE {workspace}/projects/{project}/webhooks/{webhook}' => ['alpha/projects/{P}/webhooks/{WH}', []],
+        'POST {workspace}/projects/{project}/webhooks/{webhook}/rotate' => ['alpha/projects/{P}/webhooks/{WH}/rotate', []],
+        'POST {workspace}/projects/{project}/webhooks/{webhook}/test' => ['alpha/projects/{P}/webhooks/{WH}/test', []],
+        'GET {workspace}/projects/{project}/webhooks/{webhook}/deliveries' => ['alpha/projects/{P}/webhooks/{WH}/deliveries', []],
+        'POST {workspace}/projects/{project}/webhooks/{webhook}/deliveries/{delivery}/resend' => ['alpha/projects/{P}/webhooks/{WH}/deliveries/{WD}/resend', []],
         // 5-R18: the project export. B's project answers like a missing one.
         'GET {workspace}/projects/{project}/export.zip' => ['alpha/projects/{P}/export.zip', []],
         'GET {workspace}/settings/projects' => ['alpha/settings/projects', []],
@@ -406,7 +415,7 @@ function isolationToolCases(): array
     ];
 }
 
-const CHILD_PLACEHOLDERS = ['{C}', '{COL}', '{COLN}', '{L}', '{LN}', '{S}', '{SN}', '{T}', '{INV}', '{ST}', '{STN}', '{RCH}', '{CAT}', '{G}', '{GH}'];
+const CHILD_PLACEHOLDERS = ['{C}', '{COL}', '{COLN}', '{L}', '{LN}', '{S}', '{SN}', '{T}', '{INV}', '{ST}', '{STN}', '{RCH}', '{CAT}', '{G}', '{GH}', '{WH}', '{WD}'];
 
 /** @return array<string, array<string, string>> variant name => placeholder values; paired variants must answer alike. */
 function isolationVariants($t): array
@@ -419,6 +428,7 @@ function isolationVariants($t): array
         '{RUN}' => (string) $t->bRun->id, '{RCH}' => (string) $t->bRunChange->id, '{ROLE}' => (string) $t->bRole->id, '{SF}' => (string) $t->bSavedFilter->id, '{CAT}' => (string) $t->bCategory->id,
         '{G}' => (string) $t->bGroup->id, '{GH}' => $t->bGroup->handle,
         '{AT}' => (string) $t->bAttachment->id, '{ATS}' => signedAttachmentQuery($t->bAttachment->id), '{LGS}' => signedLogoQuery(),
+        '{WH}' => (string) $t->bWebhook->id, '{WD}' => $t->bDelivery->id,
     ];
     $missing = [
         '{P}' => 'NOPE', '{I}' => 'NOPE-1', '{C}' => '999999', '{COL}' => '999998', '{COLN}' => 'No such col',
@@ -427,6 +437,7 @@ function isolationVariants($t): array
         '{AR}' => '999992', '{N}' => '999990', '{ST}' => '999991', '{STN}' => 'No such status',
         '{RUN}' => '999989', '{RCH}' => '999988', '{ROLE}' => '999987', '{SF}' => '999986', '{CAT}' => '999985', '{G}' => '999984', '{GH}' => 'nosuch',
         '{AT}' => '999983', '{ATS}' => signedAttachmentQuery(999983), '{LGS}' => signedLogoQuery(),
+        '{WH}' => '999982', '{WD}' => '01ARZ3NDEKTSV4RRFFQ69G5FAV',
     ];
     $inA = ['{P}' => 'WEB', '{I}' => 'WEB-1', '{RUN}' => (string) $t->aRun->id];
 
@@ -498,6 +509,8 @@ function workspaceSnapshot(Workspace $w): string
         DB::table('group_user')->whereIn('group_id', DB::table('groups')->where('workspace_id', $w->id)->select('id'))->orderBy('id')->get(),
         DB::table('group_project')->whereIn('group_id', DB::table('groups')->where('workspace_id', $w->id)->select('id'))->orderBy('id')->get(),
         DB::table('attachments')->where('workspace_id', $w->id)->orderBy('id')->get(),
+        DB::table('webhooks')->whereIn('project_id', $projects)->orderBy('id')->get(),
+        DB::table('webhook_deliveries')->whereIn('webhook_id', DB::table('webhooks')->whereIn('project_id', $projects)->select('id'))->orderBy('id')->get(),
         DB::table('saved_filter_stars')->whereIn('saved_filter_id', DB::table('saved_filters')->where('workspace_id', $w->id)->select('id'))->orderBy('id')->get(),
     ]));
 }
@@ -540,6 +553,9 @@ beforeEach(function () {
     $this->bSavedFilter = SavedFilter::create(['workspace_id' => $this->b->id, 'user_id' => $this->ann->id, 'name' => 'B-SECRET filter', 'filter' => ['type' => ['bug']], 'visibility' => 'private']);
     Storage::fake('attachments');
     $this->bAttachment = app(AttachmentService::class)->store($opsIssue->setRelation('project', $ops), $this->bob, UploadedFile::fake()->createWithContent('b.txt', 'B-SECRET file'), 'B-SECRET.txt');
+    // Spec 7.14: ann is Admin of OPS in B, so only the workspace boundary stops her.
+    $this->bWebhook = makeWebhook($ops, $this->bob, ['url' => 'https://hooks.example.com/B-SECRET'])['webhook'];
+    $this->bDelivery = $this->bWebhook->deliveries()->create(['event' => 'issue.created', 'payload' => ['title' => 'B-SECRET payload'], 'status' => 'failed']);
     $this->bApproval = app(ApprovalService::class)->requestDone($opsIssue->setRelation('project', $ops), $this->ann, $this->annB[0], app(StatusService::class)->resolveFor($ops, 'Done'), 'B-SECRET reason');
 
     // Workspace A: ann's current workspace.

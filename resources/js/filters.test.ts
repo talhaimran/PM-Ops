@@ -75,6 +75,12 @@ test('Add filter offers the fields not yet in use, without Project where the pag
     assert.ok(!names(options).includes('q'));
 });
 
+test('Add filter leaves out the fields a page excludes', () => {
+    const names = addable({}, options, ['watcher', 'project']).map((d) => d.name);
+
+    assert.ok(!names.includes('watcher') && !names.includes('project') && names.includes('assignee'));
+});
+
 test('the query carries the filter and the sort, nothing empty', () => {
     assert.deepEqual(queryFor({ type: ['bug'], created: { from: '-7d' } }, '-updated'), { type: ['bug'], created: { from: '-7d' }, sort: '-updated' });
     assert.deepEqual(queryFor({ q: 'x' }, null), { q: 'x' });

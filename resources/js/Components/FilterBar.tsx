@@ -43,10 +43,10 @@ function useOpenOnce(ref: React.RefObject<HTMLButtonElement | null>, open: boole
     }, []);
 }
 
-function ListValue({ d, value, options, text, open, onSet }: { d: FieldDef; value: string[]; options: FilterOptions; text: string; open: boolean; onSet: (v: FilterValue) => void }) {
+function ListValue({ d, value, options, text, open, onSet, noMe }: { d: FieldDef; value: string[]; options: FilterOptions; text: string; open: boolean; onSet: (v: FilterValue) => void; noMe: boolean }) {
     const button = useRef<HTMLButtonElement>(null);
     useOpenOnce(button, open);
-    const choices = d.choices!(options);
+    const choices = d.choices!(options).filter((c) => !(noMe && c.value === 'me'));
     return (
         <Listbox multiple value={value} onChange={onSet}>
             <ListboxButton ref={button} aria-label={`${d.label}: ${text}`} className={valueButton}>
@@ -148,12 +148,12 @@ function FormValue({ d, value, text, open, onSet }: { d: FieldDef; value: Filter
     );
 }
 
-function Chip({ d, value, options, open, onSet, onRemove }: { d: FieldDef; value: FilterValue | undefined; options: FilterOptions; open: boolean; onSet: (v: FilterValue) => void; onRemove: () => void }) {
+function Chip({ d, value, options, open, onSet, onRemove, noMe = false }: { d: FieldDef; value: FilterValue | undefined; options: FilterOptions; open: boolean; onSet: (v: FilterValue) => void; onRemove: () => void; noMe?: boolean }) {
     const text = value === undefined ? 'Choose…' : chipValue(d, value, options);
     return (
         <span className="inline-flex h-control-h-sm max-w-full items-stretch overflow-hidden rounded-sm border border-line-2 bg-card text-sm font-semibold">
             <span className="flex shrink-0 items-center pe-2 ps-2.5 text-muted">{d.label}</span>
-            {d.kind === 'list' && <ListValue d={d} value={(value as string[]) ?? []} options={options} text={text} open={open} onSet={onSet} />}
+            {d.kind === 'list' && <ListValue d={d} value={(value as string[]) ?? []} options={options} text={text} open={open} onSet={onSet} noMe={noMe} />}
             {d.kind === 'bool' && <BoolValue d={d} value={value as boolean | undefined} text={text} open={open} onSet={onSet} />}
             {(d.kind === 'date' || d.kind === 'estimate' || d.kind === 'keys') && <FormValue d={d} value={value} text={text} open={open} onSet={onSet} />}
             <button
@@ -301,6 +301,7 @@ export default function FilterBar({
     actions,
     saved,
     ai = false,
+    exclude = [],
 }: {
     filter: Filter;
     options: FilterOptions;
@@ -310,6 +311,8 @@ export default function FilterBar({
     actions?: React.ReactNode;
     saved?: { items: SavedFilterItem[]; saveTo: string[] };
     ai?: boolean;
+    /** Fields the page can't use, left out of "Add filter"; `q` also drops the search box and `me` the Me choice (a webhook's filter can't depend on who is looking). */
+    exclude?: string[];
 }) {
     const [search, setSearch] = useState((filter.q as string | undefined) ?? '');
     // The latest filter, so a debounced search never sends an older one.
@@ -331,14 +334,16 @@ export default function FilterBar({
     // A bad value comes back as a validation error on the visit: say so instead of dropping it.
     // Only the filter's own fields: other forms on the page (Save view, bulk edit, new issue) show their own errors.
     const error = Object.entries((usePage().props.errors ?? {}) as Record<string, string>).find(([k]) => ['q', 'sort', ...FIELD_DEFS.map((d) => d.name)].includes(k.split('.')[0]))?.[1];
-    const choose = addable(filter, options).filter((d) => !pending.includes(d.name));
+    const choose = addable(filter, options, exclude).filter((d) => !pending.includes(d.name));
 
     return (
         <div className="flex flex-wrap items-center gap-2">
-            <div className="relative w-full sm:w-52">
-                <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden="true" />
-                <TextInput type="search" aria-label="Filter issues by text" placeholder="Filter issues" maxLength={100} className="w-full !h-control-h ps-9" value={search} onChange={(e) => setSearch(e.target.value)} />
-            </div>
+            {!exclude.includes('q') && (
+                <div className="relative w-full sm:w-52">
+                    <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden="true" />
+                    <TextInput type="search" aria-label="Filter issues by text" placeholder="Filter issues" maxLength={100} className="w-full !h-control-h ps-9" value={search} onChange={(e) => setSearch(e.target.value)} />
+                </div>
+            )}
             {ai && <PlainSearch options={options} onApply={onChange} />}
             {[...active, ...pendingNow].map((name) => {
                 const d = def(name)!;
@@ -348,6 +353,7 @@ export default function FilterBar({
                         d={d}
                         value={filter[name]}
                         options={options}
+                        noMe={exclude.includes('me')}
                         open={pendingNow.includes(name)}
                         onSet={(v) => {
                             setPending((p) => p.filter((n) => n !== name));
