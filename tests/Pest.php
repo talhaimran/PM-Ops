@@ -7,6 +7,7 @@ use App\Jobs\RunAgent;
 use App\Models\Agent;
 use App\Models\AgentRun;
 use App\Models\AiProvider;
+use App\Models\GithubConnection;
 use App\Models\Issue;
 use App\Models\Project;
 use App\Models\User;
@@ -192,6 +193,26 @@ function makeIssue(Project $project, User $reporter, array $data = []): Issue
 function makeWebhook(Project $project, User $admin, array $data = []): array
 {
     return app(WebhookService::class)->create($project, $admin, ['url' => 'https://hooks.example.com/pm', 'events' => Webhook::EVENTS, ...$data]);
+}
+
+/** A GitHub connection on $project made directly (no verify call); its secret is 'gh-secret-{project id}'. */
+function makeGithubConnection(Project $project, string $repo = 'acme/web'): GithubConnection
+{
+    return GithubConnection::create([
+        'project_id' => $project->id, 'repo' => $repo, 'hook_id' => (string) Str::uuid(),
+        'token' => 'github_pat_test_token_'.$project->id, 'webhook_secret' => 'gh-secret-'.$project->id,
+    ]);
+}
+
+/** A GitHub delivery to $connection's URL, signed with its secret (or $secret); $payload gets repository.full_name unless it's a string. */
+function githubPost(GithubConnection $connection, string $event, array|string $payload = [], array $server = [], ?string $secret = null)
+{
+    $raw = is_string($payload) ? $payload : json_encode(['repository' => ['full_name' => $connection->repo], ...$payload]);
+
+    return test()->call('POST', "/github/webhook/{$connection->hook_id}", [], [], [], [
+        'CONTENT_TYPE' => 'application/json', 'HTTP_X_GITHUB_EVENT' => $event, 'HTTP_X_GITHUB_DELIVERY' => (string) Str::uuid(),
+        'HTTP_X_HUB_SIGNATURE_256' => 'sha256='.hash_hmac('sha256', $raw, $secret ?? $connection->webhook_secret), ...$server,
+    ], $raw);
 }
 
 /**

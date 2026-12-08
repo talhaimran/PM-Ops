@@ -6,6 +6,7 @@ use App\Events\AuditRecorded;
 use App\Models\Agent;
 use App\Models\AgentRole;
 use App\Models\AuditLog;
+use App\Models\GithubConnection;
 use App\Models\Group;
 use App\Models\Issue;
 use App\Models\Project;
@@ -106,6 +107,7 @@ class AuditLogger
             $target instanceof Agent => $target->label(),
             // Host and path only: receivers put tokens in the query.
             $target instanceof Webhook => $target->shownUrl(),
+            $target instanceof GithubConnection => $target->repo,
             $target instanceof Status, $target instanceof AgentRole, $target instanceof ProjectCategory, $target instanceof Group => $target->name,
             default => null,
         };

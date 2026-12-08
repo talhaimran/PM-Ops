@@ -146,6 +146,12 @@ class Issue extends Model
         return $this->hasMany(Activity::class);
     }
 
+    /** Spec 7.14: its branches, commits and PRs (DevLink::forIssue groups them). */
+    public function devLinks(): HasMany
+    {
+        return $this->hasMany(DevLink::class);
+    }
+
     /** Issues that block this one (spec 7.5). Deleted ones drop out with the SoftDeletes scope. */
     public function blockers(): BelongsToMany
     {

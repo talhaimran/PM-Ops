@@ -103,6 +103,9 @@ class AppServiceProvider extends ServiceProvider
             ]);
         });
 
+        // 7-R16: 120 GitHub deliveries a minute per connection URL.
+        RateLimiter::for('github-webhook', fn (Request $request) => Limit::perMinute(120)->by('github:'.$request->route('hook_id')));
+
         RateLimiter::for('invites', function (Request $request) {
             $limit = (int) config('pm.invite_rate_limit');
             $message = "Too many invitations: the limit is {$limit} per hour. Try again later.";

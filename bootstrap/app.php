@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\GithubWebhookController;
 use App\Http\Middleware\EndSupportSession;
 use App\Http\Middleware\EnsureWorkspaceWritable;
 use App\Http\Middleware\HandleInertiaRequests;
@@ -25,8 +26,14 @@ return Application::configure(basePath: dirname(__DIR__))
         channels: __DIR__.'/../routes/channels.php',
         health: '/up',
         // 3-R18: the internal admin API; outside the web group, so no session, cookies or CSRF.
-        then: fn () => Route::prefix('internal/v1')->middleware([InternalApiToken::class, 'throttle:300,1', Idempotent::class])
-            ->group(base_path('routes/internal.php')),
+        then: function () {
+            Route::prefix('internal/v1')->middleware([InternalApiToken::class, 'throttle:300,1', Idempotent::class])
+                ->group(base_path('routes/internal.php'));
+            // 7-R16: GitHub's deliveries; outside the web group too (no session, cookies, CSRF or workspace), the hook_id and
+            // the HMAC secret are the credentials.
+            Route::post('github/webhook/{hook_id}', GithubWebhookController::class)->whereUuid('hook_id')
+                ->middleware('throttle:github-webhook')->name('github.webhook');
+        },
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->web(append: [
@@ -51,6 +58,6 @@ return Application::configure(basePath: dirname(__DIR__))
         // The AI key must never come back as old() input after a rejected save (spec 8, A5).
         $exceptions->dontFlash(['api_key']);
         $exceptions->shouldRenderJsonWhen(
-            fn (Request $request) => $request->is('api/*', 'internal/*') || $request->expectsJson(),
+            fn (Request $request) => $request->is('api/*', 'internal/*', 'github/webhook/*') || $request->expectsJson(),
         );
     })->create();
