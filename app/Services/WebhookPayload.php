@@ -50,7 +50,7 @@ class WebhookPayload
             'actor' => self::actor($actor, $data['activity'] ?? null),
         ];
 
-        $payload = self::withoutEmails($payload);
+        $payload = self::withoutEmails($project, $payload);
         // Always a JSON object, even with nothing in it.
         $payload['changes'] = (object) $payload['changes'];
 
@@ -142,20 +142,21 @@ class WebhookPayload
     }
 
     /**
-     * 7-D1: a person's email address anywhere in the payload (an assignee change, an @mention in a description or comment)
-     * becomes their name. shortcut: an address that belongs to nobody here is someone's typed text and stays; scrub it too if receivers ask.
+     * 7-D1: no email address anywhere in the payload. A member of $project's workspace (an assignee change, an @mention)
+     * becomes their name; every other address becomes [email], so nothing about another workspace's people is ever looked up or sent.
      */
-    private static function withoutEmails(array $payload): array
+    private static function withoutEmails(Project $project, array $payload): array
     {
         preg_match_all(self::EMAIL, json_encode($payload), $found);
         $emails = array_values(array_unique(array_map('strtolower', $found[0])));
         if (! $emails) {
             return $payload;
         }
-        $names = User::whereIn('email', $emails)->pluck('name', 'email')->mapWithKeys(fn ($name, $email) => [strtolower($email) => $name]);
+        $names = $project->workspace->allMembers()->whereIn('users.email', $emails)->pluck('users.name', 'users.email')
+            ->mapWithKeys(fn ($name, $email) => [strtolower($email) => $name]);
         array_walk_recursive($payload, function (&$value) use ($names) {
             if (is_string($value)) {
-                $value = preg_replace_callback(self::EMAIL, fn ($m) => $names[strtolower($m[0])] ?? $m[0], $value);
+                $value = preg_replace_callback(self::EMAIL, fn ($m) => $names[strtolower($m[0])] ?? '[email]', $value);
             }
         });
 

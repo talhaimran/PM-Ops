@@ -92,6 +92,19 @@ test('an agent\'s change is flagged with the agent label and the owner\'s name',
     expect(lastPayload('issue.updated')['actor'])->toEqual(['name' => 'Ann Admin', 'via' => 'api', 'agent' => true, 'agent_name' => "Ann's agent"]);
 });
 
+test('an email of a user in another workspace or of nobody is replaced by [email]; a member\'s email becomes their name', function () {
+    $outsider = User::factory()->create(['name' => 'Olive Outsider', 'email' => 'olive@othercorp.com']);
+    makeWorkspace($outsider, 'othercorp');
+    useWorkspace($this->project->workspace, $this->ann);
+
+    app(IssueService::class)->update($this->issue, $this->ann, ['description' => 'Ask olive@othercorp.com, nobody@nowhere.example and @sam@example.com']);
+
+    $p = lastPayload('issue.updated');
+    expect($p['issue']['description'])->toBe('Ask [email], [email] and @Sam Lee')
+        ->and(payloadJson())->not->toContain('othercorp.com')->not->toContain('Olive')->not->toContain('nowhere.example')
+        ->and(payloadJson())->not->toMatch('/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]/');
+});
+
 test('a soft-deleted issue is sent with deleted: true', function () {
     app(IssueService::class)->delete($this->issue, $this->ann);
 

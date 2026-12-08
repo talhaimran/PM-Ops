@@ -25,6 +25,8 @@ return new class extends Migration
             $table->timestamps();
             $table->index(['webhook_id', 'created_at']);
             $table->index(['status', 'attempts', 'updated_at']);
+            // The daily purge filters on created_at alone.
+            $table->index('created_at');
         });
     }
 
