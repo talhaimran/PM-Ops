@@ -17,8 +17,11 @@ class DeliverWebhook implements ShouldBeUnique, ShouldQueue
 {
     use Queueable;
 
-    /** One live job per delivery: the lock is held across release(), so the sweep can't start a second retry chain. */
-    public int $uniqueFor = 1800;
+    /**
+     * One live job per delivery: the lock is held across release() and outlasts the 24-hour retry window (PR 82 review), so
+     * the sweep can't start a second chain even when workers are down. Laravel frees it when the job ends or can't be pushed.
+     */
+    public int $uniqueFor = 90000;
 
     public function __construct(public string $deliveryId) {}
 

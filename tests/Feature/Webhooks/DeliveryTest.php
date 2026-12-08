@@ -161,6 +161,11 @@ test('a row never has two live jobs: the sweep after a queue outage is dropped w
     expect($service->dispatchPending())->toBe(1);
     $this->travel(11)->minutes();
     $service->dispatchPending();
+    // PR 82 review: workers down past the old 30-minute lock, up to the end of the 24-hour window.
+    $this->travel(40)->minutes();
+    expect($service->dispatchPending())->toBe(1);
+    $this->travel(22)->hours();
+    expect($service->dispatchPending())->toBe(1);
 
     expect((new DeliverWebhook($this->delivery->id))->uniqueId())->toBe($this->delivery->id);
     Queue::assertPushed(DeliverWebhook::class, 1); // the one from when the row was made
