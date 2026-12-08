@@ -13,6 +13,7 @@ use App\Models\Project;
 use App\Models\ProjectCategory;
 use App\Models\Status;
 use App\Models\User;
+use App\Models\Version;
 use App\Models\Webhook;
 use App\Models\Workspace;
 use App\Models\WorkspaceInvitation;
@@ -108,7 +109,7 @@ class AuditLogger
             // Host and path only: receivers put tokens in the query.
             $target instanceof Webhook => $target->shownUrl(),
             $target instanceof GithubConnection => $target->repo,
-            $target instanceof Status, $target instanceof AgentRole, $target instanceof ProjectCategory, $target instanceof Group => $target->name,
+            $target instanceof Status, $target instanceof Version, $target instanceof AgentRole, $target instanceof ProjectCategory, $target instanceof Group => $target->name,
             default => null,
         };
     }

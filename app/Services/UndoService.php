@@ -93,6 +93,8 @@ class UndoService
             // The handle: unique in the workspace, where two groups may share a name.
             'group' => $issue->group?->handle,
             'labels' => $issue->labels->pluck('name')->values()->all(),
+            'fix_versions' => $issue->fixVersions->pluck('name')->values()->all(),
+            'affects_versions' => $issue->affectsVersions->pluck('name')->values()->all(),
             'story_points' => $issue->story_points,
             'start_date' => $issue->start_date?->format('Y-m-d'),
             'due_date' => $issue->due_date?->format('Y-m-d'),

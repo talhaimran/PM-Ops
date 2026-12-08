@@ -13,6 +13,7 @@ use App\Http\Controllers\Api\V1\ProjectController;
 use App\Http\Controllers\Api\V1\ProjectMemberController;
 use App\Http\Controllers\Api\V1\SavedFilterController;
 use App\Http\Controllers\Api\V1\SprintController;
+use App\Http\Controllers\Api\V1\VersionController;
 use App\Http\Middleware\EnsureWorkspaceWritable;
 use App\Http\Middleware\Idempotent;
 use App\Http\Middleware\ResolveTokenWorkspace;
@@ -49,6 +50,11 @@ Route::prefix('v1')->middleware(['auth:sanctum', ResolveTokenWorkspace::class, '
     Route::delete('projects/{key}/sprints/{sprint}', [SprintController::class, 'destroy']);
     Route::post('projects/{key}/sprints/{sprint}/start', [SprintController::class, 'start']);
     Route::post('projects/{key}/sprints/{sprint}/complete', [SprintController::class, 'complete']);
+
+    Route::get('projects/{key}/versions', [VersionController::class, 'index']);
+    Route::post('projects/{key}/versions', [VersionController::class, 'store']);
+    Route::get('projects/{key}/versions/{versionRef}', [VersionController::class, 'show']);
+    Route::patch('projects/{key}/versions/{versionRef}', [VersionController::class, 'update']);
 
     Route::get('projects/{key}/issues', [IssueListController::class, 'index']);
     Route::get('projects/{key}/summary', [IssueListController::class, 'summary']);
