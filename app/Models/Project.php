@@ -122,6 +122,11 @@ class Project extends Model
         return $this->hasMany(Webhook::class);
     }
 
+    public function githubConnections(): HasMany
+    {
+        return $this->hasMany(GithubConnection::class);
+    }
+
     public function invitations(): HasMany
     {
         return $this->hasMany(WorkspaceInvitation::class);

@@ -644,7 +644,15 @@ function CommentItem({
 }
 
 // Actions whose stored word doesn't read as a verb (spec 7.8); the rest show as stored ("commented", "linked").
-const ACTION_TEXT: Record<string, string> = { attached: 'attached a file', attachment_deleted: 'deleted a file', attachment_restored: 'restored a file' };
+const ACTION_TEXT: Record<string, string> = {
+    attached: 'attached a file',
+    attachment_deleted: 'deleted a file',
+    attachment_restored: 'restored a file',
+    // Spec 7.14: GitHub's rows, shown as "GitHub" with no avatar.
+    pr_opened: 'opened pull request',
+    pr_merged: 'merged pull request',
+    pr_closed: 'closed pull request',
+};
 
 function ActivityList({ entries }: { entries: ActivityEntry[] }) {
     const show = (v: unknown) => (v === null || v === undefined || v === '' ? 'None' : String(v));
@@ -661,7 +669,7 @@ function ActivityList({ entries }: { entries: ActivityEntry[] }) {
                         {agentActed ? <Avatar agent name={a.agent!.name} size="md" /> : a.user ? <Avatar name={a.user.name} email={a.user.email} size="md" /> : <span className="h-8 w-8 shrink-0 rounded-pill bg-card-2" />}
                         <div className="min-w-0 flex-1">
                             <div className="text-muted">
-                                {agentActed ? <AgentLabel agent={a.agent!} avatar={false} /> : <strong className="font-semibold text-text">{a.user?.name ?? 'Someone'}</strong>} {ACTION_TEXT[a.action] ?? a.action}{' '}
+                                {agentActed ? <AgentLabel agent={a.agent!} avatar={false} /> : <strong className="font-semibold text-text">{a.via === 'github' ? 'GitHub' : (a.user?.name ?? 'Someone')}</strong>} {ACTION_TEXT[a.action] ?? a.action}{' '}
                                 {a.approval_request && a.agent && (
                                     <>
                                         <Avatar agent name={a.agent.name} className="align-middle" />{' '}
@@ -669,7 +677,7 @@ function ActivityList({ entries }: { entries: ActivityEntry[] }) {
                                     </>
                                 )}
                                 <span className="text-xs">{new Date(a.created_at).toLocaleString()}</span>
-                                {a.via !== 'web' && (
+                                {a.via !== 'web' && a.via !== 'github' && (
                                     <span className="ms-2 inline-block rounded-ctl tint-amber px-1 text-2xs font-bold uppercase ">
                                         via {a.via === 'agent_run' ? 'run' : a.via}
                                     </span>
@@ -682,6 +690,9 @@ function ActivityList({ entries }: { entries: ActivityEntry[] }) {
                                         <li key={name} className="break-words">
                                             {name === 'shifted_by' ? (
                                                 <>Dates shifted because {show(c.to)} moved</>
+                                            ) : name === 'pr' ? (
+                                                // "#12 Title" from GitHub, rendered as text.
+                                                <>{show(c.to)}</>
                                             ) : (
                                                 <>
                                                     <span className="font-medium capitalize">{name === 'group' ? 'Team' : name.replace('_', ' ')}</span>: {show(c.from)} → {show(c.to)}

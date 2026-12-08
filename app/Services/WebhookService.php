@@ -214,7 +214,7 @@ class WebhookService
                 isset($changes['status']) => 'issue.moved',
                 default => 'issue.updated',
             },
-            // rejected, attachment_deleted, attachment_restored (and GitHub's pr_* later): nothing.
+            // rejected, attachment_deleted, attachment_restored and GitHub's pr_opened / pr_merged / pr_closed (7-R17): nothing.
             default => null,
         };
         try {

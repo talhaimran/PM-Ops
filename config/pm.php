@@ -63,6 +63,10 @@ return [
     'webhook_failure_limit' => (int) env('PM_WEBHOOK_FAILURE_LIMIT', 10),
     // 7-R12: webhooks one project may have. shortcut: no per-workspace cap, add one with an entitlement if Cloud needs it.
     'webhooks_per_project' => (int) env('PM_WEBHOOKS_PER_PROJECT', 20),
+    // 7-R16: the largest GitHub delivery accepted, in KB (refused before the signature is hashed).
+    'github_max_kb' => (int) env('PM_GITHUB_MAX_KB', 5120),
+    // 7-R17: issue-item links one GitHub delivery may write; the rest are ignored.
+    'github_max_links' => (int) env('PM_GITHUB_MAX_LINKS', 200),
 
     // 3-R11: @mentions one agent may send per hour; over it the text saves, nobody is notified and the response warns.
     'agent_mention_limit' => (int) env('PM_AGENT_MENTION_LIMIT', 20),

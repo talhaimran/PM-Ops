@@ -277,3 +277,14 @@ test('the webhook_disabled inbox item links to the project\'s webhooks page', fu
     $this->project->members()->updateExistingPivot($this->ann->id, ['role' => 'member', 'direct_role' => 'member']);
     $this->actingAs($this->ann)->post(w("/notifications/{$item->id}/read"), ['open' => true])->assertRedirect(w('/notifications'));
 });
+
+/** Step 7 PR 3 scan, F1: the page that shows a new secret keeps it out of plain-text browser history. */
+test('the webhooks page encrypts its browser history after create and rotate', function () {
+    $this->actingAs($this->ann)->post($this->base, ['url' => 'https://hooks.example.com/x', 'events' => ['issue.created']]);
+    $page = $this->get($this->base)->viewData('page');
+    expect($page['encryptHistory'])->toBeTrue()
+        ->and($page['props']['flash']['secret']['value'] ?? '')->toStartWith('whsec_');
+
+    $this->post("{$this->base}/".Webhook::sole()->id.'/rotate');
+    expect($this->get($this->base)->viewData('page')['encryptHistory'])->toBeTrue();
+});

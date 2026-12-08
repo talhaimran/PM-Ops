@@ -353,6 +353,8 @@ function isolationExemptRoutes(): array
         ])->mapWithKeys(fn ($r) => [$r => 'internal admin API, service token only (below)'])->all(),
         // 3-R19: addressed by a one-time token; the session it opens stays in its own workspace (below, SupportSessionTest).
         'GET support/{token}' => 'one-time support-session URL; stays in its workspace (below)',
+        // 7-R16: addressed by the connection's hook_id and signed with its secret; links only that project's issues (below, GithubInboundTest).
+        'POST github/webhook/{hook_id}' => "GitHub inbound, the connection's hook_id and secret only (below)",
     ];
 }
 
@@ -930,4 +932,18 @@ test('spec 7.8: an upload from A to B\'s issue answers like a missing issue and 
     $html = $this->actingAs($this->ann)->get('/alpha/issues/WEB-1')->assertOk()->viewData('page')['props']['issue']['description_html'];
     expect($html)->toContain('Attachment unavailable')->not->toContain('signature=');
     expect(workspaceSnapshot($this->b))->toBe($this->bBefore);
+});
+
+test('spec 7.14: B\'s GitHub hook_id and secret never link A\'s issues, even naming A\'s project key', function () {
+    $bWeb = Project::where('workspace_id', $this->b->id)->where('key', 'WEB')->sole();
+    $bHook = makeGithubConnection($bWeb, 'acme/web');
+    $aWeb = Project::where('workspace_id', $this->a->id)->where('key', 'WEB')->sole();
+    $aHook = makeGithubConnection($aWeb, 'acme/web');
+    $push = ['ref' => 'refs/heads/main', 'commits' => [['id' => sha1('x'), 'message' => 'WEB-1', 'timestamp' => '2026-12-08T10:00:00Z']]];
+
+    // A's URL signed with B's secret, and B's URL with B's secret: neither reaches A's WEB-1.
+    githubPost($aHook, 'push', $push, secret: $bHook->webhook_secret)->assertStatus(401);
+    githubPost($bHook, 'push', $push)->assertOk();
+    expect(DB::table('dev_links')->whereIn('issue_id', Issue::where('project_id', $aWeb->id)->select('id'))->count())->toBe(0)
+        ->and(DB::table('dev_links')->pluck('issue_id')->all())->toBe(Issue::where('project_id', $bWeb->id)->pluck('id')->all());
 });

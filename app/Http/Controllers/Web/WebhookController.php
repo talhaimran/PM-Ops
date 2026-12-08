@@ -30,6 +30,8 @@ class WebhookController extends Controller
     public function index(Request $request, Project $project): Response
     {
         Gate::authorize('manage', $project);
+        // A new secret arrives here in flash props; keep it out of plain-text browser history (PR 3 scan F1).
+        Inertia::encryptHistory();
         $hooks = $project->webhooks()->orderBy('id')->get();
         // 7-R9: "Secret set · rotated 3 Dec" comes from the audit row; the secret itself never leaves WebhookService.
         $rotated = AuditLog::where('workspace_id', $project->workspace_id)->where('action', 'webhook.secret_rotated')->whereIn('target_id', $hooks->pluck('id'))

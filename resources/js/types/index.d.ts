@@ -223,7 +223,7 @@ export interface ActivityEntry {
     approval_request?: { id: number; to: string };
     user: UserSummary | null;
     agent?: AgentRef | null;
-    via: 'web' | 'api' | 'mcp' | 'agent_run';
+    via: 'web' | 'api' | 'mcp' | 'agent_run' | 'github';
     token_name: string | null;
     created_at: string;
 }
