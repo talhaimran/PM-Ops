@@ -35,11 +35,6 @@ class Version extends Model
         return $this->belongsToMany(Issue::class, 'issue_fix_versions');
     }
 
-    public function affectedIssues(): BelongsToMany
-    {
-        return $this->belongsToMany(Issue::class, 'issue_affects_versions');
-    }
-
     /** Not archived, unreleased first. */
     public function scopeUsable(Builder $query): void
     {

@@ -10,7 +10,7 @@ class UpdateVersionRequest extends StoreVersionRequest
     public function rules(): array
     {
         // status: archive or restore, or unrelease; VersionService refuses released (only the Release action sets it).
-        return [...parent::rules(), 'name' => ['sometimes', 'required', 'string', 'max:60', 'not_regex:/,/'], 'status' => ['sometimes', Rule::enum(VersionStatus::class)]];
+        return [...parent::rules(), 'name' => ['sometimes', 'required', 'string', 'max:60', 'not_regex:/[,\/]/'], 'status' => ['sometimes', Rule::enum(VersionStatus::class)]];
     }
 
     public function messages(): array

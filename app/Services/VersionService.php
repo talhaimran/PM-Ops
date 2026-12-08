@@ -66,6 +66,10 @@ class VersionService
             $version->update([...$fields, ...$status]);
             $after = $this->shape($version);
             $changes = collect($before)->map(fn ($from, $field) => ['from' => $from, 'to' => $after[$field]])->filter(fn ($c) => $c['from'] !== $c['to']);
+            if ($changes->pull('description')) {
+                // Long and kept forever in the append-only log: only that it changed.
+                $descriptionChanged = true;
+            }
             $moved = $changes->pull('status');
             // Archive and restore have their own rows; an unrelease is an ordinary status change in `updated`.
             $own = $moved && ($moved['to'] === VersionStatus::Archived->value || $moved['from'] === VersionStatus::Archived->value);
@@ -73,8 +77,8 @@ class VersionService
                 $changes->put('status', $moved);
             }
             $meta = ['project' => $project->key, 'name' => $version->name];
-            if ($changes->isNotEmpty()) {
-                $this->audit->log('version.updated', $version, [...$meta, 'changes' => $changes->all()], null, $actor);
+            if ($changes->isNotEmpty() || isset($descriptionChanged)) {
+                $this->audit->log('version.updated', $version, [...$meta, 'changes' => [...$changes->all(), ...(isset($descriptionChanged) ? ['description_changed' => true] : [])]], null, $actor);
             }
             if ($own) {
                 $this->audit->log($moved['to'] === VersionStatus::Archived->value ? 'version.archived' : 'version.restored', $version, $meta, null, $actor);
@@ -88,8 +92,7 @@ class VersionService
     public function resolve(Project $project, string|int $ref, bool $usable = false): Version
     {
         $ref = trim((string) $ref);
-        $version = $project->versions()->where('name', $ref)->first()
-            ?? (ctype_digit($ref) ? $project->versions()->whereKey((int) $ref)->first() : null);
+        $version = $this->find($project, $ref);
 
         if (! $version) {
             throw ValidationException::withMessages([
@@ -112,10 +115,9 @@ class VersionService
      */
     public function resolveIds(Project $project, array $names, ?Issue $issue, bool $restoring, string $field = 'fix_versions'): array
     {
-        $versions = $project->versions()->get(['id', 'name', 'status']);
-        $byName = $versions->keyBy(fn ($v) => Str::lower($v->name));
         $names = array_map(fn ($n) => trim((string) $n), array_values($names));
-        $found = array_map(fn ($n) => $byName->get(Str::lower($n)) ?? (ctype_digit($n) ? $versions->firstWhere('id', (int) $n) : null), $names);
+        // shortcut: one lookup per name (at most 20 an issue), so names match as resolve() and ensureUnique() do; batch them if bulk edits get slow.
+        $found = array_map(fn ($n) => $this->find($project, $n), $names);
 
         if ($missing = array_keys(array_filter($found, fn ($v) => ! $v))) {
             throw ValidationException::withMessages([$field => 'Unknown versions: '.implode(', ', array_map(fn ($i) => $names[$i], $missing))."; versions in {$project->key}: {$this->names($project)}."]);
@@ -146,6 +148,13 @@ class VersionService
             'fixIssues as issues_open' => fn ($q) => $q->open(),
             'fixIssues as issues_resolved' => fn ($q) => $q->whereNotNull('resolution'),
         ]);
+    }
+
+    /** By name through the column's collation (so "resume" finds "Résumé"), else by id: a version named "12" wins over id 12. */
+    private function find(Project $project, string $ref): ?Version
+    {
+        return $project->versions()->where('name', $ref)->first()
+            ?? (ctype_digit($ref) ? $project->versions()->whereKey((int) $ref)->first() : null);
     }
 
     /** The project's non-archived names, unreleased first. */
@@ -200,6 +209,9 @@ class VersionService
         }
         if (str_contains($name, ',')) {
             throw ValidationException::withMessages(['name' => "A version name can't contain a comma."]);
+        }
+        if (str_contains($name, '/')) {
+            throw ValidationException::withMessages(['name' => "A version name can't contain a slash: it would break the version's address in REST paths."]);
         }
 
         return $name;

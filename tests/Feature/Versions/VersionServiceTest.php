@@ -28,7 +28,8 @@ test('names are unique per project in any case, and never hold a comma', functio
     $this->svc->create($this->ops, $this->ann, ['name' => 'Beta']);
 
     expect(fn () => $this->svc->create($this->project, $this->ann, ['name' => ' beta']))->toThrow(ValidationException::class, 'already has a version')
-        ->and(fn () => $this->svc->create($this->project, $this->ann, ['name' => '1,0']))->toThrow(ValidationException::class, 'comma');
+        ->and(fn () => $this->svc->create($this->project, $this->ann, ['name' => '1,0']))->toThrow(ValidationException::class, 'comma')
+        ->and(fn () => $this->svc->create($this->project, $this->ann, ['name' => '1/2']))->toThrow(ValidationException::class, 'slash');
 });
 
 test('the release date can not be before the start date', function () {
@@ -107,4 +108,13 @@ test('usable puts unreleased first and leaves archived out', function () {
     $this->svc->update($c, $this->ann, ['status' => 'archived']);
 
     expect($this->project->versions()->usable()->pluck('name')->all())->toBe(['b', 'a']);
+});
+
+test('the audit row keeps a flag for a changed description, never the text', function () {
+    $v = $this->svc->create($this->project, $this->ann, ['name' => '1.0', 'description' => 'old text']);
+    $this->svc->update($v, $this->ann, ['description' => 'new text', 'name' => '1.1']);
+
+    $meta = AuditLog::where('action', 'version.updated')->sole()->metadata;
+    expect($meta['changes'])->toEqual(['name' => ['from' => '1.0', 'to' => '1.1'], 'description_changed' => true])
+        ->and(json_encode($meta))->not->toContain('old text')->not->toContain('new text');
 });

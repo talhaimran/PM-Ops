@@ -2,6 +2,8 @@
 
 use App\Http\Resources\IssueResource;
 use App\Mcp\Servers\PmServer;
+use App\Mcp\Tools\BulkCreateIssues;
+use App\Mcp\Tools\BulkUpdateIssues;
 use App\Mcp\Tools\CreateIssue;
 use App\Mcp\Tools\UpdateIssue;
 use App\Models\Activity;
@@ -89,7 +91,7 @@ test('REST and MCP take the keys and IssueResource lists names', function () {
     $this->patchJson('/api/v1/issues/WEB-1', ['version' => 2, 'fix_versions' => ['9.9']])->assertUnprocessable()->assertJsonValidationErrors('fix_versions');
     $this->patchJson('/api/v1/issues/WEB-1', ['version' => 2, 'fix_versions' => array_fill(0, 21, '1.0')])->assertUnprocessable()->assertJsonValidationErrors('fix_versions');
     $this->getJson('/api/v1/issues/WEB-1')->assertJsonPath('data.fix_versions', ['2.0'])->assertJsonPath('data.version', 2);
-    $this->patchJson('/api/v1/issues/bulk', ['updates' => [['key' => 'WEB-1', 'version' => 2, 'affects_versions' => ['1.0']]]])->assertOk();
+    $this->patchJson('/api/v1/issues/bulk', ['updates' => [['key' => 'WEB-1', 'version' => 2, 'affects_versions' => ['1.0']]]])->assertOk()->assertJsonPath('data.0.affects_versions', ['1.0']);
 
     PmServer::tool(CreateIssue::class, ['project' => 'WEB', 'title' => 'm', 'fix_versions' => ['1.1']])->assertOk()->assertSee('"fix_versions":["1.1"]');
     PmServer::tool(UpdateIssue::class, ['issue' => 'WEB-2', 'version' => 1, 'affects_versions' => ['2.0']])->assertOk()->assertSee('"affects_versions":["2.0"]');
@@ -128,4 +130,58 @@ test('the webhook issue payload carries both name lists', function () {
 
     $payload = WebhookDelivery::where('event', 'issue.created')->sole()->payload;
     expect($payload['issue']['fix_versions'])->toBe(['1.0'])->and($payload['issue']['affects_versions'])->toBe(['1.1']);
+});
+
+test('bulk REST and MCP store the lists; another project\'s version name or id refuses the batch and writes nothing', function () {
+    apiAs($this->ann);
+    $theirs = Version::where('name', '9.9')->sole();
+
+    $this->postJson('/api/v1/projects/WEB/issues/bulk', ['issues' => [['title' => 'a', 'fix_versions' => ['1.0']], ['title' => 'b', 'affects_versions' => ['1.1', '2.0']]]])
+        ->assertCreated()->assertJsonPath('data.0.fix_versions', ['1.0'])->assertJsonPath('data.1.affects_versions', ['1.1', '2.0']);
+    expect(Issue::where('title', 'b')->sole()->affectsVersions()->pluck('name')->all())->toBe(['1.1', '2.0']);
+
+    foreach (['9.9', (string) $theirs->id] as $ref) {
+        $this->postJson('/api/v1/projects/WEB/issues/bulk', ['issues' => [['title' => 'c', 'fix_versions' => ['1.0']], ['title' => 'd', 'fix_versions' => [$ref]]]])->assertUnprocessable();
+        $this->patchJson('/api/v1/issues/bulk', ['updates' => [['key' => 'WEB-1', 'version' => 1, 'fix_versions' => ['2.0']], ['key' => 'WEB-2', 'version' => 1, 'affects_versions' => [$ref]]]])->assertUnprocessable();
+        $this->patchJson('/api/v1/issues/WEB-1', ['version' => 1, 'fix_versions' => [$ref]])->assertUnprocessable();
+    }
+    expect(Issue::whereIn('title', ['c', 'd'])->count())->toBe(0)->and(Issue::where('title', 'a')->sole()->fixVersions()->pluck('name')->all())->toBe(['1.0']);
+
+    PmServer::tool(BulkCreateIssues::class, ['project' => 'WEB', 'issues' => [['title' => 'm', 'fix_versions' => ['2.0']]]])->assertOk();
+    expect(Issue::where('title', 'm')->sole()->fixVersions()->pluck('name')->all())->toBe(['2.0']);
+    $m = Issue::where('title', 'm')->sole();
+    PmServer::tool(BulkUpdateIssues::class, ['updates' => [['key' => $m->key, 'version' => $m->version, 'affects_versions' => ['1.1']]]])->assertOk();
+    expect($m->affectsVersions()->pluck('name')->all())->toBe(['1.1']);
+    PmServer::tool(BulkUpdateIssues::class, ['updates' => [['key' => $m->key, 'version' => $m->fresh()->version, 'affects_versions' => ['9.9']]]])->assertHasErrors();
+    expect($m->affectsVersions()->pluck('name')->all())->toBe(['1.1']);
+});
+
+test('a save with fix_versions, and a create, lock the project row before the issue row', function () {
+    $issue = makeIssue($this->project, $this->ann);
+    $order = function (Closure $run) {
+        $locks = [];
+        DB::listen(function ($q) use (&$locks) {
+            if (preg_match('/^select .* from `(projects|issues)` .*for update/i', $q->sql, $m)) {
+                $locks[] = $m[1];
+            }
+        });
+        $run();
+
+        return $locks;
+    };
+
+    $locks = $order(fn () => $this->issues->update($issue, $this->ann, ['version' => 1, 'affects_versions' => ['1.0']]));
+    expect(array_search('projects', $locks))->not->toBeFalse()->and(array_search('projects', $locks))->toBeLessThan(array_search('issues', $locks));
+    $locks = $order(fn () => $this->issues->create($this->project, $this->ann, ['title' => 'n', 'fix_versions' => ['1.0']]));
+    expect($locks[0])->toBe('projects');
+});
+
+test('names match through the column collation everywhere, and a version named like an id is found by name', function () {
+    $this->svc->create($this->project, $this->ann, ['name' => 'Résumé']);
+    $num = $this->svc->create($this->project, $this->ann, ['name' => (string) ($this->v10->id)]);
+
+    $issue = $this->issues->create($this->project, $this->ann, ['title' => 'x', 'fix_versions' => ['resume', (string) $this->v10->id]]);
+    expect($issue->fixVersions()->pluck('name')->all())->toEqualCanonicalizing(['Résumé', (string) $this->v10->id]);
+    expect($this->svc->resolve($this->project, (string) $this->v10->id)->is($num))->toBeTrue()
+        ->and($this->svc->resolve($this->project, 'resume')->name)->toBe('Résumé');
 });
