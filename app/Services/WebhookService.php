@@ -13,6 +13,8 @@ use App\Models\User;
 use App\Models\Webhook;
 use App\Models\WebhookDelivery;
 use App\Models\Workspace;
+use Illuminate\Database\DeadlockException;
+use Illuminate\Database\DetectsConcurrencyErrors;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -25,6 +27,8 @@ use Throwable;
  */
 class WebhookService
 {
+    use DetectsConcurrencyErrors;
+
     /** 7-R8: filter fields that depend on who is looking, so a webhook can't use them. */
     public const VIEWER_FIELDS = ['watching', 'watcher', 'mentioned', 'changed_by_agent', 'by_agent', 'q'];
 
@@ -74,6 +78,9 @@ class WebhookService
         $audited = fn (Webhook $w) => ['url' => $w->shownUrl(), 'events' => $w->events, 'filter' => $w->filter, 'filter_name' => $w->filter_name, 'active' => $w->active];
 
         return DB::transaction(function () use ($webhook, $user, $attributes, $audited, $workspace) {
+            // Workspace row first, then the webhook row: the order a change takes them in (its audit or entitlement lock, then
+            // the delivery insert's share lock on the webhook), so the two can't deadlock.
+            Workspace::whereKey($webhook->project->workspace_id)->lockForUpdate()->first();
             $before = $audited($webhook);
             $webhook->update([...$attributes, 'created_by' => $user->id]);
             $after = $audited($webhook);
@@ -92,6 +99,9 @@ class WebhookService
     public function delete(Webhook $webhook, User $user): void
     {
         DB::transaction(function () use ($webhook, $user) {
+            // Workspace row first, then the webhook row: the order a change takes them in (its audit or entitlement lock, then
+            // the delivery insert's share lock on the webhook), so the two can't deadlock.
+            Workspace::whereKey($webhook->project->workspace_id)->lockForUpdate()->first();
             $this->audit->log('webhook.deleted', $webhook, ['project' => $webhook->project->key, 'url' => $webhook->shownUrl()], $webhook->project->workspace, $user);
             $webhook->delete();
         });
@@ -102,6 +112,9 @@ class WebhookService
     {
         $secret = self::newSecret();
         DB::transaction(function () use ($webhook, $user, $secret) {
+            // Workspace row first, then the webhook row: the order a change takes them in (its audit or entitlement lock, then
+            // the delivery insert's share lock on the webhook), so the two can't deadlock.
+            Workspace::whereKey($webhook->project->workspace_id)->lockForUpdate()->first();
             $webhook->update(['secret' => $secret]);
             $this->audit->log('webhook.secret_rotated', $webhook, ['project' => $webhook->project->key, 'url' => $webhook->shownUrl()], $webhook->project->workspace, $user);
         });
@@ -141,7 +154,8 @@ class WebhookService
      * the caller's transaction (a rollback removes them with the change; a commit can't lose them), each queued with its id only
      * after that transaction commits (a lost dispatch is picked up by dispatchPending()). Nothing on a suspended or archived
      * workspace or without the webhooks entitlement. A failure is reported and rolled back to its savepoint, never an error
-     * for the person who made the change.
+     * for the person who made the change; except a deadlock or lost lock, which has already rolled back the caller's whole
+     * transaction in MySQL, so it is rethrown and the change fails cleanly (the client can retry).
      * shortcut: one row per issue per webhook, a 1,000-issue bulk edit queues 1,000 sends; batch if receivers complain.
      *
      * @param  array{issue?: Issue, comment?: Comment, sprint?: Sprint, changes?: array, activity?: Activity}  $data
@@ -152,8 +166,29 @@ class WebhookService
             // A savepoint inside the caller's transaction: a failure here undoes only these rows and their dispatches.
             DB::transaction(fn () => $this->queue($project, $event, $data, $actor));
         } catch (Throwable $e) {
-            report($e);
+            $this->reportUnlessConcurrency($e);
         }
+    }
+
+    /** Swallow and report a webhook failure, but never a deadlock: the change it ran in is gone, so the caller must fail too. */
+    private function reportUnlessConcurrency(Throwable $e): void
+    {
+        if ($e instanceof DeadlockException || $this->causedByConcurrencyError($e)) {
+            throw $e;
+        }
+        report($e);
+    }
+
+    /** After commit: a failure here (a queue outage, a notice) is reported, never a 500 for a change that committed. */
+    private static function afterCommit(\Closure $work): void
+    {
+        DB::afterCommit(function () use ($work) {
+            try {
+                $work();
+            } catch (Throwable $e) {
+                report($e);
+            }
+        });
     }
 
     /**
@@ -189,7 +224,7 @@ class WebhookService
             $comment = $event === 'comment.added' && isset($changes['comment_id']) ? Comment::find($changes['comment_id']) : null;
             $this->emit(Project::findOrFail($issue->project_id), $event, ['issue' => $issue, 'comment' => $comment, 'changes' => $changes, 'activity' => $activity], $actor);
         } catch (Throwable $e) {
-            report($e);
+            $this->reportUnlessConcurrency($e);
         }
     }
 
@@ -212,7 +247,8 @@ class WebhookService
         $payload = WebhookPayload::build($project, $event, $data, $actor);
         foreach ($hooks as $webhook) {
             $id = $webhook->deliveries()->create(['event' => $event, 'payload' => $payload])->id;
-            DB::afterCommit(fn () => DeliverWebhook::dispatch($id));
+            // A lost dispatch leaves the row pending for dispatchPending().
+            self::afterCommit(fn () => DeliverWebhook::dispatch($id));
         }
     }
 
@@ -235,7 +271,7 @@ class WebhookService
                 // Skipped now; turned off after the change commits. Its audit and inbox rows lock the workspace row, which
                 // mustn't be taken inside a transaction that already holds the issue (CLAUDE.md lock order). disable() is
                 // a conditional update, so several events in one change still turn it off (and notify) once.
-                DB::afterCommit(fn () => $this->disable($webhook, 'filter_owner_left'));
+                self::afterCommit(fn () => $this->disable($webhook, 'filter_owner_left'));
 
                 return false;
             }

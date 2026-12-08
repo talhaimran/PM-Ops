@@ -18,7 +18,9 @@ use App\Services\IssueService;
 use App\Services\LinkService;
 use App\Services\MembershipService;
 use App\Services\SprintService;
+use Illuminate\Database\DeadlockException;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Queue;
@@ -238,6 +240,27 @@ test('a project without webhooks costs one webhook query per activity', function
 
     $webhookQueries = collect(DB::getQueryLog())->filter(fn ($q) => str_contains($q['query'], 'webhook'));
     expect($webhookQueries)->toHaveCount(1);
+});
+
+test('a deadlock in the webhook part is not swallowed: it reaches the caller so the change fails cleanly', function () {
+    makeWebhook($this->project, $this->ann, ['events' => ['issue.updated'], 'filter' => ['type' => 'bug']]);
+    $this->mock(FilterService::class, fn ($m) => $m->shouldReceive('apply')->andThrow(new DeadlockException('Deadlock found when trying to get lock; try restarting transaction')));
+    Exceptions::fake();
+
+    expect(fn () => DB::transaction(fn () => app(IssueService::class)->update($this->issue, $this->ann, ['title' => 'Lost'])))
+        ->toThrow(DeadlockException::class);
+    Exceptions::assertNotReported(DeadlockException::class);
+});
+
+test('a failed dispatch after commit is reported, the change still returns and the row stays pending for the sweep', function () {
+    Bus::shouldReceive('dispatch')->andThrow(new RuntimeException('queue down'));
+    Exceptions::fake();
+
+    $issue = app(IssueService::class)->update($this->issue, $this->ann, ['title' => 'Committed']);
+
+    expect($issue->title)->toBe('Committed')->and($this->issue->fresh()->title)->toBe('Committed')
+        ->and(WebhookDelivery::where('event', 'issue.updated')->sole()->status)->toBe('pending');
+    Exceptions::assertReported(fn (RuntimeException $e) => $e->getMessage() === 'queue down');
 });
 
 test('a filter owner who left: inside the transaction the webhook is only skipped; it is turned off once after commit, not on rollback', function () {

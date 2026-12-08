@@ -111,6 +111,23 @@ test('update audits before and after, takes the saver as created_by, and turning
         ->and($log->metadata['after'])->toMatchArray(['url' => 'https://other.example.com/in', 'events' => ['issue.created', 'issue.moved'], 'active' => true]);
 });
 
+test('update, rotate and delete lock the workspace row before the webhook row (workspace, then webhook) and still audit', function (string $call, string $action) {
+    ['webhook' => $hook] = makeWebhook($this->project, $this->ann);
+    DB::enableQueryLog();
+
+    match ($call) {
+        'update' => $this->hooks->update($hook, $this->ann, ['url' => 'https://other.example.com/in']),
+        'rotate' => $this->hooks->rotateSecret($hook, $this->ann),
+        'delete' => $this->hooks->delete($hook, $this->ann),
+    };
+
+    $queries = collect(DB::getQueryLog())->pluck('query')->values();
+    $workspaceLock = $queries->search(fn ($q) => str_contains($q, 'from `workspaces`') && str_contains($q, 'for update'));
+    $webhookWrite = $queries->search(fn ($q) => preg_match('/^(update|delete from) `webhooks`/', $q));
+    expect($workspaceLock)->not->toBeFalse()->and($webhookWrite)->not->toBeFalse()->and($workspaceLock)->toBeLessThan($webhookWrite)
+        ->and(AuditLog::where('action', $action)->count())->toBe(1);
+})->with([['update', 'webhook.updated'], ['rotate', 'webhook.secret_rotated'], ['delete', 'webhook.deleted']]);
+
 test('update and enable are refused on Free', function () {
     ['webhook' => $hook] = makeWebhook($this->project, $this->ann);
     app(Entitlements::class)->set($this->ws, Entitlement::Webhooks, false, 'plan');
