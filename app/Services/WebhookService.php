@@ -137,22 +137,60 @@ class WebhookService
     }
 
     /**
-     * 7-R5: after commit, one outbox row per active webhook on $project subscribed to $event whose filter matches, each queued
-     * with its id only. Nothing on a suspended or archived workspace or without the webhooks entitlement. A failure is reported,
-     * never an error for the person who made the change.
+     * 7-R5 (PR 78 review): one outbox row per active webhook on $project subscribed to $event whose filter matches, written in
+     * the caller's transaction (a rollback removes them with the change; a commit can't lose them), each queued with its id only
+     * after that transaction commits (a lost dispatch is picked up by dispatchPending()). Nothing on a suspended or archived
+     * workspace or without the webhooks entitlement. A failure is reported and rolled back to its savepoint, never an error
+     * for the person who made the change.
      * shortcut: one row per issue per webhook, a 1,000-issue bulk edit queues 1,000 sends; batch if receivers complain.
      *
      * @param  array{issue?: Issue, comment?: Comment, sprint?: Sprint, changes?: array, activity?: Activity}  $data
      */
     public function emit(Project $project, string $event, array $data, ?User $actor): void
     {
-        DB::afterCommit(function () use ($project, $event, $data, $actor) {
-            try {
-                $this->queue($project, $event, $data, $actor);
-            } catch (Throwable $e) {
-                report($e);
+        try {
+            // A savepoint inside the caller's transaction: a failure here undoes only these rows and their dispatches.
+            DB::transaction(fn () => $this->queue($project, $event, $data, $actor));
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    /**
+     * 7-R4: the event one issue activity row is (called by ActivityLogger::log, in the change's transaction). One query when
+     * the project has no active webhook. Comment edits and deletes and sprint start/complete have no activity row; their
+     * services call emit() themselves.
+     */
+    public function fromActivity(Activity $activity, Issue $issue, ?User $actor): void
+    {
+        $changes = $activity->changes ?? [];
+        $event = match ($activity->action) {
+            'created' => 'issue.created',
+            'deleted' => 'issue.deleted',
+            'restored' => 'issue.restored',
+            'reopened' => 'issue.reopened',
+            'commented' => 'comment.added',
+            'linked' => 'link.added',
+            'unlinked' => 'link.removed',
+            'attached' => 'attachment.added',
+            // An Undo, an overwrite and an approved request are edits too.
+            'updated', 'undid', 'overwrote', 'approved' => match (true) {
+                isset($changes['resolution']['to']) => 'issue.resolved',
+                isset($changes['status']) => 'issue.moved',
+                default => 'issue.updated',
+            },
+            // rejected, attachment_deleted, attachment_restored (and GitHub's pr_* later): nothing.
+            default => null,
+        };
+        try {
+            if (! $event || ! Webhook::where('project_id', $issue->project_id)->where('active', true)->exists()) {
+                return;
             }
-        });
+            $comment = $event === 'comment.added' && isset($changes['comment_id']) ? Comment::find($changes['comment_id']) : null;
+            $this->emit(Project::findOrFail($issue->project_id), $event, ['issue' => $issue, 'comment' => $comment, 'changes' => $changes, 'activity' => $activity], $actor);
+        } catch (Throwable $e) {
+            report($e);
+        }
     }
 
     private function queue(Project $project, string $event, array $data, ?User $actor): void
@@ -173,7 +211,8 @@ class WebhookService
         }
         $payload = WebhookPayload::build($project, $event, $data, $actor);
         foreach ($hooks as $webhook) {
-            DeliverWebhook::dispatch($webhook->deliveries()->create(['event' => $event, 'payload' => $payload])->id);
+            $id = $webhook->deliveries()->create(['event' => $event, 'payload' => $payload])->id;
+            DB::afterCommit(fn () => DeliverWebhook::dispatch($id));
         }
     }
 

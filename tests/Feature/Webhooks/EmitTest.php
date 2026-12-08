@@ -13,12 +13,14 @@ use App\Services\AttachmentService;
 use App\Services\BoardService;
 use App\Services\CommentService;
 use App\Services\Entitlements;
+use App\Services\FilterService;
 use App\Services\IssueService;
 use App\Services\LinkService;
 use App\Services\MembershipService;
 use App\Services\SprintService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Queue;
 
 // Spec 7.14 (7-R4, 7-R5, 7-R8): one activity row (or service call) is one event, one outbox row per matching active webhook.
@@ -169,4 +171,71 @@ test('when the filter\'s owner can no longer see the project the webhook turns o
         ->and(AuditLog::where('action', 'webhook.disabled')->sole()->metadata)->toMatchArray(['reason' => 'filter_owner_left', 'url_host' => 'hooks.example.com']);
     $notes = InboxItem::where('event', 'webhook_disabled')->get();
     expect($notes)->toHaveCount(1)->and($notes[0]->user_id)->toBe($this->ann->id)->and($notes[0]->issue_id)->toBeNull();
+});
+
+test('outbox rows are written in the change\'s transaction; the job is queued only after it commits (PR 78 review)', function () {
+    DB::transaction(function () {
+        app(IssueService::class)->update($this->issue, $this->ann, ['title' => 'Inside']);
+        app(CommentService::class)->add($this->issue, $this->ann, 'Inside too');
+
+        expect(sent($this->all))->toBe(['issue.updated', 'comment.added']);
+        Queue::assertNothingPushed();
+    });
+
+    Queue::assertPushed(DeliverWebhook::class, 3);
+});
+
+test('comment edit and delete, sprint start and complete also write their rows inside the transaction', function () {
+    $comment = app(CommentService::class)->add($this->issue, $this->ann, 'Hello');
+    $sprints = app(SprintService::class);
+    $sprint = $sprints->create($this->project, ['name' => 'S1']);
+    Queue::fake();
+
+    DB::transaction(function () use ($comment, $sprints, $sprint) {
+        app(CommentService::class)->update($comment, 'Edited', 1, $this->ann);
+        app(CommentService::class)->delete(Comment::find($comment->id), $this->ann);
+        $sprints->start($sprint, [], $this->ann);
+        $sprints->complete($sprint->fresh(), $this->ann, 'backlog');
+
+        expect(WebhookDelivery::where('webhook_id', $this->all->id)->whereIn('event', ['comment.edited', 'comment.deleted', 'sprint.started', 'sprint.completed'])->count())->toBe(4);
+        Queue::assertNothingPushed();
+    });
+
+    Queue::assertPushed(DeliverWebhook::class, 4);
+});
+
+test('a rolled-back change leaves no outbox row and queues nothing', function () {
+    try {
+        DB::transaction(function () {
+            app(IssueService::class)->update($this->issue, $this->ann, ['title' => 'Gone']);
+            expect(WebhookDelivery::count())->toBe(1);
+            throw new RuntimeException('rolled back');
+        });
+    } catch (RuntimeException) {
+    }
+
+    expect(WebhookDelivery::count())->toBe(0)->and($this->issue->fresh()->title)->toBe('First');
+    Queue::assertNothingPushed();
+});
+
+test('a failure in the webhook code is reported and never undoes the person\'s change', function () {
+    makeWebhook($this->project, $this->ann, ['events' => ['issue.updated'], 'filter' => ['type' => 'bug']]);
+    $this->mock(FilterService::class, fn ($m) => $m->shouldReceive('apply')->andThrow(new RuntimeException('filter broke')));
+    Exceptions::fake();
+
+    DB::transaction(fn () => app(IssueService::class)->update($this->issue, $this->ann, ['title' => 'Saved anyway']));
+
+    expect($this->issue->fresh()->title)->toBe('Saved anyway');
+    Exceptions::assertReported(fn (RuntimeException $e) => $e->getMessage() === 'filter broke');
+});
+
+test('a project without webhooks costs one webhook query per activity', function () {
+    $quiet = makeProject($this->ann, 'QUI', 'Quiet');
+    $issue = makeIssue($quiet, $this->ann);
+    DB::enableQueryLog();
+
+    app(IssueService::class)->update($issue, $this->ann, ['title' => 'Renamed']);
+
+    $webhookQueries = collect(DB::getQueryLog())->filter(fn ($q) => str_contains($q['query'], 'webhook'));
+    expect($webhookQueries)->toHaveCount(1);
 });

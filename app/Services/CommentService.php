@@ -46,7 +46,7 @@ class CommentService
                 $comment->increment('version', 1, ['body' => $body]);
                 $issue = $comment->issue()->with('project')->first();
                 $comment->warnings = $this->mentions->sync($issue, $comment, $old, $body, $actor ?? User::findOrFail($comment->user_id));
-                // 7-R4: edits have no activity row, so the webhook event is sent from here (after commit). The new body only:
+                // 7-R4: edits have no activity row, so the webhook outbox row is written here (in this transaction). The new body only:
                 // text an edit removed (a pasted secret) isn't sent on.
                 $this->webhooks->emit($issue->project, 'comment.edited', ['issue' => $issue, 'comment' => $comment], $actor ?? $comment->author);
                 // Edits, deletes and restores aren't in the activity log, so they tell live viewers here.
@@ -60,11 +60,14 @@ class CommentService
     /** Soft delete: hidden everywhere, restorable until issues:purge removes it. $actor is who deleted it (the webhook event names them). */
     public function delete(Comment $comment, ?User $actor = null): void
     {
-        $comment->delete();
-        ProjectChanged::about($comment->issue_id, 'comment_deleted');
-        $issue = Issue::withTrashed()->with('project')->find($comment->issue_id);
-        // 7-R4: carries the author, never the deleted body.
-        $issue && $this->webhooks->emit($issue->project, 'comment.deleted', ['issue' => $issue, 'comment' => $comment], $actor);
+        // One transaction, so the webhook outbox row commits with the delete (7-R5).
+        DB::transaction(function () use ($comment, $actor) {
+            $comment->delete();
+            ProjectChanged::about($comment->issue_id, 'comment_deleted');
+            $issue = Issue::withTrashed()->with('project')->find($comment->issue_id);
+            // 7-R4: carries the author, never the deleted body.
+            $issue && $this->webhooks->emit($issue->project, 'comment.deleted', ['issue' => $issue, 'comment' => $comment], $actor);
+        });
     }
 
     public function restore(Comment $comment): Comment

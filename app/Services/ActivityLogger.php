@@ -47,6 +47,9 @@ class ActivityLogger
             ...self::attribution($user),
             'agent_run_id' => self::run($user)?->id ?? self::applying()?->id,
         ]);
+        // 7-R5: the webhook outbox rows go in this transaction (dispatched after commit); never fails the change. Resolved
+        // here, not injected: most callers of the logger never need it.
+        app(WebhookService::class)->fromActivity($activity, $issue, $user);
         // 3-R1: after commit, so a rolled-back change emits nothing.
         event(new ActivityRecorded($activity));
 
