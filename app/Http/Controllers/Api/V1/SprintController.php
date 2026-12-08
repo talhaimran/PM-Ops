@@ -74,7 +74,7 @@ class SprintController extends Controller
         $project = $this->projects->resolve($request->user(), $key);
         Gate::authorize('contribute', $project);
 
-        return new SprintResource($this->sprints->start($this->sprints->resolve($project, $sprint), $request->validated()));
+        return new SprintResource($this->sprints->start($this->sprints->resolve($project, $sprint), $request->validated(), $request->user()));
     }
 
     /**

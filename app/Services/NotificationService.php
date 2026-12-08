@@ -2,12 +2,14 @@
 
 namespace App\Services;
 
+use App\Enums\ProjectRole;
 use App\Events\NotificationsChanged;
 use App\Models\Activity;
 use App\Models\Agent;
 use App\Models\InboxItem;
 use App\Models\Issue;
 use App\Models\User;
+use App\Models\Webhook;
 use App\Models\Workspace;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
@@ -170,6 +172,22 @@ class NotificationService
         ]), fn () => event(new NotificationsChanged($owner->id)));
     }
 
+    /**
+     * 7-R10: one issue-less item per active Admin of the webhook's project, telling them it was turned off (after repeated
+     * failures, or because its filter's owner can no longer see the project).
+     */
+    public function webhookDisabled(Webhook $webhook): void
+    {
+        $project = $webhook->project;
+        foreach ($project->activeMembers()->wherePivot('role', ProjectRole::Admin->value)->get() as $admin) {
+            InboxItem::create([
+                'workspace_id' => $project->workspace_id, 'user_id' => $admin->id, 'event' => 'webhook_disabled', 'via' => 'system',
+                'changes' => [['action' => $webhook->disabled_reason, 'from' => null, 'to' => $webhook->host(), 'project' => $project->key]],
+            ]);
+            event(new NotificationsChanged($admin->id));
+        }
+    }
+
     /** The line an item shows: "Alex's agent moved WEB-12 to In Review". Needs issue.project, actor and agent.owner loaded. */
     public static function describe(InboxItem $item): string
     {
@@ -199,6 +217,9 @@ class NotificationService
             'mention' => "{$who} mentioned you on {$key}",
             'agent_run.finished' => "{$who} finished its run on {$key}",
             'agent_run.failed' => "{$who}'s run on {$key} stopped: {$last['to']}",
+            'webhook_disabled' => $last['action'] === 'filter_owner_left'
+                ? "Webhook to {$last['to']} in {$last['project']} was turned off: the person whose filter it uses can no longer see {$last['project']}."
+                : "Webhook to {$last['to']} was turned off after repeated failures in {$last['project']}.",
             default => "{$who} changed {$key}",
         };
     }

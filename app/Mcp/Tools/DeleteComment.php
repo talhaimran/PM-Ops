@@ -25,7 +25,7 @@ class DeleteComment extends Tool
         $request->validate(['comment_id' => 'required|integer']);
         $comment = $comments->resolve($request->user(), $request->get('comment_id'));
         Gate::authorize('delete', $comment);
-        $comments->delete($comment);
+        $comments->delete($comment, $request->user());
 
         return $this->result("Deleted comment {$comment->id}.", ['deleted' => $comment->id]);
     }

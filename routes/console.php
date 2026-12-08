@@ -1,6 +1,7 @@
 <?php
 
 use App\Services\SystemEventService;
+use App\Services\WebhookService;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -40,3 +41,8 @@ Schedule::command('system-events:activity')->dailyAt('00:20')->onOneServer()->wi
 Schedule::command('storage:report')->hourly()->onOneServer()->withoutOverlapping();
 // 3-R22: an outbox row whose delivery job never ran gets queued again (PR 49 review).
 Schedule::call(fn () => app(SystemEventService::class)->dispatchPending())->name('system-events:pending')->everyTenMinutes()->onOneServer()->withoutOverlapping();
+
+// 7-R12: webhook deliveries are kept 30 days.
+Schedule::command('webhooks:purge-deliveries')->daily()->onOneServer()->withoutOverlapping();
+// 7-R7: a webhook delivery whose job never ran gets queued again (the job sends nothing while the workspace is suspended).
+Schedule::call(fn () => app(WebhookService::class)->dispatchPending())->name('webhooks:pending')->everyTenMinutes()->onOneServer()->withoutOverlapping();

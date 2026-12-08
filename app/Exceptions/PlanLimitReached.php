@@ -15,7 +15,12 @@ class PlanLimitReached extends AuthorizationException
 {
     public function __construct(public readonly Entitlement $limit, public readonly int $allowed, public readonly int $current)
     {
-        parent::__construct("Your plan allows {$limit->count($allowed)}. Upgrade to add more.");
+        parent::__construct(match ($limit) {
+            // 7-R3: on/off features.
+            Entitlement::Webhooks => "Your plan doesn't include webhooks. Upgrade to use them.",
+            Entitlement::Github => "Your plan doesn't include GitHub. Upgrade to use it.",
+            default => "Your plan allows {$limit->count($allowed)}. Upgrade to add more.",
+        });
     }
 
     /**

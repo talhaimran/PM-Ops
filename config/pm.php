@@ -59,6 +59,11 @@ return [
     // 3-R6: quick changes by one person to one issue join the recipient's newest unread notification for this many minutes.
     'notification_batch_minutes' => (int) env('PM_NOTIFICATION_BATCH_MINUTES', 5),
 
+    // 7-R10: a webhook turns off after this many failed sends in a row with none delivered for 24 hours.
+    'webhook_failure_limit' => (int) env('PM_WEBHOOK_FAILURE_LIMIT', 10),
+    // 7-R12: webhooks one project may have. shortcut: no per-workspace cap, add one with an entitlement if Cloud needs it.
+    'webhooks_per_project' => (int) env('PM_WEBHOOKS_PER_PROJECT', 20),
+
     // 3-R11: @mentions one agent may send per hour; over it the text saves, nobody is notified and the response warns.
     'agent_mention_limit' => (int) env('PM_AGENT_MENTION_LIMIT', 20),
 

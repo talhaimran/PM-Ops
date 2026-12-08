@@ -81,6 +81,17 @@ class Entitlements
         }
     }
 
+    /** 7-R3: refuses an action a boolean entitlement (webhooks, github) switches off; no row means on. Logs plan_limit.reached. */
+    public function ensureEnabled(Workspace $workspace, Entitlement $key): void
+    {
+        if ($this->get($workspace, $key) === false) {
+            $e = new PlanLimitReached($key, 0, 0);
+            $this->logReached($workspace, $e);
+
+            throw $e;
+        }
+    }
+
     /** ensure() for a count the caller makes, like a person's agents (agents_per_user). */
     public function ensureCount(Workspace $workspace, Entitlement $key, int $current, int $adding = 1): void
     {

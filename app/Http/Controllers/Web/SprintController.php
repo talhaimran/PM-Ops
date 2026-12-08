@@ -71,7 +71,7 @@ class SprintController extends Controller
     public function start(StartSprintRequest $request, Project $project, Sprint $sprint): RedirectResponse
     {
         Gate::authorize('contribute', $project);
-        $this->sprints->start($sprint->setRelation('project', $project), $request->validated());
+        $this->sprints->start($sprint->setRelation('project', $project), $request->validated(), $request->user());
 
         return back();
     }
