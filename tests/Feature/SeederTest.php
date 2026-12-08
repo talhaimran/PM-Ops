@@ -69,7 +69,9 @@ test('demo seed builds a usable project and prints a working token', function ()
         ->and($project->sprints()->where('state', SprintState::Planned)->count())->toBe(1)
         ->and(Issue::where('assignee_id', $demo->id)->count())->toBeGreaterThan(0)
         ->and(Agent::where('name', 'Demo token')->sole()->permission_level)->toBe(AgentLevel::Write)
-        ->and(PersonalAccessToken::where('name', 'Demo token')->sole()->agent_id)->not->toBeNull();
+        ->and(PersonalAccessToken::where('name', 'Demo token')->sole()->agent_id)->not->toBeNull()
+        // The GitHub connect call was faked while seeding; the fake (which records requests) must be gone afterwards.
+        ->and(Http::recorded()->count())->toBe(0);
 });
 
 test('demo seed has a Won\'t do issue and a status with a custom colour', function () {

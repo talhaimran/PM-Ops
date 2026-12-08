@@ -273,7 +273,7 @@ For Platform management on Cloud; self-hosted installs leave all of it off.
 A project's Admins (people, not agents) add webhooks under **Project settings → Webhooks**: a URL, the events to send, and an optional filter (the same filter bar as the board, or a copy of a saved filter; no `me`). Each send is a signed `POST` of JSON; the secret is shown once when you create or rotate it.
 
 - **Events:** `issue.created`, `issue.updated`, `issue.moved`, `issue.resolved`, `issue.reopened`, `issue.deleted`, `issue.restored`, `comment.added`, `comment.edited`, `comment.deleted`, `link.added`, `link.removed`, `attachment.added`, `sprint.started`, `sprint.completed`. The body has `id`, `event`, `occurred_at`, `workspace`, `project`, `issue`, `comment`, `sprint`, `changes` and `actor`. People appear by name only, never by email, and only the webhook's own project's issue keys are named.
-- **Headers:** `X-Pm-Event`, `X-Pm-Delivery` (a stable id per delivery, so dedupe on it: a retry or **Resend** repeats it), `X-Pm-Timestamp` (Unix seconds) and `X-Pm-Signature: sha256=<hex>`, the HMAC-SHA256 of `{timestamp}.{raw body}` with the secret. Verify the raw bytes before parsing, compare in constant time and reject a timestamp more than 5 minutes old.
+- **Headers:** `X-Pm-Event`, `X-Pm-Delivery` (a stable id per delivery, so dedupe on it: a retry repeats it, while **Resend** makes a new delivery with a new `X-Pm-Delivery` and the same payload `id`), `X-Pm-Timestamp` (Unix seconds) and `X-Pm-Signature: sha256=<hex>`, the HMAC-SHA256 of `{timestamp}.{raw body}` with the secret. Verify the raw bytes before parsing, compare in constant time and reject a timestamp more than 5 minutes old.
 - **Delivery:** only a `2xx` counts; redirects are not followed and the response body is not read. A failure is retried after 1, 5, 15 and 60 minutes, then hourly, for 24 hours, then marked failed. The delivery log (30 days) shows each attempt's status and lets you **Resend**. After `PM_WEBHOOK_FAILURE_LIMIT` failures in a row with nothing delivered for 24 hours, the webhook turns itself off and project Admins get an inbox notice. A webhook that is off, or paused because the plan no longer includes webhooks, sends nothing.
 - **URL:** `https://` only, to a public address (private, loopback, link-local, reserved, shared and cloud-metadata addresses are refused when you save and again on every send). `http://localhost` is accepted only with `APP_ENV=local`.
 - **Queue:** deliveries run on the queue, so a worker (`php artisan queue:work`) and the scheduler (`php artisan schedule:run` every minute: it re-queues deliveries no job picked up and purges the log) must be running.
@@ -313,8 +313,9 @@ Check status comes from GitHub's `check_run` and `status` events (check suites a
 - A pull request opened after its checks finished shows no status until the next check event.
 - A missed or failed delivery leaves the status stale until the next one (GitHub's **Recent deliveries** can redeliver).
 - A `stale` check counts as failing; a pull request keeps at most 100 checks.
+- A check run is keyed by its app and name (`run:{app}:{name}`), so same-named jobs in different workflows merge into one entry and the latest result wins; a passing one can hide a failing one.
 
-Each delivery is checked against the secret before anything is read, and a delivery id is processed once (a duplicate that arrives while the first is still being processed gets `409`, and GitHub's redelivery then succeeds). Deliveries over `PM_GITHUB_MAX_KB` are refused.
+Each delivery is checked against the secret before anything is read, and a delivery id is processed once (a duplicate that arrives while the first is still being processed gets `409`, and GitHub's redelivery then succeeds). Deliveries over `PM_GITHUB_MAX_KB` are refused, and a connection accepts at most 600 deliveries a minute (GitHub doesn't retry a refused one).
 
 ## Agents
 

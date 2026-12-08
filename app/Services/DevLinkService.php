@@ -142,7 +142,7 @@ class DevLinkService
         }
         DB::transaction(function () use ($connection, $sha, $key, $entry, $stale) {
             $rows = DevLink::where('github_connection_id', $connection->id)->where('type', 'pr')->whereIn('state', ['open', 'draft'])
-                ->where('sha', $sha)->orderBy('id')->lockForUpdate()->get();
+                ->where('sha', $sha)->orderBy('issue_id')->orderBy('id')->lockForUpdate()->get();
             foreach ($rows as $row) {
                 $checks = $row->checks ?? [];
                 if (isset($checks[$key]) ? $stale($checks[$key]) : count($checks) >= 100) {
@@ -151,7 +151,7 @@ class DevLinkService
                 $checks[$key] = $entry;
                 $row->update(['checks' => $checks, 'check_status' => self::aggregate(array_column($checks, 'state'))]);
             }
-        });
+        }, 5); // a concurrent delivery for the same PR can deadlock; GitHub doesn't redeliver, so retry
     }
 
     /** failing beats pending beats passing; neutral and skipped alone are no result (null). Stale is failing: GitHub doesn't count it as passing. */
@@ -194,13 +194,13 @@ class DevLinkService
         }
         // Live issues of the connection's own project only (7-D2); SoftDeletes leaves deleted ones out.
         $issues = Issue::where('project_id', $connection->project_id)->whereIn('number', $numbers)->get()->keyBy('number');
-        $budget = (int) config('pm.github_max_links');
         $previous = app()->bound(ActivityLogger::VIA_BINDING) ? app(ActivityLogger::VIA_BINDING) : null;
         app()->instance(ActivityLogger::VIA_BINDING, 'github');
         try {
-            DB::transaction(function () use ($connection, $items, $issues, &$budget) {
+            DB::transaction(function () use ($connection, $items, $issues) {
+                $budget = (int) config('pm.github_max_links'); // inside, so a deadlock retry starts with the full budget
                 foreach ($items as [$numbers, $row, $activity]) {
-                    // Issue id order, the order recordCheck locks a PR's rows in, so a synchronize and a check event can't deadlock.
+                    // Issue id order, the order recordCheck locks a PR's rows in (issue_id, then id), so a synchronize and a check event can't deadlock.
                     // (Eloquent's only() matches primary keys, not these number keys.)
                     foreach (collect($numbers)->map(fn ($n) => $issues[$n] ?? null)->filter()->sortBy('id') as $issue) {
                         if ($budget-- <= 0) {
@@ -209,7 +209,7 @@ class DevLinkService
                         $this->upsert($connection, $issue->setRelation('project', $connection->project), $row, $activity);
                     }
                 }
-            });
+            }, 5);
         } finally {
             $previous !== null ? app()->instance(ActivityLogger::VIA_BINDING, $previous) : app()->forgetInstance(ActivityLogger::VIA_BINDING);
         }
@@ -224,7 +224,9 @@ class DevLinkService
         $key = ['issue_id' => $issue->id, 'type' => $row['type'], 'external_id' => $row['external_id']];
         $now = now();
         $before = null;
-        $applied = DB::table('dev_links')->insertOrIgnore([...$row, ...$key, 'github_connection_id' => $connection->id, 'created_at' => $now, 'updated_at' => $now]) > 0;
+        // Lock an existing row first: insertOrIgnore on a duplicate takes a shared lock, and two deliveries upgrading it deadlock.
+        $exists = DB::table('dev_links')->where($key)->lockForUpdate()->exists();
+        $applied = ! $exists && DB::table('dev_links')->insertOrIgnore([...$row, ...$key, 'github_connection_id' => $connection->id, 'created_at' => $now, 'updated_at' => $now]) > 0;
         if (! $applied) {
             $before = DB::table('dev_links')->where($key)->lockForUpdate()->value('state');
             $applied = DB::table('dev_links')->where($key)

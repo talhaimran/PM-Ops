@@ -70,7 +70,7 @@ class ActivityLogger
         // its value before the oldest row read. The conflict itself is decided by the version, never by this list.
         $rows = $issue->activities()->with(['user', 'agent.owner'])->where('issue_version', '>', $version)->whereNotNull('changes')
             // Links aren't fields of the issue (and name another issue the reader may not see, 2-D2); files aren't either.
-            ->whereNotIn('action', ['linked', 'unlinked', 'attached', 'attachment_deleted', 'attachment_restored'])
+            ->whereNotIn('action', ['linked', 'unlinked', 'attached', 'attachment_deleted', 'attachment_restored', 'pr_opened', 'pr_merged', 'pr_closed'])
             ->orderByDesc('id')->limit(self::CHANGES_CAP + 1)->get();
         $truncated = $rows->count() > self::CHANGES_CAP;
         $rows = $rows->take(self::CHANGES_CAP)->reverse();

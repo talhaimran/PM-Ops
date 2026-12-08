@@ -103,8 +103,8 @@ class AppServiceProvider extends ServiceProvider
             ]);
         });
 
-        // 7-R16: 120 GitHub deliveries a minute per connection URL.
-        RateLimiter::for('github-webhook', fn (Request $request) => Limit::perMinute(120)->by('github:'.$request->route('hook_id')));
+        // 7-R16, raised to 600 (final review M5): a busy repo's check runs send three events each, and GitHub doesn't retry a 429.
+        RateLimiter::for('github-webhook', fn (Request $request) => Limit::perMinute(600)->by('github:'.$request->route('hook_id')));
 
         RateLimiter::for('invites', function (Request $request) {
             $limit = (int) config('pm.invite_rate_limit');

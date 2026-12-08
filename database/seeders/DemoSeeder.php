@@ -253,7 +253,7 @@ class DemoSeeder extends Seeder
         } finally {
             AiRequestGuard::resolveUsing(null);
             app()->forgetInstance(Factory::class);
-            Http::clearResolvedInstance('http');
+            Http::clearResolvedInstance(); // the facade's own key, so the fake is gone
         }
 
         $dev = app(DevLinkService::class);

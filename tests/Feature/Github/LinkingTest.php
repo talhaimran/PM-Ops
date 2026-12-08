@@ -153,7 +153,7 @@ test('PR opened, merged and closed write activity as GitHub: via github, no user
         ->and(WebhookDelivery::count())->toBe(0);
 });
 
-test('the same event applied twice (concurrent identical upserts) leaves one row', function () {
+test('the same event replayed twice leaves one row (the concurrent case is tests/Integration/DevLinkConcurrencyTest)', function () {
     $links = app(DevLinkService::class);
     $payload = ['repository' => ['full_name' => 'acme/web'], ...($this->pr)()];
     $links->handle($this->c, 'pull_request', $payload);

@@ -155,6 +155,17 @@ test('the sweep re-queues pending rows no job tried after 10 minutes, once per 1
     expect($service->dispatchPending())->toBe(0);
 });
 
+test('a row never has two live jobs: the sweep after a queue outage is dropped while the first job holds its unique lock', function () {
+    $service = app(WebhookService::class);
+    $this->travel(11)->minutes();
+    expect($service->dispatchPending())->toBe(1);
+    $this->travel(11)->minutes();
+    $service->dispatchPending();
+
+    expect((new DeliverWebhook($this->delivery->id))->uniqueId())->toBe($this->delivery->id);
+    Queue::assertPushed(DeliverWebhook::class, 1); // the one from when the row was made
+});
+
 test('the sweep skips a row whose first job already ran', function () {
     Http::fake(['hooks.example.com/*' => Http::response('', 500)]);
     runDelivery($this->delivery);
