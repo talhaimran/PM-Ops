@@ -62,6 +62,19 @@ test('a refused token shows the message on the form and stores nothing', functio
     expect(GithubConnection::count())->toBe(0);
 });
 
+/** PR 81 review: a refused token (GitHub's answer or the format check, connect or update) is never kept as old input. */
+test('a refused token is not flashed to the session as old input', function () {
+    Http::fake(['api.github.com/*' => Http::response([], 404)]);
+    $connection = makeGithubConnection($this->project);
+
+    $this->actingAs($this->ann)->from($this->base)->post($this->base, ['repo' => 'acme/api', 'token' => $this->token])->assertSessionHasErrors('token');
+    expect(session()->getOldInput())->toHaveKey('repo')->not->toHaveKey('token');
+
+    $this->from($this->base)->patch("{$this->base}/{$connection->id}", ['token' => 'not a token'])->assertSessionHasErrors('token');
+    expect(session()->getOldInput())->not->toHaveKey('token')
+        ->and(json_encode($this->get($this->base)->viewData('page')['props']))->not->toContain($this->token)->not->toContain('not a token');
+});
+
 test('update token replaces the stored token and the page never carries it', function () {
     $c = makeGithubConnection($this->project);
     Http::fake(['api.github.com/repos/acme/web' => Http::response([])]);
