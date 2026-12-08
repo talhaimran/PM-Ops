@@ -77,19 +77,21 @@ export default function Github({ project, connections, paused }: { project: Proj
                                 <li key={c.id} className="space-y-2 py-3">
                                     <p className="break-all text-md text-text">{c.repo}</p>
                                     <p className="text-sm text-muted">{c.last_event_at ? `Last event ${when(c.last_event_at)}` : 'No events received yet'}</p>
-                                    {!paused && <TokenForm project={project} connection={c} />}
-                                    <DangerButton
-                                        onClick={() =>
-                                            ask({
-                                                title: `Disconnect ${c.repo}?`,
-                                                warnings: [{ text: 'New branches, commits and pull requests stop linking.', reason: 'Links already made stay on the issues. Remove the webhook in GitHub too.' }],
-                                                confirmLabel: 'Disconnect',
-                                                run: () => router.delete(route('projects.github.destroy', [project.key, c.id]), { preserveScroll: true }),
-                                            })
-                                        }
-                                    >
-                                        Disconnect<span className="sr-only"> {c.repo}</span>
-                                    </DangerButton>
+                                    <div className="flex flex-wrap items-start gap-2">
+                                        {!paused && <TokenForm project={project} connection={c} />}
+                                        <DangerButton
+                                            onClick={() =>
+                                                ask({
+                                                    title: `Disconnect ${c.repo}?`,
+                                                    warnings: [{ text: 'New branches, commits and pull requests stop linking.', reason: 'Links already made stay on the issues. Remove the webhook in GitHub too.' }],
+                                                    confirmLabel: 'Disconnect',
+                                                    run: () => router.delete(route('projects.github.destroy', [project.key, c.id]), { preserveScroll: true }),
+                                                })
+                                            }
+                                        >
+                                            Disconnect<span className="sr-only"> {c.repo}</span>
+                                        </DangerButton>
+                                    </div>
                                 </li>
                             ))}
                         </ul>
