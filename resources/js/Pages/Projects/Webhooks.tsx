@@ -359,7 +359,8 @@ function WebhookForm({
 
             <div className="flex flex-wrap items-center gap-2">
                 <PrimaryButton disabled={form.processing}>{hook ? 'Save webhook' : 'Add webhook'}</PrimaryButton>
-                <SecondaryButton onClick={onClose}>Cancel</SecondaryButton>            </div>
+                <SecondaryButton onClick={onClose}>Cancel</SecondaryButton>
+            </div>
         </form>
     );
 }

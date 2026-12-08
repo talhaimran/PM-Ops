@@ -120,9 +120,9 @@ test('the repo matches case-insensitively and an unhandled event is a 204', func
     githubPost($this->c, 'issues', ['action' => 'opened'])->assertNoContent();
 });
 
-test('the route is throttled per hook_id at 120 a minute', function () {
+test('the route is throttled per hook_id at 600 a minute', function () {
     $other = makeGithubConnection(makeProject($this->ann, 'OPS'));
-    foreach (range(1, 120) as $i) {
+    foreach (range(1, 600) as $i) {
         githubPost($this->c, 'ping');
     }
     githubPost($this->c, 'ping')->assertStatus(429);

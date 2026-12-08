@@ -9,17 +9,21 @@ use App\Models\Agent;
 use App\Models\AgentRole;
 use App\Models\AiProvider;
 use App\Models\Issue;
+use App\Models\Project;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\AgentRunService;
 use App\Services\AgentService;
 use App\Services\Ai\AiClient;
 use App\Services\Ai\AiReply;
+use App\Services\AiRequestGuard;
 use App\Services\AiSettingsService;
 use App\Services\ApprovalService;
 use App\Services\AttachmentService;
 use App\Services\CommentService;
 use App\Services\CurrentWorkspace;
+use App\Services\DevLinkService;
+use App\Services\GithubService;
 use App\Services\GroupService;
 use App\Services\IssueService;
 use App\Services\LabelService;
@@ -31,8 +35,11 @@ use App\Services\SavedFilterService;
 use App\Services\SprintService;
 use App\Services\StatusService;
 use App\Services\WatcherService;
+use App\Services\WebhookService;
 use App\Services\WorkspaceService;
 use Illuminate\Database\Seeder;
+use Illuminate\Http\Client\Factory;
+use Illuminate\Support\Facades\Http;
 
 /**
  * Demo workspace built through the real services, so keys, ranks and the activity log are valid.
@@ -214,6 +221,7 @@ class DemoSeeder extends Seeder
             app(StatusService::class)->resolveFor($project, 'Done'), 'Review notes are addressed and checks are green.',
         );
 
+        $this->seedIntegrations($project, $demo);
         $this->seedRun($workspace, $demo, $agent, $issues->resolve($demo, 'WEB-19'));
 
         $this->command?->newLine();
@@ -224,6 +232,44 @@ class DemoSeeder extends Seeder
         $this->command?->line('  MCP over HTTP: '.url('/mcp').' (Authorization: Bearer <token>)');
         $this->command?->line('  MCP over stdio: PM_MCP_TOKEN=<token> php artisan mcp:start pm');
         $this->command?->warn('  The token is shown only now. Revoke it at '.url('/demo/settings/agents').' when you are done.');
+    }
+
+    /**
+     * Step 7 (spec 7.14): one webhook on WEB (turned off, so nothing sends) and a GitHub connection whose branch, merged PR with
+     * passing checks and two commits are linked to WEB-3, made by feeding GitHub-shaped events to DevLinkService. Seeding makes no
+     * network call: connect() verifies the repo with GitHub, so that one request is faked and DNS answered, both only for these lines.
+     */
+    private function seedIntegrations(Project $project, User $demo): void
+    {
+        $webhooks = app(WebhookService::class);
+        AiRequestGuard::resolveUsing(fn () => ['93.184.216.34']);
+        Http::fake(['api.github.com/*' => Http::response(['full_name' => 'acme/website'], 200)]);
+        try {
+            ['webhook' => $webhook] = $webhooks->create($project, $demo, ['url' => 'https://example.com/hooks/pm', 'events' => ['issue.created', 'issue.moved', 'issue.resolved']]);
+            $webhooks->update($webhook, $demo, ['active' => false]);
+
+            // A made-up token: the demo never reaches GitHub, and the secret it returns is not used.
+            ['connection' => $connection] = app(GithubService::class)->connect($project, $demo, 'acme/website', 'github_pat_demo_token_not_real_0000');
+        } finally {
+            AiRequestGuard::resolveUsing(null);
+            app()->forgetInstance(Factory::class);
+            Http::clearResolvedInstance(); // the facade's own key, so the fake is gone
+        }
+
+        $dev = app(DevLinkService::class);
+        $sha = str_repeat('a1', 20);
+        $at = fn (int $hours) => now()->subHours($hours)->toIso8601String();
+        $repo = ['full_name' => 'acme/website'];
+        $dev->handle($connection, 'push', ['ref' => 'refs/heads/WEB-3-audit-contrast', 'repository' => $repo, 'head_commit' => ['timestamp' => $at(5)], 'commits' => [
+            ['id' => str_repeat('b2', 20), 'message' => "WEB-3 list failing contrast pairs\n\nFound by the audit script.", 'timestamp' => $at(6)],
+            ['id' => str_repeat('c3', 20), 'message' => 'WEB-3 raise muted text to AA', 'timestamp' => $at(5)],
+        ]]);
+        $pr = fn (string $state, bool $merged, int $hours) => ['number' => 12, 'title' => 'WEB-3 Audit color contrast', 'body' => 'Fixes the failing pairs.', 'state' => $state,
+            'merged' => $merged, 'draft' => false, 'head' => ['ref' => 'WEB-3-audit-contrast', 'sha' => $sha], 'updated_at' => $at($hours)];
+        $dev->handle($connection, 'pull_request', ['action' => 'opened', 'pull_request' => $pr('open', false, 4)]);
+        // Checks need the PR open (they merge into open and draft rows), so they come before the merge.
+        $dev->handle($connection, 'check_run', ['action' => 'completed', 'check_run' => ['id' => 9001, 'name' => 'tests', 'status' => 'completed', 'conclusion' => 'success', 'head_sha' => $sha, 'app' => ['id' => 15368]]]);
+        $dev->handle($connection, 'pull_request', ['action' => 'closed', 'pull_request' => $pr('closed', true, 2)]);
     }
 
     /**

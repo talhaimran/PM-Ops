@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Models\WebhookDelivery;
 use App\Services\WebhookService;
+use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Throwable;
@@ -12,11 +13,22 @@ use Throwable;
  * Spec 7.14 (7-R7): sends one webhook delivery. Carries only the row's id; WebhookService::deliver re-reads the row and the
  * webhook, so a retry uses the current URL and secret and sends nothing once the webhook is gone, off or paused by plan.
  */
-class DeliverWebhook implements ShouldQueue
+class DeliverWebhook implements ShouldBeUnique, ShouldQueue
 {
     use Queueable;
 
+    /**
+     * One live job per delivery: the lock is held across release() and outlasts the 24-hour retry window (PR 82 review), so
+     * the sweep can't start a second chain even when workers are down. Laravel frees it when the job ends or can't be pushed.
+     */
+    public int $uniqueFor = 90000;
+
     public function __construct(public string $deliveryId) {}
+
+    public function uniqueId(): string
+    {
+        return $this->deliveryId;
+    }
 
     /** 1, 5, 15, 60 minutes, then hourly (the last value repeats). */
     public function backoff(): array

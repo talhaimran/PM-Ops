@@ -11,6 +11,7 @@ use App\Models\Activity;
 use App\Models\ApprovalRequest;
 use App\Models\Issue;
 use App\Models\User;
+use App\Services\ActivityLogger;
 use App\Services\BoardService;
 use App\Services\IssueService;
 use Illuminate\Validation\ValidationException;
@@ -35,6 +36,15 @@ function web1(): Issue
 {
     return Issue::where('number', 1)->sole();
 }
+
+test('GitHub PR activity is not a changed field in changesSince (final review M4)', function () {
+    $logger = app(ActivityLogger::class);
+    $logger->log(web1(), null, 'pr_opened', ['pr' => ['from' => null, 'to' => '#12 Login']]);
+    $logger->log(web1(), null, 'pr_merged', ['pr' => ['from' => null, 'to' => '#12 Login']]);
+    $logger->log(web1(), null, 'pr_closed', ['pr' => ['from' => null, 'to' => '#13 Other']]);
+
+    expect(app(ActivityLogger::class)->changesSince(web1(), 0, $this->admin))->toBe([]);
+});
 
 test('an update with the version you read saves and returns the next version', function () {
     [, $token] = makeAgent($this->admin);
