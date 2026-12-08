@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Enums\ProjectRole;
+use Closure;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -33,11 +35,24 @@ class InboxItem extends Model
     {
         $visible = fn () => Issue::visibleTo($user)->select('issues.id');
         $query->where('notifications.user_id', $user->id)->where('notifications.workspace_id', $workspaceId)
-            ->where(fn ($q) => $q->where(fn ($q) => $q->whereNull('notifications.issue_id')->where('notifications.event', '!=', 'agent_summary'))
+            ->where(fn ($q) => $q->where(fn ($q) => $q->where('notifications.event', 'webhook_disabled')->whereExists(self::projectAdminOf($user)))
                 ->orWhereIn('notifications.issue_id', $visible())
                 ->orWhere(fn ($q) => $q->where('notifications.event', 'agent_summary')->whereExists(
                     DB::query()->fromRaw("JSON_TABLE(notifications.changes, '$[*]' COLUMNS (issue_id BIGINT PATH '$.issue_id')) as named")->selectRaw('1')->whereIn('named.issue_id', $visible())
                 )));
+    }
+
+    /**
+     * 7-R10: a "webhook turned off" notice has no issue; its reader must still be an active Admin of the project it names
+     * (`changes[0].project`, a key) in the notice's own workspace: the people it was sent to. Any other issue-less event stays hidden.
+     */
+    private static function projectAdminOf(User $user): Closure
+    {
+        return fn ($q) => $q->from('project_user')->join('projects as noticed', 'noticed.id', '=', 'project_user.project_id')
+            ->where('project_user.user_id', $user->id)->where('project_user.role', ProjectRole::Admin->value)
+            ->whereColumn('noticed.workspace_id', 'notifications.workspace_id')
+            ->whereRaw("noticed.`key` = JSON_UNQUOTE(JSON_EXTRACT(notifications.changes, '$[0].project'))")
+            ->whereNotExists(Project::deactivatedRow())->select(DB::raw(1));
     }
 
     public function issue(): BelongsTo
