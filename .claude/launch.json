@@ -39,18 +39,6 @@
         "--sleep=1"
       ],
       "port": 8090
-    },
-    {
-      "name": "app-test",
-      "runtimeExecutable": "env",
-      "runtimeArgs": ["DB_DATABASE=pm_monkey_test", "php", "artisan", "serve", "--port=8001"],
-      "port": 8001
-    },
-    {
-      "name": "receiver",
-      "runtimeExecutable": "php",
-      "runtimeArgs": ["-S", "127.0.0.1:8099", "/private/tmp/claude-501/s/394971755961/scratchpad/receiver/index.php"],
-      "port": 8099
     }
   ]
 }
