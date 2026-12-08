@@ -22,6 +22,7 @@ use App\Services\ReactionService;
 use App\Services\SprintService;
 use App\Services\StatusService;
 use App\Services\SupportSessionService;
+use App\Services\VersionService;
 use App\Services\WorkspaceMemberService;
 use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -82,7 +83,7 @@ test('the export has every part of the project and of an issue (5-R18)', functio
     $data = exportJson(exportAs($this, $this->pat));
 
     // PR 70 review: not a snapshot, so the file says when it was started.
-    expect(array_keys($data))->toBe(['exported_at', 'project', 'columns', 'labels', 'groups', 'members', 'sprints', 'issues'])
+    expect(array_keys($data))->toBe(['exported_at', 'project', 'columns', 'labels', 'groups', 'members', 'sprints', 'versions', 'issues'])
         ->and($data['exported_at'])->toBe(now()->toIso8601String())
         ->and($data['project'])->toMatchArray(['key' => 'WEB', 'name' => 'Website', 'description' => 'The site', 'agent_instructions' => 'Be brief', 'category' => null, 'archived_at' => null])
         ->and($data['columns'][0]['name'])->toBe('To Do')
@@ -281,4 +282,22 @@ test('the export ignores ?fields=: every issue field is always there', function 
     $issue = exportJson($this->get(w('/projects/WEB/export.zip?fields=title')))['issues'][0];
 
     expect($issue)->toHaveKeys(['key', 'title', 'description', 'status', 'assignee', 'labels', 'comments', 'activity', 'links']);
+});
+
+test('the export lists every version, with or without issues, and its release details (7.15, 8-R16)', function () {
+    $versions = app(VersionService::class);
+    $v1 = $versions->create($this->web, $this->pat, ['name' => 'v1.0', 'description' => 'First', 'start_date' => '2026-11-01', 'release_date' => '2026-12-01']);
+    $versions->create($this->web, $this->pat, ['name' => 'v2.0']);
+    $v1->forceFill(['status' => 'released', 'released_at' => now(), 'release_notes' => '## Notes', 'release_notes_published_at' => now(), 'release_notes_published_by' => $this->pat->id])->save();
+    makeIssue($this->web, $this->pat, ['title' => 'One', 'fix_versions' => ['v1.0']]);
+
+    $data = exportJson(exportAs($this, $this->pat));
+
+    expect($data['versions'])->toBe([
+        ['name' => 'v1.0', 'description' => 'First', 'status' => 'released', 'start_date' => '2026-11-01', 'release_date' => '2026-12-01',
+            'released_at' => now()->toIso8601String(), 'release_notes' => '## Notes', 'release_notes_published_at' => now()->toIso8601String(),
+            'release_notes_published_by' => ['name' => 'Pat Admin', 'email' => 'pat@example.com']],
+        ['name' => 'v2.0', 'description' => null, 'status' => 'unreleased', 'start_date' => null, 'release_date' => null,
+            'released_at' => null, 'release_notes' => null, 'release_notes_published_at' => null, 'release_notes_published_by' => null],
+    ])->and($data['issues'][0]['fix_versions'])->toBe(['v1.0']);
 });

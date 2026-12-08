@@ -29,6 +29,11 @@ class Version extends Model
         return $this->belongsTo(Project::class);
     }
 
+    public function notesPublishedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'release_notes_published_by');
+    }
+
     /** Issues that list this version as a fix version. */
     public function fixIssues(): BelongsToMany
     {
