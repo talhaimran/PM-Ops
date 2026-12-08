@@ -117,6 +117,11 @@ class Project extends Model
             ->select('statuses.*', 'columns.name as column_name');
     }
 
+    public function webhooks(): HasMany
+    {
+        return $this->hasMany(Webhook::class);
+    }
+
     public function invitations(): HasMany
     {
         return $this->hasMany(WorkspaceInvitation::class);

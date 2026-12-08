@@ -10,6 +10,7 @@ use App\Models\AiProvider;
 use App\Models\Issue;
 use App\Models\Project;
 use App\Models\User;
+use App\Models\Webhook;
 use App\Models\Workspace;
 use App\Models\WorkspaceInvitation;
 use App\Services\AgentRunService;
@@ -21,6 +22,7 @@ use App\Services\InvitationService;
 use App\Services\IssueService;
 use App\Services\ProjectService;
 use App\Services\TwoFactorService;
+use App\Services\WebhookService;
 use App\Services\WorkspaceService;
 use Illuminate\Foundation\Testing\DatabaseTruncation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -184,6 +186,12 @@ function w(string $path): string
 function makeIssue(Project $project, User $reporter, array $data = []): Issue
 {
     return app(IssueService::class)->create($project, (clone $reporter)->withAccessToken(null), ['title' => 'Issue', ...$data]);
+}
+
+/** A webhook on $project saved by $admin through the service (every event unless $data says otherwise). @return array{webhook: Webhook, secret: string} */
+function makeWebhook(Project $project, User $admin, array $data = []): array
+{
+    return app(WebhookService::class)->create($project, $admin, ['url' => 'https://hooks.example.com/pm', 'events' => Webhook::EVENTS, ...$data]);
 }
 
 /**

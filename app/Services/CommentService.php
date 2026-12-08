@@ -12,7 +12,7 @@ use Illuminate\Validation\ValidationException;
 
 class CommentService
 {
-    public function __construct(private ActivityLogger $activity, private WatcherService $watchers, private MentionService $mentions) {}
+    public function __construct(private ActivityLogger $activity, private WatcherService $watchers, private MentionService $mentions, private WebhookService $webhooks) {}
 
     public function add(Issue $issue, User $author, string $body): Comment
     {
@@ -44,7 +44,11 @@ class CommentService
             $old = $comment->body;
             if ($old !== $body) {
                 $comment->increment('version', 1, ['body' => $body]);
-                $comment->warnings = $this->mentions->sync($comment->issue()->with('project')->first(), $comment, $old, $body, $actor ?? User::findOrFail($comment->user_id));
+                $issue = $comment->issue()->with('project')->first();
+                $comment->warnings = $this->mentions->sync($issue, $comment, $old, $body, $actor ?? User::findOrFail($comment->user_id));
+                // 7-R4: edits have no activity row, so the webhook event is sent from here (after commit). The new body only:
+                // text an edit removed (a pasted secret) isn't sent on.
+                $this->webhooks->emit($issue->project, 'comment.edited', ['issue' => $issue, 'comment' => $comment], $actor ?? $comment->author);
                 // Edits, deletes and restores aren't in the activity log, so they tell live viewers here.
                 ProjectChanged::about($comment->issue_id, 'comment_edited');
             }
@@ -53,11 +57,14 @@ class CommentService
         });
     }
 
-    /** Soft delete: hidden everywhere, restorable until issues:purge removes it. */
-    public function delete(Comment $comment): void
+    /** Soft delete: hidden everywhere, restorable until issues:purge removes it. $actor is who deleted it (the webhook event names them). */
+    public function delete(Comment $comment, ?User $actor = null): void
     {
         $comment->delete();
         ProjectChanged::about($comment->issue_id, 'comment_deleted');
+        $issue = Issue::withTrashed()->with('project')->find($comment->issue_id);
+        // 7-R4: carries the author, never the deleted body.
+        $issue && $this->webhooks->emit($issue->project, 'comment.deleted', ['issue' => $issue, 'comment' => $comment], $actor);
     }
 
     public function restore(Comment $comment): Comment

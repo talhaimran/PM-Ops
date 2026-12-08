@@ -21,20 +21,30 @@ class AiEndpoint
         '192.88.99.0/24', '192.168.0.0/16', '198.18.0.0/15', '198.51.100.0/24', '203.0.113.0/24', '224.0.0.0/4', '240.0.0.0/4',
     ];
 
-    /** @return string|null A plain message saying what is allowed, or null when the address is acceptable. */
-    public static function problem(string $endpoint): ?string
+    /**
+     * @param  string  $for  ai, webhook or github (7-R2): one rule for every outbound address. Webhook and GitHub addresses may carry a
+     *                       query (receivers put tokens there); a webhook uses http:// or localhost only in local development, GitHub never.
+     * @return string|null A plain message saying what is allowed, or null when the address is acceptable.
+     */
+    public static function problem(string $endpoint, string $for = 'ai'): ?string
     {
         $url = parse_url($endpoint);
         $scheme = strtolower($url['scheme'] ?? '');
         $host = rtrim(strtolower($url['host'] ?? ''), '.');
-        $local = in_array($host, self::LOCAL_HOSTS, true);
+        $local = in_array($host, self::LOCAL_HOSTS, true) && ($for === 'ai' || ($for === 'webhook' && app()->environment('local')));
+        $what = $for === 'ai' ? 'address' : ($for === 'webhook' ? 'webhook URL' : 'GitHub address');
 
         return match (true) {
-            ! $host || ! ($scheme === 'https' || ($scheme === 'http' && $local)) => 'Use an https:// address, or http://localhost for a model on this machine.',
-            isset($url['user']) || isset($url['pass']) || isset($url['query']) || isset($url['fragment']) => 'Leave the login, query and fragment out of the address. The key goes in the API key field.',
+            ! $host || ! ($scheme === 'https' || ($scheme === 'http' && $local)) => match ($for) {
+                'ai' => 'Use an https:// address, or http://localhost for a model on this machine.',
+                'webhook' => 'Use an https:// webhook URL (http://localhost is allowed only in local development).',
+                default => 'Use an https:// address.',
+            },
+            $for === 'ai' && (isset($url['user']) || isset($url['pass']) || isset($url['query']) || isset($url['fragment'])) => 'Leave the login, query and fragment out of the address. The key goes in the API key field.',
+            isset($url['user']) || isset($url['pass']) || isset($url['fragment']) => "Leave the login and fragment out of the {$what}.",
             // AiRequestGuard pins "host:port:ip": a leading "-" makes curl remove the entry instead, and older libcurl doesn't match "host.".
             str_ends_with($url['host'] ?? '', '.') || preg_match('/(^|\.)-/', $host) => "Leave out a trailing dot, and don't start any part of the host name with a hyphen.",
-            $local => config('pm.edition') === 'cloud' ? 'A local model address is only allowed on a self-hosted install.' : null,
+            $local => $for === 'ai' && config('pm.edition') === 'cloud' ? 'A local model address is only allowed on a self-hosted install.' : null,
             // curl rewrites a non-ASCII or %-encoded host before connecting, so AiRequestGuard's pin (keyed by the host as written) would miss.
             ! str_starts_with($host, '[') && ! preg_match('/^[a-z0-9.-]+$/D', $host) => 'Use the host name in plain ASCII (punycode for international names, e.g. xn--…).',
             ! self::isPublicHost($host) => 'Use a public host name or IP address. Private, loopback, link-local, reserved, shared (100.64.0.0/10), multicast and cloud-metadata addresses are not allowed.',
@@ -44,7 +54,8 @@ class AiEndpoint
 
     private static function isPublicHost(string $host): bool
     {
-        if ($host === 'metadata' || $host === 'instance-data' || str_ends_with($host, '.internal')) {
+        // localhost reaches here only where problem() doesn't allow it (a webhook outside local development, GitHub).
+        if ($host === 'localhost' || $host === 'metadata' || $host === 'instance-data' || str_ends_with($host, '.internal')) {
             return false;
         }
         if (str_starts_with($host, '[')) {

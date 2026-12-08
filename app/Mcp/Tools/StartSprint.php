@@ -24,7 +24,7 @@ class StartSprint extends Tool
     public function handle(Request $request, ProjectService $projects, SprintService $sprints): Response
     {
         [, $sprint] = $this->projectAndSprint($request, $projects, $sprints);
-        $sprint = $sprints->start($sprint, $request->validate((new StartSprintRequest)->rules()));
+        $sprint = $sprints->start($sprint, $request->validate((new StartSprintRequest)->rules()), $request->user());
 
         return $this->result(
             "Started {$sprint->name}: {$sprint->start_date->toDateString()} to {$sprint->end_date->toDateString()}.",

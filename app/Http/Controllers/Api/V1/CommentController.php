@@ -65,7 +65,7 @@ class CommentController extends Controller
     {
         $comment = $this->comments->resolve($request->user(), $comment);
         Gate::authorize('delete', $comment);
-        $this->comments->delete($comment);
+        $this->comments->delete($comment, $request->user());
 
         return response()->noContent();
     }

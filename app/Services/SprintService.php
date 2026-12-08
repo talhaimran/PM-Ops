@@ -15,7 +15,7 @@ class SprintService
 {
     public const DEFAULT_LENGTH_DAYS = 14;
 
-    public function __construct(private ActivityLogger $activity, private HistoryRecorder $history) {}
+    public function __construct(private ActivityLogger $activity, private HistoryRecorder $history, private WebhookService $webhooks) {}
 
     /** @param array{name?: ?string, goal?: ?string, start_date?: ?string, end_date?: ?string} $data */
     public function create(Project $project, array $data): Sprint
@@ -57,10 +57,10 @@ class SprintService
         });
     }
 
-    /** @param array{start_date?: ?string, end_date?: ?string} $data */
-    public function start(Sprint $sprint, array $data): Sprint
+    /** @param array{start_date?: ?string, end_date?: ?string} $data ($actor: who started it, named by the sprint.started webhook event) */
+    public function start(Sprint $sprint, array $data, ?User $actor = null): Sprint
     {
-        return DB::transaction(function () use ($sprint, $data) {
+        return DB::transaction(function () use ($sprint, $data, $actor) {
             Project::whereKey($sprint->project_id)->lockForUpdate()->first();
 
             if ($sprint->state !== SprintState::Planned) {
@@ -83,6 +83,7 @@ class SprintService
                 'started_at' => now(),
                 'active_project_id' => $sprint->project_id,
             ]);
+            $this->webhooks->emit($sprint->project, 'sprint.started', ['sprint' => $sprint, 'changes' => ['state' => ['from' => SprintState::Planned->value, 'to' => SprintState::Active->value]]], $actor);
 
             return $sprint;
         });
@@ -113,6 +114,7 @@ class SprintService
             }
 
             $sprint->update(['state' => SprintState::Completed, 'completed_at' => now(), 'active_project_id' => null]);
+            $this->webhooks->emit($sprint->project, 'sprint.completed', ['sprint' => $sprint, 'changes' => ['state' => ['from' => SprintState::Active->value, 'to' => SprintState::Completed->value]]], $actor);
 
             return $open->count();
         });

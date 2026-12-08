@@ -12,6 +12,7 @@ use App\Models\Project;
 use App\Models\ProjectCategory;
 use App\Models\Status;
 use App\Models\User;
+use App\Models\Webhook;
 use App\Models\Workspace;
 use App\Models\WorkspaceInvitation;
 use Illuminate\Database\Eloquent\Model;
@@ -103,6 +104,8 @@ class AuditLogger
             $target instanceof User, $target instanceof WorkspaceInvitation => $target->email,
             $target instanceof PersonalAccessToken => $target->name,
             $target instanceof Agent => $target->label(),
+            // Host and path only: receivers put tokens in the query.
+            $target instanceof Webhook => $target->shownUrl(),
             $target instanceof Status, $target instanceof AgentRole, $target instanceof ProjectCategory, $target instanceof Group => $target->name,
             default => null,
         };
