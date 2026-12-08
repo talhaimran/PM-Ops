@@ -170,7 +170,11 @@ export default function Webhooks({
                 <SecretOnce
                     title="Signing secret"
                     value={secret.value}
-                    onClose={() => setSecret(null)}
+                    onClose={() => {
+                        setSecret(null);
+                        // Drop it from this history entry too, so Back doesn't show it again (PR 3 scan F1).
+                        router.replace({ props: (props) => ({ ...props, flash: { ...(props.flash as object), secret: null } }), preserveScroll: true, preserveState: true });
+                    }}
                     help={
                         <>
                             For {secret.url}. Each send carries <code className="rounded-ctl bg-card-2 px-1">X-Pm-Signature: sha256=…</code>, the HMAC-SHA256 of <code className="rounded-ctl bg-card-2 px-1">timestamp.body</code> with this secret.
