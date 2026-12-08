@@ -185,3 +185,9 @@ test('DevLink::forIssue groups branches, PRs and the latest 10 commits with a to
         ->and(array_keys($links['pull_requests'][0]))->toBe(['type', 'repo', 'title', 'state', 'check_status', 'url', 'updated_at'])
         ->and($links['pull_requests'][0])->toMatchArray(['type' => 'pr', 'repo' => 'acme/web', 'state' => 'open', 'url' => 'https://github.com/acme/web/pull/12']);
 });
+
+test('keys in reverse order (WEB-3 then WEB-1) still link both issues (rows written in issue id order)', function () {
+    githubPost($this->c, 'pull_request', ($this->pr)(['title' => 'WEB-3 and then WEB-1']))->assertOk();
+
+    expect(DevLink::orderBy('id')->pluck('issue_id')->all())->toBe([($this->issue)(1)->id, ($this->issue)(3)->id]);
+});

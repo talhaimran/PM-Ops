@@ -18,6 +18,9 @@ use Throwable;
  */
 class DevLinkService
 {
+    /** A completed check run's conclusions, as GitHub sends them. */
+    private const CONCLUSIONS = ['success', 'failure', 'neutral', 'cancelled', 'skipped', 'timed_out', 'action_required', 'stale', 'startup_failure'];
+
     public function __construct(private ActivityLogger $activity) {}
 
     public function handle(GithubConnection $connection, string $event, array $payload): void
@@ -100,14 +103,17 @@ class DevLinkService
     {
         $id = is_array($run) ? ($run['id'] ?? null) : null;
         $name = self::text($run['name'] ?? null);
-        $status = self::text($run['status'] ?? null);
-        if (! is_int($id) || $name === null || $status === null) {
+        $status = $run['status'] ?? null;
+        $conclusion = $run['conclusion'] ?? null;
+        $done = $status === 'completed';
+        // GitHub's own values only: anything else is ignored (no entry, no cap slot).
+        if (! is_int($id) || $name === null || ! in_array($status, ['queued', 'in_progress', 'completed', 'requested', 'waiting', 'pending'], true)
+            || ! in_array($conclusion, $done ? self::CONCLUSIONS : [null], true)) {
             return;
         }
-        $done = $status === 'completed';
         $app = is_int(Arr::get($run, 'app.id')) ? Arr::get($run, 'app.id') : 0;
         $this->recordCheck($connection, self::sha($run['head_sha'] ?? null), 'run:'.$app.':'.Str::limit($name, 100, ''), [
-            'id' => $id, 'state' => $done ? (self::text($run['conclusion'] ?? null) ?? 'neutral') : $status, 'done' => $done,
+            'id' => $id, 'state' => $done ? $conclusion : $status, 'done' => $done,
         ], fn (array $old) => $old['id'] > $id || ($old['id'] === $id && $old['done'] && ! $done));
     }
 
@@ -175,7 +181,7 @@ class DevLinkService
 
     /**
      * One transaction for the delivery, as GitHub (via github, no user). Items are [issue numbers, row, PR activity text or false];
-     * at most pm.github_max_links issue-item rows, the rest ignored.
+     * at most pm.github_max_links issue-item rows, the rest ignored. Each item's rows are written in issue id order (lock order).
      * shortcut: a key removed from a PR title later doesn't unlink; unlink on edit if people ask.
      *
      * @param  list<array{list<int>, array<string, mixed>, string|false}>  $items
@@ -194,10 +200,9 @@ class DevLinkService
         try {
             DB::transaction(function () use ($connection, $items, $issues, &$budget) {
                 foreach ($items as [$numbers, $row, $activity]) {
-                    foreach ($numbers as $number) {
-                        if (! ($issue = $issues[$number] ?? null)) {
-                            continue;
-                        }
+                    // Issue id order, the order recordCheck locks a PR's rows in, so a synchronize and a check event can't deadlock.
+                    // (Eloquent's only() matches primary keys, not these number keys.)
+                    foreach (collect($numbers)->map(fn ($n) => $issues[$n] ?? null)->filter()->sortBy('id') as $issue) {
                         if ($budget-- <= 0) {
                             return;
                         }

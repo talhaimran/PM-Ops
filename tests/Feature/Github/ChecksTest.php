@@ -2,6 +2,7 @@
 
 use App\Models\DevLink;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 
 // Spec 7.14 (owner decision): a PR's check status comes from GitHub's check_run and status events; no API call.
@@ -131,3 +132,12 @@ test('malformed check payloads never 500 and change nothing', function (array $p
     'status without context' => [['status', ['sha' => sha1('head'), 'state' => 'failure']]],
     'status with an unknown state' => [['status', ['sha' => sha1('head'), 'context' => 'x', 'state' => 'exploded']]],
 ]);
+
+test('a check run with an unknown status or conclusion (e.g. 10 KB) is ignored: no entry, no cap slot', function () {
+    ($this->run)(1, 'build', 'completed', str_repeat('x', 10240));
+    ($this->run)(2, 'lint', 'exploded');
+    ($this->run)(3, 'test', 'queued', 'success');
+
+    expect($this->row->fresh())->checks->toBeNull()->check_status->toBeNull()
+        ->and(strlen((string) DB::table('dev_links')->where('id', $this->row->id)->value('checks')))->toBeLessThan(100);
+});
