@@ -14,6 +14,7 @@ use App\Exceptions\PlanLimitReached;
 use App\Models\Activity;
 use App\Models\Attachment;
 use App\Models\Column;
+use App\Models\DevLink;
 use App\Models\Group;
 use App\Models\Issue;
 use App\Models\IssueLink;
@@ -618,6 +619,7 @@ class IssueService
 
         $issue->loadMissing(self::DISPLAY);
         $issue->scheduleWarning = $this->links->scheduleWarning($issue, $viewer);
+        $issue->devLinks = DevLink::forIssue($issue);
 
         return $issue->load([
             'subtasks' => fn ($q) => $q->with('status')->orderBy('number'),
@@ -668,6 +670,7 @@ class IssueService
 
         return $this->query($user, $project, $params)
             ->withBlocked($user)
+            ->withPr()
             ->with(self::DISPLAY)
             ->paginate($perPage, page: $page);
     }

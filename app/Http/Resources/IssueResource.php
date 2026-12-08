@@ -64,6 +64,9 @@ class IssueResource extends JsonResource
             // 2-R6: "ask" saved the due date and moved nothing; these are the dates that would apply (send shift_successors: true).
             'proposed_shifts' => $this->when($this->resource->proposedShifts !== null, fn () => $this->resource->proposedShifts),
             'warning' => $this->when($this->resource->proposedShifts !== null, fn () => LinkService::shiftWarning($this->resource, $this->resource->proposedShifts)),
+            // 7-R19: the PR badge's state on lists (Issue::withPr); the full links only on the single issue (IssueService::loadFull).
+            'pr' => $this->when(array_key_exists('pr', $this->resource->getAttributes()), fn () => $this->resource->getAttributes()['pr']),
+            'dev_links' => $this->when($this->resource->devLinks !== null, fn () => $this->resource->devLinks),
             'subtasks' => $this->whenLoaded('subtasks', fn () => $this->subtasks->map($child)->all()),
             'epic_issues' => $this->whenLoaded('epicIssues', fn () => $this->epicIssues->map($child)->all()),
             'comments' => $this->whenLoaded('comments', fn () => CommentResource::collection($this->comments)->resolve()),

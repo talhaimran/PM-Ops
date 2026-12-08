@@ -1,4 +1,5 @@
 import Avatar from '@/Components/Avatar';
+import PrBadge from '@/Components/PrBadge';
 import CompleteSprintModal from '@/Components/CompleteSprintModal';
 import FilterBar from '@/Components/FilterBar';
 import IssueFormModal from '@/Components/IssueFormModal';
@@ -48,6 +49,8 @@ export interface Card {
     version: number;
     /** Spec 7.5: an unresolved blocker you can see. */
     blocked?: boolean;
+    /** 7-R19: the most relevant GitHub PR. */
+    pr?: 'open' | 'merged' | null;
 }
 
 interface BoardData {
@@ -334,6 +337,7 @@ function CardView({ card, dragging = false, chip }: { card: Card; dragging?: boo
                         Blocked
                     </span>
                 )}
+                <PrBadge pr={card.pr} />
                 {card.assignee && <Avatar name={card.assignee.name} email={card.assignee.email} className="ms-auto" />}
             </div>
         </div>

@@ -126,6 +126,26 @@ export interface AgentRef {
 }
 
 /** Spec 7.8 on the issue page: signed `url` / `thumb` (10 minutes) only for what this viewer may open; `can_delete` is the server's answer. */
+/** Spec 7.14 (7-R19): a branch, PR or commit linked from GitHub. */
+export interface DevLinkItem {
+    type: 'branch' | 'pr' | 'commit';
+    repo: string;
+    title: string;
+    state: 'open' | 'draft' | 'merged' | 'closed' | null;
+    check_status: 'passing' | 'failing' | 'pending' | null;
+    url: string;
+    updated_at: string | null;
+}
+
+/** On the full issue page `connected` says whether the project has a GitHub repo. */
+export interface DevLinks {
+    branches: DevLinkItem[];
+    pull_requests: DevLinkItem[];
+    commits: DevLinkItem[];
+    commits_total: number;
+    connected?: boolean;
+}
+
 export interface AttachmentItem {
     id: number;
     name: string;
@@ -175,6 +195,9 @@ export interface Issue {
     epic_issues?: IssueLink[];
     comments?: Comment[];
     attachments?: AttachmentItem[];
+    dev_links?: DevLinks;
+    /** 7-R19: the PR badge's state on lists. */
+    pr?: 'open' | 'merged' | null;
     pending_approvals?: ApprovalRequest[];
     /** Spec 5.1: the viewer's latest agent run here and what "Ask agent" offers (null without Mode C or a provider). */
     ai?: { run: AgentRun | null; ask: AskAgentData | null };

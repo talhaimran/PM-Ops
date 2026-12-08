@@ -44,6 +44,7 @@ class BoardResource extends JsonResource
             // Spec 7.5: only where the query asked for it (Issue::withBlocked).
             // Spec 5.1: the Focus group, on My issues rows only.
             ...(array_key_exists('focus', $issue->getAttributes()) ? ['focus' => $issue->getAttributes()['focus']] : []),
+            ...(array_key_exists('pr', $issue->getAttributes()) ? ['pr' => $issue->getAttributes()['pr']] : []),
             ...(array_key_exists('blocked', $issue->getAttributes()) ? ['blocked' => (bool) $issue->getAttributes()['blocked']] : []),
         ];
     }

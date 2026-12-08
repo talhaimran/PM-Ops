@@ -88,6 +88,9 @@ export const FIELD_DEFS: FieldDef[] = [
     list('via', 'Changed via', 'channels', (o) => raw(o.via)),
     list('by_agent', 'By agent', 'agents', (o) => o.agents),
     bool('has_attachments', 'Has attachments'),
+    bool('has_open_pr', 'Has open PR'),
+    bool('pr_merged', 'PR merged'),
+    bool('has_branch', 'Has branch'),
 ];
 
 export const def = (name: string) => FIELD_DEFS.find((d) => d.name === name);

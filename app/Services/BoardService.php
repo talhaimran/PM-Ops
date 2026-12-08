@@ -29,6 +29,7 @@ class BoardService
         $issues = $this->issues
             ->filter($project->issues()->where('type', '!=', IssueType::Epic->value)->getQuery(), $filters, $viewer)
             ->withBlocked($viewer)
+            ->withPr()
             ->with(['assignee', 'labels', 'parent', 'status'])
             ->orderBy('rank')
             ->limit(self::LIMIT + 1)

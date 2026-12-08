@@ -30,7 +30,7 @@ class DevLink extends Model
      *
      * @return array{branches: list<array>, pull_requests: list<array>, commits: list<array>, commits_total: int}
      */
-    public static function forIssue(Issue $issue): array
+    public static function forIssue(Issue $issue, int $commits = 10): array
     {
         $newest = fn () => self::where('issue_id', $issue->id)->orderByRaw('coalesce(source_updated_at, updated_at) desc')->orderByDesc('id');
         $others = $newest()->where('type', '!=', 'commit')->get()->groupBy('type');
@@ -38,7 +38,7 @@ class DevLink extends Model
         return [
             'branches' => ($others['branch'] ?? collect())->map->shown()->values()->all(),
             'pull_requests' => ($others['pr'] ?? collect())->map->shown()->values()->all(),
-            'commits' => $newest()->where('type', 'commit')->limit(10)->get()->map->shown()->all(),
+            'commits' => $newest()->where('type', 'commit')->limit($commits)->get()->map->shown()->all(),
             'commits_total' => self::where('issue_id', $issue->id)->where('type', 'commit')->count(),
         ];
     }

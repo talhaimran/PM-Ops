@@ -40,6 +40,9 @@ class Issue extends Model
     /** Set by IssueService::loadFull: the links the viewer can see, grouped by type name (spec 7.5, 2-D2); never stored. */
     public ?array $links = null;
 
+    /** Set by IssueService::loadFull: DevLink::forIssue for get_issue and REST; never stored. */
+    public ?array $devLinks = null;
+
     /** Spec 7.11: the version a new issue starts at (the column default), so a created model carries it too. */
     protected $attributes = ['version' => 1];
 
@@ -195,6 +198,16 @@ class Issue extends Model
     public function scopeWithBlocked(Builder $query, User $viewer): void
     {
         $query->withExists(['blockers as blocked' => fn ($q) => $q->open()->visibleTo($viewer)]);
+    }
+
+    /** 7-R19: adds `pr` = 'open' (open or draft PR) / 'merged' / null from the most relevant PR. One subquery per page. */
+    public function scopeWithPr(Builder $query): void
+    {
+        if (empty($query->getQuery()->columns)) {
+            $query->select('issues.*');
+        }
+        $query->addSelect(['pr' => DevLink::where('type', 'pr')->whereColumn('dev_links.issue_id', 'issues.id')
+            ->selectRaw("case when max(state in ('open', 'draft')) = 1 then 'open' when max(state = 'merged') = 1 then 'merged' end")]);
     }
 
     /** Approval requests still waiting for a person (A2), oldest first. */

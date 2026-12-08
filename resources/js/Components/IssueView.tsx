@@ -1,6 +1,7 @@
 import AgentLabel from '@/Components/AgentLabel';
 import AiBox from '@/Components/AiBox';
 import Attachments from '@/Components/Attachments';
+import DevelopmentPanel from '@/Components/DevelopmentPanel';
 import Avatar from '@/Components/Avatar';
 import CloneModal from '@/Components/CloneModal';
 import DateShiftDialog from '@/Components/DateShiftDialog';
@@ -491,6 +492,9 @@ export default function IssueView({
 
                 {/* Spec 5.1: the full page holds the attachments panel, not the drawer. */}
                 {full && issue.attachments && <Attachments issueKey={issue.key} files={issue.attachments} canUpload={can.contribute} />}
+
+                {/* Spec 5.1: Development follows Attachments on the full page only. */}
+                {full && issue.dev_links && <DevelopmentPanel issueKey={issue.key} links={issue.dev_links} canConnect={can.manage} />}
 
                 {full && linkList('Issues in this epic', issue.epic_issues)}
                 {full && linkList('Sub-tasks', issue.subtasks, true)}
