@@ -11,6 +11,7 @@ use App\Models\WebhookDelivery;
 use App\Services\AiRequestGuard;
 use App\Services\Entitlements;
 use App\Services\NotificationService;
+use App\Services\WebhookService;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 
@@ -120,6 +121,7 @@ test('the page offers the saved filters this person can see in the project, and 
     $props = ($this->props)($this->actingAs($this->ann)->get($this->base));
 
     expect(collect($props['saved_filters'])->pluck('name')->all())->toBe(['Mine'])
+        ->and($props['excluded'])->toEqual([...WebhookService::VIEWER_FIELDS, 'project', 'me'])
         ->and($props['filter_options'])->toHaveKeys(['types', 'statuses'])
         ->and($mine->id)->toBe($props['saved_filters'][0]['id']);
 });

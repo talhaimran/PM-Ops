@@ -60,6 +60,7 @@ export default function Webhooks({
     limit,
     filter_options,
     saved_filters,
+    excluded,
 }: {
     project: Project;
     webhooks: Hook[];
@@ -68,6 +69,7 @@ export default function Webhooks({
     limit: number;
     filter_options: FilterOptions;
     saved_filters: SavedFilterItem[];
+    excluded: string[];
 }) {
     const { flash, billing, workspace } = usePage().props as unknown as {
         flash?: { secret?: { value: string; url: string } | null; webhookTest?: TestResult | null };
@@ -111,7 +113,7 @@ export default function Webhooks({
 
                 {editing && (
                     <section ref={form} className="rounded-card bg-card p-5 shadow sm:p-6" aria-label={editing === 'new' ? 'New webhook' : 'Edit webhook'}>
-                        <WebhookForm key={editing === 'new' ? 'new' : editing.id} project={project} hook={editing === 'new' ? null : editing} events={events} options={filter_options} saved={saved_filters} onClose={() => setEditing(null)} />
+                        <WebhookForm key={editing === 'new' ? 'new' : editing.id} project={project} hook={editing === 'new' ? null : editing} events={events} options={filter_options} saved={saved_filters} excluded={excluded} onClose={() => setEditing(null)} />
                     </section>
                 )}
 
@@ -256,6 +258,7 @@ function WebhookForm({
     events,
     options,
     saved,
+    excluded,
     onClose,
 }: {
     project: Project;
@@ -263,6 +266,7 @@ function WebhookForm({
     events: string[];
     options: FilterOptions;
     saved: SavedFilterItem[];
+    excluded: string[];
     onClose: () => void;
 }) {
     const form = useForm({
@@ -316,7 +320,7 @@ function WebhookForm({
                 <FilterBar
                     filter={form.data.filter}
                     options={options}
-                    text={false}
+                    exclude={excluded}
                     // Changing it by hand makes it no longer "the saved filter".
                     onChange={(next) => form.setData((d) => ({ ...d, filter: next, filter_name: null }))}
                     onClear={() => form.setData((d) => ({ ...d, filter: {}, filter_name: null }))}

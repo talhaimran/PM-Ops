@@ -58,7 +58,7 @@ export default function WebhookDeliveries({ project, webhook, paused, deliveries
                         <table className="min-w-full text-left text-md">
                             <thead className="border-b border-line text-xs text-muted">
                                 <tr>
-                                    {['Event', 'Status', 'Code', 'Time taken', 'Attempts', 'Sent', ''].map((h, i) => (
+                                    {['Event', 'Status', 'Code', 'Time taken', 'Attempts', 'Created', ''].map((h, i) => (
                                         <th key={i} scope="col" className="whitespace-nowrap px-3 py-2 font-normal">
                                             {h || <span className="sr-only">Actions</span>}
                                         </th>

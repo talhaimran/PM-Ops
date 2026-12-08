@@ -42,6 +42,8 @@ class WebhookController extends Controller
             // Without the entitlement the webhooks stay but send nothing (7-R20).
             'paused' => $this->entitlements->get($project->workspace, Entitlement::Webhooks) === false,
             'limit' => (int) config('pm.webhooks_per_project'),
+            // Fields and values the filter bar must not offer: they depend on who is looking (7-R8), and the project is fixed.
+            'excluded' => [...WebhookService::VIEWER_FIELDS, 'project', 'me'],
             'filter_options' => $this->filters->options($request->user(), $project),
             'saved_filters' => SavedFilterResource::collection($this->saved->menu($request->user(), $project))->resolve(),
         ]);
