@@ -23,8 +23,6 @@ beforeEach(function () {
     $this->export = fn () => $this->actingAs($this->ann)->get(w('/projects/WEB/export.zip'));
 });
 
-afterEach(fn () => array_map('unlink', glob(sys_get_temp_dir().'/pm-export*') ?: []));
-
 test('the zip holds export.json with each issue\'s attachments and every listed file byte for byte', function () {
     $a = ($this->store)($this->issue, 'notes.txt', 'AAA');
     $b = ($this->store)($this->issue, 'ünï cöde.txt', 'BBB');

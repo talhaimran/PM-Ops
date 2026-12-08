@@ -86,7 +86,7 @@ class WorkspaceService
             } catch (ValidationException $e) {
                 throw ValidationException::withMessages(['logo' => 'The logo '.$e->getMessage()]);
             }
-            $img = imagecreatefromwebp($thumb);
+            $img = imagecreatefromwebp($thumb) ?: throw ValidationException::withMessages(['logo' => "The logo can't be read as an image."]);
             $scale = min(1, 256 / max(imagesx($img), imagesy($img)));
             $img = $scale < 1 ? imagescale($img, max(1, (int) round(imagesx($img) * $scale)), max(1, (int) round(imagesy($img) * $scale))) : $img;
             imagealphablending($img, false);

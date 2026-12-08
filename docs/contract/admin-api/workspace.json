@@ -55,7 +55,7 @@
         "viewers": { "type": "integer", "minimum": 0, "description": "Members who aren't billed." },
         "pending_billed_invitations": { "type": "integer", "minimum": 0, "description": "Extra billed people that pending invitations would add." },
         "projects": { "type": "integer", "minimum": 0 },
-        "storage_mb": { "type": "integer", "minimum": 0, "description": "0 until attachments (step 6)." },
+        "storage_mb": { "type": "integer", "minimum": 0, "description": "Attachment storage in MB, rounded up; deleted attachments count until purged." },
         "agents": { "type": "integer", "minimum": 0, "description": "Agents that aren't revoked." },
         "api_calls_30d": { "type": "integer", "minimum": 0, "description": "REST and MCP-over-HTTP calls by agents in the last 30 days." },
         "last_activity_at": { "$ref": "#/definitions/timestamp", "description": "Latest of members' last visit, issue activity and agents' last use." }

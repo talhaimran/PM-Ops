@@ -130,3 +130,21 @@ test('owner review: removing the logo with a failing delete still clears it and 
     expect($this->ws->refresh()->logo_path)->toBeNull();
     Log::shouldHaveReceived('warning')->withArgs(fn ($m, $c) => $m === 'Workspace logo file was not deleted.' && $c['path'] === $old)->once();
 });
+
+test('fetching another workspace\'s logo (the switcher does it on every page) changes neither current workspace nor last activity', function () {
+    $beta = makeWorkspace($this->owner, 'beta');
+    $beta->addMember($this->member, WorkspaceRole::Member);
+    ($this->upload)($this->owner, ($this->png)());
+    $this->actingAs($this->owner);
+    $this->post(w('/settings/logo'), ['logo' => ($this->png)()], ['Accept' => 'text/html']);
+    $this->member->forceFill(['current_workspace_id' => $this->ws->id])->save();
+    $this->ws->members()->updateExistingPivot($this->member->id, ['last_active_at' => now()]);
+    $beta->members()->updateExistingPivot($this->member->id, ['last_active_at' => null]);
+    expect($beta->refresh()->logo_path)->not->toBeNull();
+
+    $url = URL::temporarySignedRoute('workspace.logo', now()->addMinutes(10), ['workspace' => 'beta'], absolute: false);
+    $this->actingAs($this->member)->get($url)->assertOk()->assertHeader('Content-Type', 'image/webp');
+
+    expect($this->member->refresh()->current_workspace_id)->toBe($this->ws->id)
+        ->and($beta->members()->whereKey($this->member->id)->first()->pivot->last_active_at)->toBeNull();
+});

@@ -27,11 +27,12 @@ class PurgeDeletedIssues extends Command
         // Sub-tasks go with their parent at the DB level, so a row may already be gone when its turn comes.
         Issue::onlyTrashed()->where('deleted_at', '<', $before)->with('project')->eachById(function (Issue $issue) use (&$issues, $audit, $attachments) {
             DB::transaction(function () use (&$issues, $audit, $attachments, $issue) {
+                // Audit row first: its workspace FK takes the workspace row, which comes before child rows (an upload's order).
+                // E8: the audit log by key only; the title goes with the issue.
+                $audit->system('issue.purged', $issue, $issue->project->workspace()->first(), ['deleted_at' => $issue->deleted_at->toIso8601String()]);
                 // 6-R12: its and its sub-tasks' attachments, which the cascade would drop without their files.
                 $attachments->forget(Attachment::withTrashed()->whereIn('issue_id', Issue::withTrashed()->where('parent_id', $issue->id)->select('id'))
                     ->orWhere('issue_id', $issue->id)->get());
-                // E8: the audit log by key only; the title goes with the issue.
-                $audit->system('issue.purged', $issue, $issue->project->workspace()->first(), ['deleted_at' => $issue->deleted_at->toIso8601String()]);
                 $issues += (int) $issue->forceDelete();
             });
         });

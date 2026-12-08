@@ -11,6 +11,7 @@ use App\Models\Agent;
 use App\Models\AgentRun;
 use App\Models\AiProvider;
 use App\Models\ApprovalRequest;
+use App\Models\Attachment;
 use App\Models\CommentReaction;
 use App\Models\Group;
 use App\Models\InboxItem;
@@ -27,7 +28,10 @@ use App\Services\AgentRunService;
 use App\Services\SavedFilterService;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\PersonalAccessToken;
+
+beforeEach(fn () => Storage::fake('attachments'));
 
 test('demo seed builds a usable project and prints a working token', function () {
     $this->artisan('db:seed')
@@ -159,4 +163,16 @@ test('demo seed has one private and one shared saved filter, both starred by dem
     foreach ($filters as $filter) {
         expect($saved->run($filter, $demo, [])->total())->toBeGreaterThan(0);
     }
+});
+
+test('demo seed attaches a PNG to WEB-1 and shows it in the description', function () {
+    $this->artisan('db:seed')->assertSuccessful();
+
+    $web1 = Issue::where('number', 1)->sole();
+    $attachment = Attachment::sole();
+
+    expect($attachment->issue_id)->toBe($web1->id)
+        ->and($attachment->mime)->toBe('image/png')
+        ->and($web1->description)->toContain("](attachment:{$attachment->id})");
+    Storage::disk('attachments')->assertExists($attachment->path);
 });
