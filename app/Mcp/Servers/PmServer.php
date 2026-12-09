@@ -42,6 +42,7 @@ use App\Mcp\Tools\MoveIssue;
 use App\Mcp\Tools\MyIssues;
 use App\Mcp\Tools\ProjectSummary;
 use App\Mcp\Tools\RankBacklog;
+use App\Mcp\Tools\ReleaseVersion;
 use App\Mcp\Tools\RemoveReaction;
 use App\Mcp\Tools\RunSavedFilter;
 use App\Mcp\Tools\SearchIssues;
@@ -132,6 +133,7 @@ class PmServer extends Server
         ListVersions::class,
         CreateVersion::class,
         UpdateVersion::class,
+        ReleaseVersion::class,
         GetBacklog::class,
         RankBacklog::class,
         SearchIssues::class,

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Enums\VersionStatus;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Versions\ReleaseVersionRequest;
 use App\Http\Requests\Versions\StoreVersionRequest;
 use App\Http\Requests\Versions\UpdateVersionRequest;
 use App\Http\Resources\VersionResource;
@@ -14,6 +15,7 @@ use App\Services\VersionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 
@@ -41,12 +43,16 @@ class VersionController extends Controller
         return $this->present($this->versions->create($project, $request->user(), $request->validated()))->response()->setStatusCode(201);
     }
 
-    /** Get a version by name or id, with its issue counts (total, open, resolved). */
+    /**
+     * Get a version by name or id, with its issue counts (total, open, resolved) and, in `meta.summary`, the release
+     * summary over the issues you can see: counts per status category, open and resolved, points, and warnings.
+     */
     public function show(Request $request, string $key, string $versionRef): VersionResource
     {
         $project = $this->projects->resolve($request->user(), $key);
+        $version = $this->versions->resolve($project, $versionRef);
 
-        return $this->present($this->versions->resolve($project, $versionRef));
+        return $this->present($version)->additional(['meta' => ['summary' => $this->versions->summary($version, $request->user())]]);
     }
 
     /** Edit name, description or dates; archive or restore with `status`, or set `unreleased` to undo a release. `released` is set only by the Release action. */
@@ -56,6 +62,21 @@ class VersionController extends Controller
         Gate::authorize('contribute', $project);
 
         return $this->present($this->versions->update($this->versions->resolve($project, $versionRef), $request->user(), $request->validated()));
+    }
+
+    /**
+     * Release an unreleased version. Without `confirm: true` it is a preview that changes nothing (`meta.released` false,
+     * `meta.preview`: the summary plus `suggested_target` and `targets`). With it, open issues move to
+     * `move_open_issues_to` (another unreleased version, or `none` to leave them), then the version is released on
+     * `release_date` (default today). `meta.warnings` lists open, blocked and open-PR counts either way.
+     */
+    public function release(ReleaseVersionRequest $request, string $key, string $versionRef): VersionResource
+    {
+        $project = $this->projects->resolve($request->user(), $key);
+        Gate::authorize('contribute', $project);
+        $result = $this->versions->release($this->versions->resolve($project, $versionRef), $request->user(), $request->validated());
+
+        return $this->present($result['version'])->additional(['meta' => Arr::except($result, 'version')]);
     }
 
     private function present(Version $version): VersionResource
