@@ -109,6 +109,7 @@ Permissions: **Admins** manage settings, members, columns and the project itself
 | Field | Takes |
 |---|---|
 | `project`, `type`, `status` (name), `category`, `resolution`, `priority`, `label` | values (enums as listed in the schema) |
+| `fix_version`, `affects_version` | version names of the issue's project, `none` (no version) or `unreleased` (any unreleased version); an archived version still matches by name |
 | `assignee`, `reporter`, `watcher`, `mentioned` | email or `me`; `assignee` also `unassigned` |
 | `group` | group name or handle (`qa` matches either; `@qa` the handle only): the issue's Team is that group, or its assignee is in it |
 | `created`, `updated`, `resolved`, `due`, `start` | `{from, to}`, each `YYYY-MM-DD` or relative `today`, `-7d`, `+3d`, `-2w` (UTC days, inclusive) |

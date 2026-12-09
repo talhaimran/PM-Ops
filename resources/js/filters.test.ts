@@ -11,6 +11,8 @@ const options: FilterOptions = {
     via: ['web', 'mcp'],
     statuses: ['To Do', 'Done'],
     labels: ['frontend'],
+    versions: [],
+    archived_versions: [],
     sprints: ['Sprint 1'],
     members: [
         { name: 'Talha', email: 't@example.com' },

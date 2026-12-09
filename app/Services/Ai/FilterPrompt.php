@@ -38,6 +38,7 @@ class FilterPrompt
             'resolutions' => $options['resolutions'],
             'statuses' => $options['statuses'],
             'labels' => $options['labels'],
+            'versions' => [...$options['versions'], 'none', 'unreleased'],
             'groups' => $options['groups'],
             'sprints' => [...$options['sprints'], 'current', 'open', 'backlog'],
             'people' => [...collect($options['members'])->pluck('name')->unique()->values()->all(), 'me', 'unassigned'],

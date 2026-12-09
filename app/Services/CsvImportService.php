@@ -31,6 +31,8 @@ class CsvImportService
         'assignee' => ['assignee', 'assigneeemail'],
         'group' => ['team', 'group'],
         'labels' => ['labels', 'label'],
+        'fix_versions' => ['fixversions', 'fixversion'],
+        'affects_versions' => ['affectsversions', 'affectsversion'],
         'story_points' => ['estimate', 'storypoints', 'points'],
         'due_date' => ['due', 'duedate'],
         'start_date' => ['start', 'startdate'],
@@ -262,6 +264,11 @@ class CsvImportService
         return [$headers, $rows, $numbers];
     }
 
+    private function split(string $value, string $pattern): array
+    {
+        return array_values(array_filter(array_map('trim', preg_split($pattern, $value)), fn ($l) => $l !== ''));
+    }
+
     /** One row as issue input: mapped, non-empty cells only (so defaults apply); type and priority lower-cased; labels split on , or ;. */
     private function item(array $row, array $mapping): array
     {
@@ -270,7 +277,9 @@ class CsvImportService
             $value = trim($row[$column] ?? '');
             if ($value !== '') {
                 $item[$field] = match ($field) {
-                    'labels' => array_values(array_filter(array_map('trim', preg_split('/[,;]/', $value)), fn ($l) => $l !== '')),
+                    'labels' => $this->split($value, '/[,;]/'),
+                    // A version name may contain ";" (not ",").
+                    'fix_versions', 'affects_versions' => $this->split($value, '/,/'),
                     'type', 'priority' => Str::lower($value),
                     default => $value,
                 };

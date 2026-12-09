@@ -16,6 +16,8 @@ export interface FilterOptions {
     via: string[];
     statuses: string[];
     labels: string[];
+    versions: string[];
+    archived_versions: string[];
     sprints: string[];
     members: { name: string; email: string }[];
     groups: string[];
@@ -65,6 +67,8 @@ export const FIELD_DEFS: FieldDef[] = [
     list('resolution', 'Resolution', 'resolutions', (o) => plain(o.resolutions)),
     list('priority', 'Priority', 'priorities', (o) => plain(o.priorities)),
     list('label', 'Label', 'labels', (o) => raw(o.labels)),
+    list('fix_version', 'Fix version', 'fix versions', (o) => [{ value: 'none', label: 'No fix version' }, { value: 'unreleased', label: 'Unreleased' }, ...raw(o.versions)]),
+    list('affects_version', 'Affects version', 'affects versions', (o) => [{ value: 'none', label: 'No affects version' }, { value: 'unreleased', label: 'Unreleased' }, ...raw(o.versions)]),
     list('assignee', 'Assignee', 'assignees', people([{ value: 'unassigned', label: 'Unassigned' }])),
     list('reporter', 'Reporter', 'reporters', people()),
     list('watcher', 'Watcher', 'watchers', people()),
