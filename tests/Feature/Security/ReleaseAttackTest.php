@@ -12,6 +12,7 @@ use App\Services\LinkService;
 use App\Services\VersionService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Validation\ValidationException;
 
 /*
  * PR 3 review (step 8): attacks on version release beyond what ReleaseTest / ReleaseVisibilityTest pin. Each test asserts
@@ -224,4 +225,38 @@ test('an issue deleted while the release runs is skipped; the release still succ
         ->and(fixNames($b))->toBe(['1.1'])
         ->and(DB::table('issue_fix_versions')->where('issue_id', $this->a->id)->pluck('version_id')->all())->toBe([$this->v10->id])
         ->and($this->v10->fresh()->status)->toBe(VersionStatus::Released);
+});
+
+test('re-review 1: an issue deleted after the open set is read but before it is locked is skipped, not a 404', function () {
+    // The window the fix closes: the open set is read without a lock, then locked by id. A delete that commits in between
+    // must leave the issue out (the locking read sees deleted_at), not reach IssueService::save's 404.
+    $b = makeIssue($this->web, $this->ann, ['title' => 'Open B', 'fix_versions' => ['1.0']]);
+    $deleted = false;
+    DB::listen(function ($query) use (&$deleted) {
+        if (! $deleted && str_starts_with($query->sql, 'select `issues`.`id` from `issues`') && ! str_ends_with($query->sql, 'for update')) {
+            $deleted = true;
+            Issue::whereKey($this->a->id)->update(['deleted_at' => now()]);
+        }
+    });
+
+    $result = $this->svc->release($this->v10, $this->ann, ['move_open_issues_to' => '1.1', 'confirm' => true]);
+
+    expect($deleted)->toBeTrue()
+        ->and($result)->toMatchArray(['released' => true, 'moved' => 1, 'target' => '1.1'])
+        ->and(fixNames($b))->toBe(['1.1'])
+        ->and(DB::table('issue_fix_versions')->where('issue_id', $this->a->id)->pluck('version_id')->all())->toBe([$this->v10->id]);
+});
+
+test('re-review 1: a preview with today before the start date warns and writes nothing', function () {
+    $this->svc->update($this->v10, $this->ann, ['start_date' => now()->addMonth()->toDateString()]);
+    $before = attackSnapshot();
+
+    $result = $this->svc->release($this->v10->fresh(), $this->ann, ['move_open_issues_to' => '1.1']);
+
+    expect($result['released'])->toBeFalse()
+        ->and(array_column($result['warnings'], 'code'))->toContain('release_date_before_start')
+        ->and(attackSnapshot())->toBe($before);
+    expect(fn () => $this->svc->release($this->v10->fresh(), $this->ann, ['move_open_issues_to' => '1.1', 'confirm' => true]))
+        ->toThrow(ValidationException::class, 'The release date must be on or after the start date.');
+    expect(attackSnapshot())->toBe($before);
 });
