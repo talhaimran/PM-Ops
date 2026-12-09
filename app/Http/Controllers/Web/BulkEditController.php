@@ -11,7 +11,7 @@ use Illuminate\Http\RedirectResponse;
 class BulkEditController extends Controller
 {
     /** Change => how the Undo toast names it. */
-    private const NAMES = ['assignee' => 'assignee', 'group' => 'team', 'status' => 'status', 'priority' => 'priority', 'labels_add' => 'labels', 'labels_remove' => 'labels', 'sprint' => 'sprint', 'estimate' => 'estimate'];
+    private const NAMES = ['assignee' => 'assignee', 'group' => 'team', 'status' => 'status', 'priority' => 'priority', 'labels_add' => 'labels', 'labels_remove' => 'labels', 'fix_versions_add' => 'fix versions', 'fix_versions_remove' => 'fix versions', 'affects_versions_add' => 'affects versions', 'affects_versions_remove' => 'affects versions', 'sprint' => 'sprint', 'estimate' => 'estimate'];
 
     public function __construct(private BulkEditService $bulk) {}
 

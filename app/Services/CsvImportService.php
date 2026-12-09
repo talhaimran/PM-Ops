@@ -31,6 +31,8 @@ class CsvImportService
         'assignee' => ['assignee', 'assigneeemail'],
         'group' => ['team', 'group'],
         'labels' => ['labels', 'label'],
+        'fix_versions' => ['fixversions', 'fixversion'],
+        'affects_versions' => ['affectsversions', 'affectsversion'],
         'story_points' => ['estimate', 'storypoints', 'points'],
         'due_date' => ['due', 'duedate'],
         'start_date' => ['start', 'startdate'],
@@ -270,7 +272,7 @@ class CsvImportService
             $value = trim($row[$column] ?? '');
             if ($value !== '') {
                 $item[$field] = match ($field) {
-                    'labels' => array_values(array_filter(array_map('trim', preg_split('/[,;]/', $value)), fn ($l) => $l !== '')),
+                    'labels', 'fix_versions', 'affects_versions' => array_values(array_filter(array_map('trim', preg_split('/[,;]/', $value)), fn ($l) => $l !== '')),
                     'type', 'priority' => Str::lower($value),
                     default => $value,
                 };

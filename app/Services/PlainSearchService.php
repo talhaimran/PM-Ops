@@ -97,6 +97,7 @@ class PlainSearchService
         $schema = FilterService::schema()['properties'];
         $choices = [
             'project' => $options['projects'], 'status' => $options['statuses'], 'label' => $options['labels'],
+            'fix_version' => [...$options['versions'], 'none', 'unreleased'], 'affects_version' => [...$options['versions'], 'none', 'unreleased'],
             'sprint' => [...$options['sprints'], 'current', 'open', 'backlog', 'active'], 'group' => $options['groups'],
         ];
         $people = collect($options['members'])->groupBy(fn ($m) => mb_strtolower($m['name']));

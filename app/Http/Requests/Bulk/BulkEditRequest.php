@@ -33,7 +33,7 @@ class BulkEditRequest extends FormRequest
             ? ['items' => ['required', 'array', 'min:1', $max], ...$items, 'confirm' => ['sometimes', 'boolean']]
             // The filter is checked by FilterService::normalize, which names the forms each field takes.
             : ['keys' => ['required_without:all', 'array', 'min:1', $max], 'keys.*' => ['string', $key], 'all' => ['sometimes', 'accepted'], 'filter' => ['sometimes', 'array']];
-        $fields = ['assignee', 'group', 'status', 'priority', 'labels_add', 'labels_remove', 'sprint', 'estimate'];
+        $fields = ['assignee', 'group', 'status', 'priority', 'labels_add', 'labels_remove', 'fix_versions_add', 'fix_versions_remove', 'affects_versions_add', 'affects_versions_remove', 'sprint', 'estimate'];
 
         return [
             ...$selection,
@@ -48,6 +48,10 @@ class BulkEditRequest extends FormRequest
             'changes.labels_add.*' => ['string', 'max:50'],
             'changes.labels_remove' => ['sometimes', 'array', 'max:20'],
             'changes.labels_remove.*' => ['string', 'max:50'],
+            ...collect(['fix_versions_add', 'fix_versions_remove', 'affects_versions_add', 'affects_versions_remove'])->flatMap(fn ($f) => [
+                "changes.{$f}" => ['sometimes', 'array', 'max:20'],
+                "changes.{$f}.*" => ['string', 'max:60'],
+            ])->all(),
             // null = the backlog.
             'changes.sprint' => ['nullable', 'string', 'max:100'],
             'changes.estimate' => ['nullable', 'integer', 'min:0', 'max:1000'],
@@ -63,7 +67,7 @@ class BulkEditRequest extends FormRequest
             'keys.max' => $tooMany,
             'items.max' => $tooMany,
             'changes.required' => 'Choose at least one change.',
-            'changes.array' => 'Changes can be: assignee, group, status, priority, labels_add, labels_remove, sprint, estimate or delete.',
+            'changes.array' => 'Changes can be: assignee, group, status, priority, labels_add, labels_remove, fix_versions_add, fix_versions_remove, affects_versions_add, affects_versions_remove, sprint, estimate or delete.',
             'changes.delete.prohibits' => 'Delete goes on its own, without other changes.',
             'changes.priority.enum' => 'The priority must be one of: '.implode(', ', IssuePriority::values()).'.',
         ];

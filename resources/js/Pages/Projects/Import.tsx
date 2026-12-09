@@ -23,6 +23,8 @@ const FIELDS: [string, string][] = [
     ['assignee', 'Assignee (email)'],
     ['group', 'Team'],
     ['labels', 'Labels'],
+    ['fix_versions', 'Fix versions'],
+    ['affects_versions', 'Affects versions'],
     ['story_points', 'Estimate'],
     ['due_date', 'Due'],
     ['start_date', 'Start'],

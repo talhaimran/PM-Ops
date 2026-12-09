@@ -10,7 +10,7 @@ import { router } from '@inertiajs/react';
 import { X } from 'lucide-react';
 import { PropsWithChildren, useState } from 'react';
 
-type Field = 'status' | 'assignee' | 'group' | 'priority' | 'labels_add' | 'labels_remove' | 'sprint' | 'estimate' | 'delete';
+type Field = 'status' | 'assignee' | 'group' | 'priority' | 'labels_add' | 'labels_remove' | 'fix_versions_add' | 'fix_versions_remove' | 'affects_versions_add' | 'affects_versions_remove' | 'sprint' | 'estimate' | 'delete';
 type Skip = { key: string; reason: string };
 export type Preview = { items: { key: string; version: number }[]; skipped: Skip[]; unchanged: string[]; warned: { key: string; message: string }[] };
 export type Bulk = { preview?: Preview; result?: { applied: string[]; skipped: Skip[]; unchanged: string[] } };
@@ -22,6 +22,10 @@ const FIELDS: { value: Field; label: string; noun: string }[] = [
     { value: 'priority', label: 'Priority', noun: 'priority' },
     { value: 'labels_add', label: 'Add label', noun: 'labels' },
     { value: 'labels_remove', label: 'Remove label', noun: 'labels' },
+    { value: 'fix_versions_add', label: 'Add fix version', noun: 'fix versions' },
+    { value: 'fix_versions_remove', label: 'Remove fix version', noun: 'fix versions' },
+    { value: 'affects_versions_add', label: 'Add affects version', noun: 'affects versions' },
+    { value: 'affects_versions_remove', label: 'Remove affects version', noun: 'affects versions' },
     { value: 'sprint', label: 'Sprint', noun: 'sprint' },
     { value: 'estimate', label: 'Estimate', noun: 'estimate' },
     { value: 'delete', label: 'Delete', noun: '' },
@@ -71,13 +75,14 @@ export default function BulkEditBar({
         priority: options.priorities.map((p) => ({ value: p, label: p[0].toUpperCase() + p.slice(1) })),
         labels_add: options.labels.map((l) => ({ value: l, label: l })),
         labels_remove: options.labels.map((l) => ({ value: l, label: l })),
+        ...Object.fromEntries(['fix_versions_add', 'fix_versions_remove', 'affects_versions_add', 'affects_versions_remove'].map((f) => [f, options.versions.map((v) => ({ value: v, label: v }))])),
         sprint: [{ value: '', label: 'Backlog' }, ...options.sprints.map((s) => ({ value: s, label: s }))],
     };
     const ready = field === 'delete' || field === 'estimate' || value !== null;
 
     const changes = () => {
         if (field === 'delete') return { delete: true };
-        if (field === 'labels_add' || field === 'labels_remove') return { [field]: [value] };
+        if (field === 'labels_add' || field === 'labels_remove' || field.endsWith('_add') || field.endsWith('_remove')) return { [field]: [value] };
         if (field === 'estimate') return { estimate: value === null || value === '' ? null : Number(value) };
         return { [field]: value === '' ? null : value };
     };

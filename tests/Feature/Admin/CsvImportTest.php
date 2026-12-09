@@ -98,7 +98,7 @@ test('an upload reads the header and the first 5 rows and suggests a mapping by 
         ->has('upload.sample', 5)
         ->where('upload.sample.4.0', 'Row 5')
         ->where('upload.mapping', ['title' => 0, 'description' => null, 'type' => 2, 'status' => 3, 'priority' => 4, 'assignee' => 5, 'group' => 6,
-            'labels' => 7, 'story_points' => 8, 'due_date' => 9, 'start_date' => 10, 'epic' => 11, 'parent' => 12]));
+            'labels' => 7, 'fix_versions' => null, 'affects_versions' => null, 'story_points' => 8, 'due_date' => 9, 'start_date' => 10, 'epic' => 11, 'parent' => 12]));
 });
 
 test('every field maps through the shared input shape; all good imports N issues by the importer, in file order, with one audit row', function () {

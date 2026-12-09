@@ -26,7 +26,9 @@ use Illuminate\Validation\ValidationException;
 class BulkEditService
 {
     /** Change => the issue field it writes (UndoService::forUpdate's names). */
-    private const FIELDS = ['assignee' => 'assignee', 'group' => 'group', 'status' => 'status', 'priority' => 'priority', 'labels_add' => 'labels', 'labels_remove' => 'labels', 'sprint' => 'sprint', 'estimate' => 'story_points'];
+    private const FIELDS = ['assignee' => 'assignee', 'group' => 'group', 'status' => 'status', 'priority' => 'priority', 'labels_add' => 'labels', 'labels_remove' => 'labels', 'fix_versions_add' => 'fix_versions', 'fix_versions_remove' => 'fix_versions', 'affects_versions_add' => 'affects_versions', 'affects_versions_remove' => 'affects_versions', 'sprint' => 'sprint', 'estimate' => 'story_points'];
+
+    private const VERSIONS = ['fix_versions', 'affects_versions'];
 
     /** update()'s answer when the issue already had every value (IssueService::update left its version alone). */
     private const UNCHANGED = 'unchanged';
@@ -58,7 +60,7 @@ class BulkEditService
 
         $out = ['items' => [], 'skipped' => [], 'unchanged' => [], 'warned' => []];
         $check = $this->checker($user, $changes);
-        foreach ($query->with(['project', 'status', 'labels', 'assignee', 'group', 'sprint'])->get() as $issue) {
+        foreach ($query->with(['project', 'status', 'labels', 'fixVersions', 'affectsVersions', 'assignee', 'group', 'sprint'])->get() as $issue) {
             [$reason, $status] = $check($issue);
             if ($reason) {
                 $out['skipped'][] = ['key' => $issue->key, 'reason' => $reason];
@@ -92,7 +94,7 @@ class BulkEditService
         if (count($items) > self::limit()) {
             throw ValidationException::withMessages(['bulk' => self::tooMany()]);
         }
-        $found = $this->keyed($user, array_column($items, 'key'))->with(['project', 'status', 'labels'])->get()->keyBy(fn (Issue $i) => $i->key);
+        $found = $this->keyed($user, array_column($items, 'key'))->with(['project', 'status', 'labels', 'fixVersions', 'affectsVersions'])->get()->keyBy(fn (Issue $i) => $i->key);
         $check = $this->checker($user, $changes);
 
         if (! empty($changes['delete'])) {
@@ -211,6 +213,14 @@ class BulkEditService
                 return "{$issue->key} would have more than 20 labels.";
             }
         }
+        foreach (self::VERSIONS as $field) {
+            if (isset($changes["{$field}_add"]) || isset($changes["{$field}_remove"])) {
+                $data[$field] = $this->versionNames($issue, $field, $changes);
+                if (count($data[$field]) > 20) {
+                    return "{$issue->key} would have more than 20 versions in {$field}.";
+                }
+            }
+        }
         $before = $this->undo->forUpdate($issue, array_values(array_unique(array_intersect_key(self::FIELDS, $changes))), $user);
 
         return $this->attempt(function () use ($user, $issue, $version, $data, $confirm, $before, &$undo) {
@@ -232,6 +242,15 @@ class BulkEditService
             ->unique(fn ($n) => Str::lower($n))->values()->all();
     }
 
+    /** The issue's version names in $field after its _add / _remove (case-insensitive). */
+    private function versionNames(Issue $issue, string $field, array $changes): array
+    {
+        $remove = array_map(Str::lower(...), $changes["{$field}_remove"] ?? []);
+
+        return $issue->{Str::camel($field)}->pluck('name')->reject(fn ($n) => in_array(Str::lower($n), $remove, true))->merge($changes["{$field}_add"] ?? [])
+            ->unique(fn ($n) => Str::lower($n))->values()->all();
+    }
+
     /** Whether $changes would leave $issue as it is ($status: the target the project rule resolved). Delete always changes. */
     private function unchanged(Issue $issue, array $changes, ?Status $status): bool
     {
@@ -246,7 +265,9 @@ class BulkEditService
             && (! array_key_exists('sprint', $changes) || $same($issue->sprint?->name, $changes['sprint']))
             && (! array_key_exists('estimate', $changes) || $issue->story_points === $changes['estimate'])
             && (! isset($changes['labels_add']) && ! isset($changes['labels_remove'])
-                || $labels($this->labels($issue, $changes)) === $labels($issue->labels->pluck('name')->all()));
+                || $labels($this->labels($issue, $changes)) === $labels($issue->labels->pluck('name')->all()))
+            && collect(self::VERSIONS)->every(fn ($field) => ! isset($changes["{$field}_add"]) && ! isset($changes["{$field}_remove"])
+                || $labels($this->versionNames($issue, $field, $changes)) === $labels($issue->{Str::camel($field)}->pluck('name')->all()));
     }
 
     /** Soft delete, if the issue is still at the version read at preview. */
@@ -316,6 +337,16 @@ class BulkEditService
         $have = $labels->isEmpty() ? collect() : $project->labels()->whereIn('name', $labels)->pluck('name')->map(Str::lower(...));
         if ($missing = $labels->first(fn ($n) => ! $have->contains(Str::lower(trim($n))))) {
             return ["{$project->key} has no label \"{$missing}\".", null];
+        }
+        // 8-R8: an unknown or archived name refuses the issue with the project's valid list (the same check an issue save makes).
+        foreach (self::VERSIONS as $field) {
+            if ($add = $changes["{$field}_add"] ?? null) {
+                try {
+                    app(VersionService::class)->resolveIds($project, $add, null, false, $field);
+                } catch (ValidationException $e) {
+                    return [collect($e->errors())->flatten()->first(), null];
+                }
+            }
         }
         // 5-R14: someone deactivated takes no new work (the batch Undo goes through IssueService, which lets it put them back).
         if (isset($changes['assignee']) && ! $project->activeMembers()->where('email', strtolower(trim($changes['assignee'])))->exists()) {

@@ -8,6 +8,7 @@ use App\Enums\LinkType;
 use App\Enums\Resolution;
 use App\Enums\SprintState;
 use App\Enums\StatusCategory;
+use App\Enums\VersionStatus;
 use App\Models\Activity;
 use App\Models\Agent;
 use App\Models\Attachment;
@@ -23,6 +24,7 @@ use App\Models\Project;
 use App\Models\Sprint;
 use App\Models\Status;
 use App\Models\User;
+use App\Models\Version;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\QueryException;
@@ -37,7 +39,7 @@ class FilterService
 {
     /** Every field, in canonical order (4-R2). */
     public const FIELDS = [
-        'project', 'type', 'status', 'category', 'resolution', 'priority', 'label',
+        'project', 'type', 'status', 'category', 'resolution', 'priority', 'label', 'fix_version', 'affects_version',
         'assignee', 'reporter', 'watcher', 'mentioned', 'group',
         'created', 'updated', 'resolved', 'due', 'start', 'overdue',
         'sprint', 'parent', 'epic', 'estimate',
@@ -131,6 +133,8 @@ class FilterService
             ->when($f['resolution'] ?? null, fn ($q, $v) => $q->whereIn('issues.resolution', $v))
             ->when($f['priority'] ?? null, fn ($q, $v) => $q->whereIn('issues.priority', $v))
             ->when($f['label'] ?? null, fn ($q, $v) => $q->whereHas('labels', fn ($l) => $l->whereIn('name', $v)))
+            ->when($f['fix_version'] ?? null, fn ($q, $v) => $this->versions($q, 'fixVersions', $v))
+            ->when($f['affects_version'] ?? null, fn ($q, $v) => $this->versions($q, 'affectsVersions', $v))
             ->when($f['assignee'] ?? null, fn ($q, $v) => $q->where(fn ($w) => $w->whereIn('issues.assignee_id', $ids($v))
                 ->when(in_array('unassigned', $v, true), fn ($w) => $w->orWhereNull('issues.assignee_id'))))
             ->when($f['reporter'] ?? null, fn ($q, $v) => $q->whereIn('issues.reporter_id', $ids($v)))
@@ -246,6 +250,8 @@ class FilterService
                 'resolution' => $list('Resolution.', Resolution::values()),
                 'priority' => $list('Priority.', IssuePriority::values()),
                 'label' => $list('Label name.'),
+                'fix_version' => $list('Fix version name, "none" (no fix version) or "unreleased" (any unreleased one).'),
+                'affects_version' => $list('Affects version name, "none" (no affects version) or "unreleased" (any unreleased one).'),
                 'assignee' => $list('Member email, "me" or "unassigned".'),
                 'reporter' => $list('Member email or "me".'),
                 'watcher' => $list('Member email or "me".'),
@@ -301,6 +307,8 @@ class FilterService
             'via' => self::VIA,
             'statuses' => Status::whereIn('id', DB::table('column_statuses')->join('columns', 'columns.id', '=', 'column_statuses.column_id')
                 ->whereIn('columns.project_id', $ids)->select('column_statuses.status_id'))->orderBy('name')->limit($limit)->pluck('name')->all(),
+            // Archived versions stay out of the choices; their names still filter.
+            'versions' => Version::whereIn('project_id', $ids)->usable()->limit($limit)->pluck('name')->unique()->values()->all(),
             'labels' => Label::whereIn('project_id', $ids)->distinct()->orderBy('name')->limit($limit)->pluck('name')->all(),
             'sprints' => Sprint::whereIn('project_id', $ids)->where('state', '!=', SprintState::Completed)->distinct()->orderBy('name')->limit($limit)->pluck('name')->all(),
             'members' => User::whereIn('id', DB::table('project_user')->whereIn('project_id', $ids)->select('user_id'))->orderBy('name')->limit($limit)->get(['name', 'email'])
@@ -319,6 +327,7 @@ class FilterService
         return [
             'project' => 'a project key', 'type' => IssueType::values(), 'status' => 'a status name', 'category' => StatusCategory::values(),
             'resolution' => Resolution::values(), 'priority' => IssuePriority::values(), 'label' => 'a label name',
+            'fix_version' => 'a version name, none or unreleased', 'affects_version' => 'a version name, none or unreleased',
             'assignee' => 'an email, me or unassigned', 'reporter' => $person, 'watcher' => $person, 'mentioned' => $person, 'group' => 'a group name, handle or @handle',
             'sprint' => 'current, open, backlog or a sprint name', 'parent' => $key, 'epic' => $key, 'blocked_by' => $key, 'linked_to' => $key,
             'via' => self::VIA, 'by_agent' => 'an agent name',
@@ -379,6 +388,8 @@ class FilterService
                     // "@qa" stays a handle (apply() matches it to handles only), in one case.
                     $field === 'group' && str_starts_with($v, '@') => strtolower($v),
                     in_array(strtolower($v), ['me', 'unassigned'], true) && in_array($field, ['assignee', 'reporter', 'watcher', 'mentioned'], true) => strtolower($v),
+                    // shortcut: a version literally named none or unreleased can't be picked by name, add a by-id form if one turns up.
+                    in_array($field, ['fix_version', 'affects_version'], true) && in_array(strtolower($v), ['none', 'unreleased'], true) => strtolower($v),
                     // shortcut: a sprint literally named open, current or backlog can't be picked by name, add a by-id form if one turns up.
                     $field === 'sprint' && in_array(strtolower($v), ['current', 'open', 'backlog', 'active'], true) => strtolower($v) === 'active' ? 'current' : strtolower($v),
                     default => $v,
@@ -423,6 +434,15 @@ class FilterService
         }
 
         return null;
+    }
+
+    /** 8-R7: names, `none` (no version) and `unreleased` (any unreleased version). An archived version still matches by name. */
+    private function versions(Builder $query, string $relation, array $values): Builder
+    {
+        return $query->where(fn ($w) => $w
+            ->when(in_array('none', $values, true), fn ($w) => $w->orDoesntHave($relation))
+            ->when(in_array('unreleased', $values, true), fn ($w) => $w->orWhereHas($relation, fn ($v) => $v->where('versions.status', VersionStatus::Unreleased)))
+            ->when(array_diff($values, ['none', 'unreleased']), fn ($w, $names) => $w->orWhereHas($relation, fn ($v) => $v->whereIn('versions.name', $names))));
     }
 
     /** Ids of the users named by email, plus $viewer for "me". */
