@@ -243,6 +243,8 @@ class ProjectService
                 ->withCount(['members' => fn ($q) => $q->whereIn('users.id', $project->loadMissing('workspace')->workspace->members()->select('users.id')->getQuery())])
                 ->withExists(['projects as team' => fn ($q) => $q->whereKey($project->id)])->orderBy('name')->orderBy('id')->get()
                 ->map(fn (Group $g) => ['name' => $g->name, 'handle' => $g->handle, 'people' => $g->members_count, 'team' => (bool) $g->team])->all(),
+            // 8-R7: unreleased then released, never archived (an issue's own archived version shows from the issue).
+            'versions' => $project->versions()->usable()->get(['name', 'status'])->map(fn ($v) => ['name' => $v->name, 'status' => $v->status->value])->all(),
             'types' => IssueType::values(),
             'priorities' => IssuePriority::values(),
         ];

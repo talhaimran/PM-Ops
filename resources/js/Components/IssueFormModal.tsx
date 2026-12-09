@@ -1,3 +1,4 @@
+import VersionPicker from '@/Components/VersionPicker';
 import InputError from '@/Components/InputError';
 import InputLabel from '@/Components/InputLabel';
 import Modal from '@/Components/Modal';
@@ -33,6 +34,8 @@ export default function IssueFormModal({
         assignee: '',
         group: '',
         labels: [] as string[],
+        fix_versions: [] as string[],
+        affects_versions: [] as string[],
         story_points: '',
         due_date: '',
         parent: parent ?? '',
@@ -182,6 +185,18 @@ export default function IssueFormModal({
                         </div>
                         <InputError className="mt-1" message={form.errors.labels} />
                     </fieldset>
+                )}
+
+                {options.versions.length > 0 && (
+                    <div className="grid gap-4 sm:grid-cols-2">
+                        {(['fix_versions', 'affects_versions'] as const).map((k) => (
+                            <fieldset key={k}>
+                                <legend className="text-sm font-medium text-text">{k === 'fix_versions' ? 'Fix versions' : 'Affects versions'}</legend>
+                                <VersionPicker label={k} options={options.versions} value={form.data[k]} onChange={(next) => form.setData(k, next)} />
+                                <InputError className="mt-1" message={form.errors[k]} />
+                            </fieldset>
+                        ))}
+                    </div>
                 )}
 
                 {field(

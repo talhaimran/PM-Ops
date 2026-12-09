@@ -197,6 +197,12 @@ function isolationRouteCases(): array
         'GET {workspace}/projects/{project}' => ['alpha/projects/{P}', []],
         'PATCH {workspace}/projects/{project}' => ['alpha/projects/{P}', ['name' => 'x']],
         'DELETE {workspace}/projects/{project}' => ['alpha/projects/{P}', $confirm],
+        // 8-R2: versions are found through the route's project only, so B's id and a missing one answer alike.
+        'GET {workspace}/projects/{project}/versions' => ['alpha/projects/{P}/versions', []],
+        'POST {workspace}/projects/{project}/versions' => ['alpha/projects/{P}/versions', ['name' => 'x']],
+        'GET {workspace}/projects/{project}/versions/{version}' => ['alpha/projects/{P}/versions/{V}', []],
+        'PATCH {workspace}/projects/{project}/versions/{version}' => ['alpha/projects/{P}/versions/{V}', ['name' => 'x']],
+        'POST {workspace}/projects/{project}/versions/{version}/release' => ['alpha/projects/{P}/versions/{V}/release', ['move_open_issues_to' => 'none', ...$confirm]],
         'GET {workspace}/projects/{project}/backlog' => ['alpha/projects/{P}/backlog', []],
         'POST {workspace}/projects/{project}/columns' => ['alpha/projects/{P}/columns', ['name' => 'x']],
         'POST {workspace}/projects/{project}/columns/{column}/statuses' => ['alpha/projects/{P}/columns/{COL}/statuses', ['status' => '{STN}']],

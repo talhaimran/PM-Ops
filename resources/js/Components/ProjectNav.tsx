@@ -1,4 +1,4 @@
-import { Columns3, List, ListTodo, Settings } from 'lucide-react';
+import { Columns3, List, ListTodo, Settings, Tag } from 'lucide-react';
 import { Link } from '@inertiajs/react';
 import { ReactNode } from 'react';
 
@@ -7,6 +7,7 @@ export const projectLinks = [
     ['projects.show', 'Board', Columns3],
     ['projects.backlog', 'Backlog', ListTodo],
     ['projects.issues.index', 'Issues', List],
+    ['projects.versions.index', 'Versions', Tag],
     ['projects.settings', 'Project settings', Settings],
 ] as const;
 
