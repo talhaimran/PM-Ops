@@ -77,8 +77,8 @@ export default function BulkEditBar({
         labels_remove: options.labels.map((l) => ({ value: l, label: l })),
         ...Object.fromEntries(['fix_versions_add', 'fix_versions_remove', 'affects_versions_add', 'affects_versions_remove'].map((f) => [
             f,
-            // Remove also offers archived versions: issues keep them.
-            (f.endsWith('_remove') ? [...options.versions, ...options.archived_versions] : options.versions).map((v) => ({ value: v, label: v })),
+            // Remove also offers archived versions (issues keep them); a name can be both across projects.
+            (f.endsWith('_remove') ? [...new Set([...options.versions, ...options.archived_versions])] : options.versions).map((v) => ({ value: v, label: v })),
         ])),
         sprint: [{ value: '', label: 'Backlog' }, ...options.sprints.map((s) => ({ value: s, label: s }))],
     };
