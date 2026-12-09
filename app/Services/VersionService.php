@@ -243,9 +243,10 @@ class VersionService
     public function withCounts(Builder $query): Builder
     {
         return $query->withCount([
-            'fixIssues as issues_total',
-            'fixIssues as issues_open' => fn ($q) => $q->open(),
-            'fixIssues as issues_resolved' => fn ($q) => $q->whereNotNull('resolution'),
+            // Own project only, as issuesOf() does: a pivot row can't name another project's issue, but the counts must not rely on it.
+            'fixIssues as issues_total' => fn ($q) => $q->whereColumn('issues.project_id', 'versions.project_id'),
+            'fixIssues as issues_open' => fn ($q) => $q->whereColumn('issues.project_id', 'versions.project_id')->open(),
+            'fixIssues as issues_resolved' => fn ($q) => $q->whereColumn('issues.project_id', 'versions.project_id')->whereNotNull('resolution'),
         ]);
     }
 

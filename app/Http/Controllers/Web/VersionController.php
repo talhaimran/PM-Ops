@@ -31,7 +31,9 @@ class VersionController extends Controller
     public function index(Request $request, Project $project): Response
     {
         Gate::authorize('view', $project);
-        $all = $this->versions->list($project)->get()->concat($this->versions->list($project, VersionStatus::Archived->value)->get());
+        // Every status in one query: unreleased, released, then archived.
+        $all = $this->versions->withCounts($project->versions()->getQuery())
+            ->orderByRaw('field(status, ?, ?, ?)', [VersionStatus::Unreleased->value, VersionStatus::Released->value, VersionStatus::Archived->value])->orderBy('name')->get();
 
         return Inertia::render('Projects/Versions', [
             'project' => (new ProjectResource($project))->resolve(),
@@ -82,8 +84,8 @@ class VersionController extends Controller
     public function release(ReleaseVersionRequest $request, Project $project, Version $version): RedirectResponse
     {
         Gate::authorize('contribute', $project);
-        $result = $this->versions->release($version->setRelation('project', $project), $request->user(), $request->validated());
+        $this->versions->release($version->setRelation('project', $project), $request->user(), $request->validated());
 
-        return back()->with(...($result['released'] && $result['moved'] ? ['warning', "{$version->name} released. {$result['moved']} open ".($result['moved'] === 1 ? 'issue' : 'issues')." moved to {$result['target']}."] : ['warning', $result['released'] ? "{$version->name} released." : 'Nothing was released: confirm to release.']));
+        return back();
     }
 }
