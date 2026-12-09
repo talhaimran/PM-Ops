@@ -12,6 +12,7 @@ const options: FilterOptions = {
     statuses: ['To Do', 'Done'],
     labels: ['frontend'],
     versions: [],
+    archived_versions: [],
     sprints: ['Sprint 1'],
     members: [
         { name: 'Talha', email: 't@example.com' },

@@ -309,6 +309,8 @@ class FilterService
                 ->whereIn('columns.project_id', $ids)->select('column_statuses.status_id'))->orderBy('name')->limit($limit)->pluck('name')->all(),
             // Archived versions stay out of the choices; their names still filter.
             'versions' => Version::whereIn('project_id', $ids)->where('status', '!=', VersionStatus::Archived->value)->distinct()->orderBy('name')->limit($limit)->pluck('name')->all(),
+            // Only the bulk edit's Remove pickers offer these: an issue keeps an archived version until someone takes it off.
+            'archived_versions' => Version::whereIn('project_id', $ids)->where('status', VersionStatus::Archived->value)->distinct()->orderBy('name')->limit($limit)->pluck('name')->all(),
             'labels' => Label::whereIn('project_id', $ids)->distinct()->orderBy('name')->limit($limit)->pluck('name')->all(),
             'sprints' => Sprint::whereIn('project_id', $ids)->where('state', '!=', SprintState::Completed)->distinct()->orderBy('name')->limit($limit)->pluck('name')->all(),
             'members' => User::whereIn('id', DB::table('project_user')->whereIn('project_id', $ids)->select('user_id'))->orderBy('name')->limit($limit)->get(['name', 'email'])

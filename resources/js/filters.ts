@@ -17,6 +17,7 @@ export interface FilterOptions {
     statuses: string[];
     labels: string[];
     versions: string[];
+    archived_versions: string[];
     sprints: string[];
     members: { name: string; email: string }[];
     groups: string[];

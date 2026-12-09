@@ -56,7 +56,8 @@ test('an archived version still filters by name, but options leave it out', func
     app(VersionService::class)->update($this->v10, $this->ann, ['status' => 'archived']);
 
     expect(($this->find)(['fix_version' => '1.0', 'project' => 'WEB']))->toBe(['WEB-1'])
-        ->and(app(FilterService::class)->options($this->ann, $this->web)['versions'])->toBe(['2.0']);
+        ->and(app(FilterService::class)->options($this->ann, $this->web)['versions'])->toBe(['2.0'])
+        ->and(app(FilterService::class)->options($this->ann, $this->web)['archived_versions'])->toBe(['1.0']);
 });
 
 test('MCP search_issues takes the version fields in filter', function () {

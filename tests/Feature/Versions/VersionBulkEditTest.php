@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\User;
+use App\Services\FilterService;
 use App\Services\IssueService;
 use App\Services\VersionService;
 
@@ -102,4 +103,24 @@ test('an issue that already holds a version archived later is unchanged for that
     expect($bulk['preview']['unchanged'])->toBe(['WEB-1'])
         ->and($bulk['preview']['items'])->toBe([])
         ->and($bulk['preview']['skipped'])->toBe([['key' => 'WEB-2', 'reason' => '0.9 is archived. Versions you can use: 1.0, 1.1.']]);
+});
+
+test('an archived version can be bulk-removed, and Undo puts it back', function () {
+    makeIssue($this->web, $this->ann, ['fix_versions' => ['0.9', '1.0']]);
+    makeIssue($this->web, $this->ann, ['fix_versions' => ['0.9']]);
+    app(VersionService::class)->update($this->old, $this->ann, ['status' => 'archived']);
+    expect(app(FilterService::class)->options($this->ann, $this->web))->toMatchArray(['archived_versions' => ['0.9']])
+        ->and(app(FilterService::class)->options($this->ann, $this->web)['versions'])->not->toContain('0.9');
+    $changes = ['fix_versions_remove' => ['0.9']];
+
+    [, $bulk] = vbulk('preview', ['keys' => ['WEB-1', 'WEB-2'], 'changes' => $changes], $this->ann);
+    expect(collect($bulk['preview']['items'])->pluck('key')->all())->toEqualCanonicalizing(['WEB-1', 'WEB-2']);
+
+    vbulk('apply', ['items' => $bulk['preview']['items'], 'changes' => $changes], $this->ann);
+    $undo = session('undo');
+    expect(($this->names)('WEB-1'))->toBe(['1.0'])->and(($this->names)('WEB-2'))->toBe([]);
+
+    $this->flushSession();
+    $this->actingAs($this->ann)->from(w('/search'))->post($undo['url'], $undo['data'])->assertSessionHasNoErrors();
+    expect(($this->names)('WEB-1'))->toBe(['0.9', '1.0'])->and(($this->names)('WEB-2'))->toBe(['0.9']);
 });
