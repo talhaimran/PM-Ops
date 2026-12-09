@@ -24,6 +24,7 @@ use App\Models\SavedFilter;
 use App\Models\Sprint;
 use App\Models\Status;
 use App\Models\User;
+use App\Models\Version;
 use App\Models\Workspace;
 use App\Services\AgentService;
 use App\Services\ApprovalService;
@@ -38,6 +39,7 @@ use App\Services\LabelService;
 use App\Services\NotificationService;
 use App\Services\SprintService;
 use App\Services\StatusService;
+use App\Services\VersionService;
 use App\Services\WorkspaceMemberService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Arr;
@@ -64,7 +66,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 const B_MARKER = 'B-SECRET';
 
-/** Placeholders: {P} project key, {I} issue key, {C} comment id, {COL}/{COLN} column id/name, {L}/{LN} label id/name, {S}/{SN} sprint id/name, {T} token id, {INV} invitation id, {AR} approval request id, {N} notification id, {U} user id, {E} member email, {RUN}/{RCH} agent run/change id, {ROLE} custom agent role id, {SF} saved filter id, {CAT} project category id, {G}/{GH} group id/handle, {WH}/{WD} webhook id and delivery id, {GC} GitHub connection id, {AT}/{ATS} attachment id and its link's signed query (for A's prefix). */
+/** Placeholders: {P} project key, {I} issue key, {C} comment id, {COL}/{COLN} column id/name, {L}/{LN} label id/name, {S}/{SN} sprint id/name, {V}/{VN} version id/name, {T} token id, {INV} invitation id, {AR} approval request id, {N} notification id, {U} user id, {E} member email, {RUN}/{RCH} agent run/change id, {ROLE} custom agent role id, {SF} saved filter id, {CAT} project category id, {G}/{GH} group id/handle, {WH}/{WD} webhook id and delivery id, {GC} GitHub connection id, {AT}/{ATS} attachment id and its link's signed query (for A's prefix). */
 function isolationRouteCases(): array
 {
     $confirm = ['confirm' => true];
@@ -129,6 +131,10 @@ function isolationRouteCases(): array
         'GET api/v1/projects/{key}/sprints/{sprint}' => ['api/v1/projects/{P}/sprints/{SN}', []],
         'PATCH api/v1/projects/{key}/sprints/{sprint}' => ['api/v1/projects/{P}/sprints/{SN}', ['goal' => 'x']],
         'DELETE api/v1/projects/{key}/sprints/{sprint}' => ['api/v1/projects/{P}/sprints/{SN}', $confirm],
+        'GET api/v1/projects/{key}/versions' => ['api/v1/projects/{P}/versions', []],
+        'POST api/v1/projects/{key}/versions' => ['api/v1/projects/{P}/versions', ['name' => 'x']],
+        'GET api/v1/projects/{key}/versions/{versionRef}' => ['api/v1/projects/{P}/versions/{VN}', []],
+        'PATCH api/v1/projects/{key}/versions/{versionRef}' => ['api/v1/projects/{P}/versions/{VN}', ['name' => 'x']],
         'POST api/v1/projects/{key}/sprints/{sprint}/complete' => ['api/v1/projects/{P}/sprints/{SN}/complete', ['confirm' => true, 'move_open_issues_to' => 'backlog']],
         'POST api/v1/projects/{key}/sprints/{sprint}/start' => ['api/v1/projects/{P}/sprints/{SN}/start', []],
         'GET api/v1/projects/{key}/summary' => ['api/v1/projects/{P}/summary', []],
@@ -408,6 +414,9 @@ function isolationToolCases(): array
         Tools\DeleteSprint::class => ['project' => '{P}', 'sprint' => '{SN}', ...$confirm],
         Tools\StartSprint::class => ['project' => '{P}', 'sprint' => '{SN}'],
         Tools\CompleteSprint::class => ['project' => '{P}', 'sprint' => '{SN}', 'move_open_issues_to' => 'backlog', ...$confirm],
+        Tools\ListVersions::class => ['project' => '{P}'],
+        Tools\CreateVersion::class => ['project' => '{P}', 'name' => 'x'],
+        Tools\UpdateVersion::class => ['project' => '{P}', 'version' => '{VN}', 'name' => 'x'],
         Tools\GetBacklog::class => ['project' => '{P}'],
         Tools\RankBacklog::class => ['issue' => '{I}', 'sprint' => '{SN}'],
         Tools\SearchIssues::class => ['filter' => ['linked_to' => '{I}', 'watcher' => ['{E}']]],
@@ -422,14 +431,14 @@ function isolationToolCases(): array
     ];
 }
 
-const CHILD_PLACEHOLDERS = ['{C}', '{COL}', '{COLN}', '{L}', '{LN}', '{S}', '{SN}', '{T}', '{INV}', '{ST}', '{STN}', '{RCH}', '{CAT}', '{G}', '{GH}', '{WH}', '{WD}', '{GC}'];
+const CHILD_PLACEHOLDERS = ['{C}', '{COL}', '{COLN}', '{L}', '{LN}', '{S}', '{SN}', '{V}', '{VN}', '{T}', '{INV}', '{ST}', '{STN}', '{RCH}', '{CAT}', '{G}', '{GH}', '{WH}', '{WD}', '{GC}'];
 
 /** @return array<string, array<string, string>> variant name => placeholder values; paired variants must answer alike. */
 function isolationVariants($t): array
 {
     $b = [
         '{P}' => 'OPS', '{I}' => 'OPS-1', '{C}' => (string) $t->bComment->id, '{COL}' => (string) $t->bColumn->id, '{COLN}' => 'B-SECRET col',
-        '{L}' => (string) $t->bLabel->id, '{LN}' => 'b-secret', '{S}' => (string) $t->bSprint->id, '{SN}' => 'B-SECRET sprint',
+        '{L}' => (string) $t->bLabel->id, '{LN}' => 'b-secret', '{S}' => (string) $t->bSprint->id, '{SN}' => 'B-SECRET sprint', '{V}' => (string) $t->bVersion->id, '{VN}' => 'B-SECRET version',
         '{T}' => (string) $t->annB[0]->id, '{INV}' => (string) $t->bInvitation->id, '{U}' => (string) $t->bob->id, '{E}' => $t->bob->email,
         '{AR}' => (string) $t->bApproval->id, '{N}' => (string) $t->bNotification->id, '{ST}' => (string) $t->bStatus->id, '{STN}' => $t->bStatus->name,
         '{RUN}' => (string) $t->bRun->id, '{RCH}' => (string) $t->bRunChange->id, '{ROLE}' => (string) $t->bRole->id, '{SF}' => (string) $t->bSavedFilter->id, '{CAT}' => (string) $t->bCategory->id,
@@ -439,7 +448,7 @@ function isolationVariants($t): array
     ];
     $missing = [
         '{P}' => 'NOPE', '{I}' => 'NOPE-1', '{C}' => '999999', '{COL}' => '999998', '{COLN}' => 'No such col',
-        '{L}' => '999997', '{LN}' => 'no-such', '{S}' => '999996', '{SN}' => 'No such sprint',
+        '{L}' => '999997', '{LN}' => 'no-such', '{S}' => '999996', '{SN}' => 'No such sprint', '{V}' => '999980', '{VN}' => 'No such version',
         '{T}' => '999995', '{INV}' => '999994', '{U}' => '999993', '{E}' => 'nobody@example.com',
         '{AR}' => '999992', '{N}' => '999990', '{ST}' => '999991', '{STN}' => 'No such status',
         '{RUN}' => '999989', '{RCH}' => '999988', '{ROLE}' => '999987', '{SF}' => '999986', '{CAT}' => '999985', '{G}' => '999984', '{GH}' => 'nosuch',
@@ -497,6 +506,8 @@ function workspaceSnapshot(Workspace $w): string
         DB::table('issue_links')->whereIn('source_issue_id', $issues->pluck('id'))->orWhereIn('target_issue_id', $issues->pluck('id'))->orderBy('id')->get(),
         Label::whereIn('project_id', $projects)->orderBy('id')->get(), Column::whereIn('project_id', $projects)->orderBy('id')->get(),
         Sprint::whereIn('project_id', $projects)->orderBy('id')->get(),
+        Version::whereIn('project_id', $projects)->orderBy('id')->get(),
+        DB::table('issue_fix_versions')->whereIn('issue_id', $issues->pluck('id'))->get(), DB::table('issue_affects_versions')->whereIn('issue_id', $issues->pluck('id'))->get(),
         DB::table('project_user')->whereIn('project_id', $projects)->orderBy('id')->get(),
         DB::table('workspace_user')->where('workspace_id', $w->id)->orderBy('user_id')->get(),
         DB::table('workspace_invitations')->where('workspace_id', $w->id)->orderBy('id')->get(),
@@ -541,6 +552,7 @@ beforeEach(function () {
     $this->bColumn = app(ColumnService::class)->create($ops, $this->bob, ['name' => 'B-SECRET col']);
     $this->bStatus = Status::where('workspace_id', $this->b->id)->where('name', 'B-SECRET col')->sole();
     $this->bSprint = app(SprintService::class)->create($ops, ['name' => 'B-SECRET sprint']);
+    $this->bVersion = app(VersionService::class)->create($ops, $this->bob, ['name' => 'B-SECRET version']);
     $this->bInvitation = app(InvitationService::class)->invite($this->b, $this->bob, 'carol@example.com', WorkspaceRole::Member, $ops, ProjectRole::Member);
     $this->bNotification = app(NotificationService::class)->notify($this->ann, $opsIssue, 'commented', ['action' => 'commented', 'from' => null, 'to' => null], $this->bob, null, 'web');
     $this->annB = app(AgentService::class)->create($this->ann, ['name' => 'B-SECRET token', 'level' => 'delete']);
@@ -573,6 +585,7 @@ beforeEach(function () {
     app(CommentService::class)->add($issue, $this->ann, 'Alpha comment');
     app(LabelService::class)->create($web, ['name' => 'alpha']);
     app(SprintService::class)->create($web, ['name' => 'Alpha sprint']);
+    app(VersionService::class)->create($web, $this->ann, ['name' => 'Alpha version']);
     $this->annA = app(AgentService::class)->create($this->ann, ['name' => 'ann in A', 'level' => 'delete']);
     $this->aRun = AgentRun::create(['workspace_id' => $this->a->id, 'issue_id' => $issue->id, 'issue_key' => 'WEB-1', 'user_id' => $this->ann->id, 'agent_id' => $this->annA[0]->id,
         'role_name' => 'Instruction', 'status' => AgentRunStatus::Finished]);

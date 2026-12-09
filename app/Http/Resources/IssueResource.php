@@ -43,6 +43,8 @@ class IssueResource extends JsonResource
             'group' => $this->group ? ['name' => $this->group->name, 'handle' => $this->group->handle] : null,
             'reporter' => self::user($this->reporter),
             'labels' => $this->labels->pluck('name')->all(),
+            'fix_versions' => $this->fixVersions->pluck('name')->all(),
+            'affects_versions' => $this->affectsVersions->pluck('name')->all(),
             'story_points' => $this->story_points,
             'due_date' => $this->due_date?->format('Y-m-d'),
             'start_date' => $this->start_date?->format('Y-m-d'),

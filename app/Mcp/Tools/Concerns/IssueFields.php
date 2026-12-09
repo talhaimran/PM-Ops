@@ -22,6 +22,8 @@ trait IssueFields
             'assignee' => $schema->string()->nullable()->description('Assignee email (must be a project member); null to unassign.'),
             'group' => $schema->string()->nullable()->description('Team: the name (or handle) of a group on the project (get_project lists them); null to clear. Changing it notifies nobody.'),
             'labels' => $schema->array()->items($schema->string())->description('Label names; replaces the current labels. Labels must exist.'),
+            'fix_versions' => $schema->array()->items($schema->string())->description('Names (or ids) of this project\'s versions the fix ships in; replaces the current list, [] clears. Archived versions can\'t be added. list_versions shows them.'),
+            'affects_versions' => $schema->array()->items($schema->string())->description('Names (or ids) of this project\'s versions the issue was found in; replaces the current list, [] clears.'),
             'story_points' => $schema->integer()->min(0)->max(1000)->nullable(),
             'due_date' => $schema->string()->format('date')->nullable()->description('YYYY-MM-DD.'),
             'start_date' => $schema->string()->format('date')->nullable()->description('YYYY-MM-DD; not after due_date.'),

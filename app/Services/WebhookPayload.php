@@ -38,7 +38,7 @@ class WebhookPayload
     public static function build(Project $project, string $event, array $data, ?User $actor): array
     {
         $project->loadMissing('workspace');
-        $issue = isset($data['issue']) ? Issue::withTrashed()->with(['status', 'assignee', 'reporter', 'labels', 'sprint', 'parent', 'epic'])->find($data['issue']->id) : null;
+        $issue = isset($data['issue']) ? Issue::withTrashed()->with(['status', 'assignee', 'reporter', 'labels', 'fixVersions', 'affectsVersions', 'sprint', 'parent', 'epic'])->find($data['issue']->id) : null;
         $comment = $data['comment'] ?? null;
         $sprint = $data['sprint'] ?? null;
 
@@ -78,6 +78,8 @@ class WebhookPayload
             'assignee' => self::person($issue->assignee),
             'reporter' => self::person($issue->reporter),
             'labels' => $issue->labels->pluck('name')->all(),
+            'fix_versions' => $issue->fixVersions->pluck('name')->all(),
+            'affects_versions' => $issue->affectsVersions->pluck('name')->all(),
             'estimate' => $issue->story_points,
             'due_date' => $issue->due_date?->format('Y-m-d'),
             'start_date' => $issue->start_date?->format('Y-m-d'),

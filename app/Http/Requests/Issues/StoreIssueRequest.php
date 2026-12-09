@@ -26,6 +26,11 @@ class StoreIssueRequest extends FormRequest
             'group' => ['nullable', 'string', 'max:40'],
             'labels' => ['nullable', 'array', 'max:20'],
             'labels.*' => ['string', 'max:50'],
+            // 8-R5: names (or ids) of this project's versions; IssueService resolves them.
+            'fix_versions' => ['nullable', 'array', 'max:20'],
+            'fix_versions.*' => ['string', 'max:60'],
+            'affects_versions' => ['nullable', 'array', 'max:20'],
+            'affects_versions.*' => ['string', 'max:60'],
             'story_points' => ['nullable', 'integer', 'min:0', 'max:1000'],
             'due_date' => ['nullable', 'date_format:Y-m-d'],
             // Spec 7.5: not after the due date (IssueService checks it against the stored one too).

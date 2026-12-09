@@ -133,6 +133,17 @@ class Issue extends Model
         return $this->belongsToMany(Label::class);
     }
 
+    /** Not named `version`: that is the edit counter. */
+    public function fixVersions(): BelongsToMany
+    {
+        return $this->belongsToMany(Version::class, 'issue_fix_versions')->orderBy('name');
+    }
+
+    public function affectsVersions(): BelongsToMany
+    {
+        return $this->belongsToMany(Version::class, 'issue_affects_versions')->orderBy('name');
+    }
+
     public function comments(): HasMany
     {
         return $this->hasMany(Comment::class);

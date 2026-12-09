@@ -17,6 +17,7 @@ use App\Mcp\Tools\CreateIssue;
 use App\Mcp\Tools\CreateLabel;
 use App\Mcp\Tools\CreateProject;
 use App\Mcp\Tools\CreateSprint;
+use App\Mcp\Tools\CreateVersion;
 use App\Mcp\Tools\DeleteColumn;
 use App\Mcp\Tools\DeleteComment;
 use App\Mcp\Tools\DeleteIssue;
@@ -36,6 +37,7 @@ use App\Mcp\Tools\ListLabels;
 use App\Mcp\Tools\ListProjects;
 use App\Mcp\Tools\ListSavedFilters;
 use App\Mcp\Tools\ListSprints;
+use App\Mcp\Tools\ListVersions;
 use App\Mcp\Tools\MoveIssue;
 use App\Mcp\Tools\MyIssues;
 use App\Mcp\Tools\ProjectSummary;
@@ -52,6 +54,7 @@ use App\Mcp\Tools\UpdateIssue;
 use App\Mcp\Tools\UpdateLabel;
 use App\Mcp\Tools\UpdateProject;
 use App\Mcp\Tools\UpdateSprint;
+use App\Mcp\Tools\UpdateVersion;
 use App\Mcp\Tools\WatchIssue;
 use App\Mcp\Tools\Whoami;
 use App\Models\Workspace;
@@ -126,6 +129,9 @@ class PmServer extends Server
         DeleteSprint::class,
         StartSprint::class,
         CompleteSprint::class,
+        ListVersions::class,
+        CreateVersion::class,
+        UpdateVersion::class,
         GetBacklog::class,
         RankBacklog::class,
         SearchIssues::class,

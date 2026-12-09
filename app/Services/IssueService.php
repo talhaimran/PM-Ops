@@ -35,7 +35,7 @@ use Throwable;
 class IssueService
 {
     /** Relations needed to render an issue (IssueResource) and its activity diff. */
-    public const DISPLAY = ['project', 'status', 'assignee', 'group', 'reporter', 'epic', 'parent', 'labels', 'sprint'];
+    public const DISPLAY = ['project', 'status', 'assignee', 'group', 'reporter', 'epic', 'parent', 'labels', 'sprint', 'fixVersions', 'affectsVersions'];
 
     public function __construct(
         private ProjectService $projects,
@@ -50,6 +50,7 @@ class IssueService
         private FilterService $filters,
         private AttachmentService $attachments,
         private Entitlements $entitlements,
+        private VersionService $versions,
     ) {}
 
     /**
@@ -61,7 +62,8 @@ class IssueService
         return DB::transaction(function () use ($project, $actor, $data, $clonedFrom, $attached) {
             // The project row first (as moves and column changes do), so the status read below can't race a column delete.
             Project::whereKey($project->id)->lockForUpdate()->first();
-            [$attributes, $labelIds, $status] = $this->resolveInput($project, $data, null);
+            // A clone copies what the original has, so an archived version is kept as it is on an Undo.
+            [$attributes, $labelIds, $status, $versionIds] = $this->resolveInput($project, $data, null, restoring: (bool) $clonedFrom);
             $this->checkDates($attributes, null);
 
             // A-L6: an agent can't skip the approval by creating the issue in Done, even when Done is the default (first) status.
@@ -85,6 +87,7 @@ class IssueService
                 'reporter_id' => $actor->id,
             ]);
             $issue->labels()->sync($labelIds ?? []);
+            $this->syncVersions($issue, $versionIds);
             $issue->setRelation('project', $project);
             $this->activity->log($issue, $actor, 'created', match (true) {
                 (bool) $original => ['duplicate_of' => ['from' => null, 'to' => $original->key]],
@@ -147,7 +150,7 @@ class IssueService
 
         $run = fn () => DB::transaction(function () use ($issue, $actor, $subtasks, $links, $attachments, $limit, $tooMany, $files) {
             // Own copy of each sub-task's labels, loaded once.
-            $subs = $subtasks ? Issue::where('parent_id', $issue->id)->with('labels')->orderBy('number')->limit($limit + 1)->get() : collect();
+            $subs = $subtasks ? Issue::where('parent_id', $issue->id)->with(['labels', 'fixVersions', 'affectsVersions'])->orderBy('number')->limit($limit + 1)->get() : collect();
             $copies = $links ? $this->copyableLinks($issue, $actor)->with(['source.project', 'target.project'])->orderBy('id')->limit($limit + 1)->get() : collect();
             foreach (['subtasks' => $subs, 'links' => $copies] as $option => $rows) {
                 if ($rows->count() > $limit) {
@@ -214,6 +217,7 @@ class IssueService
         $copy = $this->create($from->project, $actor, [
             'title' => $from->title, 'description' => $from->description, 'type' => $from->type->value, 'story_points' => $from->story_points,
             'labels' => $from->labels->pluck('name')->all(),
+            'fix_versions' => $from->fixVersions->pluck('name')->all(), 'affects_versions' => $from->affectsVersions->pluck('name')->all(),
             ...($todo ? ['status' => $todo->name] : []), ...($parent ? ['parent' => $parent] : []),
         ], clonedFrom: $from, attached: $attached->count());
         $this->links->link($copy, LinkType::Clones->value, $from, $actor);
@@ -260,7 +264,7 @@ class IssueService
 
         return DB::transaction(function () use ($issue, $actor, $data, $action, $reach, $may, $due) {
             // The project row first (as moves and column changes do), so the status read can't race a column delete.
-            $projects = [...(isset($data['status']) || isset($data['resolution']) ? [$issue->project_id] : []), ...array_values($reach)];
+            $projects = [...(isset($data['status']) || isset($data['resolution']) || array_key_exists('fix_versions', $data) || array_key_exists('affects_versions', $data) ? [$issue->project_id] : []), ...array_values($reach)];
             if ($projects) {
                 Project::whereIn('id', array_unique($projects))->orderBy('id')->lockForUpdate()->get();
             }
@@ -286,7 +290,7 @@ class IssueService
             $before = $this->snapshot($issue);
             [$fromStatus, $fromSprint] = [$issue->status, $issue->sprint];
             $wasDone = $issue->status->isDone();
-            [$attributes, $labelIds, $status] = $this->resolveInput($issue->project, $data, $issue, restoring: $action === 'undid');
+            [$attributes, $labelIds, $status, $versionIds] = $this->resolveInput($issue->project, $data, $issue, restoring: $action === 'undid');
             [$resolution, $original] = $this->resolution($issue->project, $issue, $status, $data, $actor);
             $this->checkDates($attributes, $issue);
             if ($action === 'updated' && $status && empty($data['confirm']) && $warnings = $this->links->warnings($issue, $status, $actor)) {
@@ -306,6 +310,7 @@ class IssueService
             if ($labelIds !== null) {
                 $issue->labels()->sync($labelIds);
             }
+            $this->syncVersions($issue, $versionIds);
             $issue->load(array_slice(self::DISPLAY, 1));
 
             $after = $this->snapshot($issue);
@@ -721,12 +726,13 @@ class IssueService
     /**
      * Turn the shared input shape into column values. Only keys present in $data are touched.
      *
-     * @return array{0: array<string, mixed>, 1: ?list<int>, 2: ?Status} the status when `status` was given
+     * @return array{0: array<string, mixed>, 1: ?list<int>, 2: ?Status, 3: array<string, list<int>>} the status when `status` was given; the version ids by relation (fixVersions, affectsVersions) for the keys given
      */
     private function resolveInput(Project $project, array $data, ?Issue $issue, bool $restoring = false): array
     {
         $attributes = collect($data)->only(['title', 'description', 'story_points', 'due_date', 'start_date'])->all();
         $labelIds = $status = null;
+        $versionIds = [];
 
         if (isset($data['type'])) {
             $attributes['type'] = IssueType::from($data['type']);
@@ -750,6 +756,11 @@ class IssueService
         if (array_key_exists('labels', $data)) {
             $labelIds = $this->resolveLabelIds($project, $data['labels'] ?? []);
         }
+        foreach (['fix_versions' => 'fixVersions', 'affects_versions' => 'affectsVersions'] as $key => $relation) {
+            if (array_key_exists($key, $data)) {
+                $versionIds[$relation] = $this->versions->resolveIds($project, $data[$key] ?? [], $issue, $restoring, $key);
+            }
+        }
 
         $epic = $parent = null;
         if (array_key_exists('epic', $data)) {
@@ -765,7 +776,15 @@ class IssueService
             $this->validateLinks($project, $issue, $attributes, $epic, $parent);
         }
 
-        return [$attributes, $labelIds, $status];
+        return [$attributes, $labelIds, $status, $versionIds];
+    }
+
+    /** @param array<string, list<int>> $ids by relation, only for the lists the input carried */
+    private function syncVersions(Issue $issue, array $ids): void
+    {
+        foreach ($ids as $relation => $list) {
+            $issue->{$relation}()->sync($list);
+        }
     }
 
     /**
@@ -1010,6 +1029,8 @@ class IssueService
             'assignee' => $issue->assignee?->email,
             'group' => $issue->group?->name,
             'labels' => $issue->labels->pluck('name')->sort()->values()->implode(', ') ?: null,
+            'fix_versions' => $issue->fixVersions->pluck('name')->sort()->values()->implode(', ') ?: null,
+            'affects_versions' => $issue->affectsVersions->pluck('name')->sort()->values()->implode(', ') ?: null,
             'story_points' => $issue->story_points,
             'due_date' => $issue->due_date?->format('Y-m-d'),
             'start_date' => $issue->start_date?->format('Y-m-d'),

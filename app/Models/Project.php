@@ -103,6 +103,11 @@ class Project extends Model
         return $this->hasMany(Sprint::class);
     }
 
+    public function versions(): HasMany
+    {
+        return $this->hasMany(Version::class);
+    }
+
     /**
      * Statuses mapped to this project's columns in board order (column position, then mapping position), each with
      * its column_name. A query, not a relation: statuses reach a project through its columns.

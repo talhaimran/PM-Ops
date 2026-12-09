@@ -103,7 +103,7 @@ class ProjectExportService
         $sprints = $project->sprints()->pluck('name', 'id');
         $chunk = max(1, (int) config('pm.export_chunk'));
         $first = true;
-        $query = $project->issues()->with(['status', 'assignee', 'group', 'reporter', 'labels', 'epic', 'parent', 'sprint']);
+        $query = $project->issues()->with(['status', 'assignee', 'group', 'reporter', 'labels', 'fixVersions', 'affectsVersions', 'epic', 'parent', 'sprint']);
         foreach ($query->lazyById($chunk)->chunk($chunk) as $issues) {
             foreach ($this->issues($project, $viewer, $issues->collect(), $statuses, $sprints, $onFile) as $issue) {
                 yield ($first ? '' : ',').json_encode($issue, self::FLAGS);
@@ -141,6 +141,14 @@ class ProjectExportService
             'sprints' => $project->sprints()->orderBy('id')->get()->map(fn ($s) => [
                 'name' => $s->name, 'goal' => $s->goal, 'state' => $s->state->value, 'start_date' => $s->start_date?->format('Y-m-d'), 'end_date' => $s->end_date?->format('Y-m-d'),
                 'started_at' => $s->started_at?->toIso8601String(), 'completed_at' => $s->completed_at?->toIso8601String(),
+            ])->all(),
+            // Every version, issues or not (7.15, 8-R16); issues name theirs in fix_versions / affects_versions.
+            'versions' => $project->versions()->with('notesPublishedBy:id,name,email')->orderBy('id')->get()->map(fn ($v) => [
+                'name' => $v->name, 'description' => $v->description, 'status' => $v->status->value,
+                'start_date' => $v->start_date?->format('Y-m-d'), 'release_date' => $v->release_date?->format('Y-m-d'),
+                'released_at' => $v->released_at?->toIso8601String(), 'release_notes' => $v->release_notes,
+                'release_notes_published_at' => $v->release_notes_published_at?->toIso8601String(),
+                'release_notes_published_by' => ($p = $v->notesPublishedBy) ? ['name' => $p->name, 'email' => $p->email] : null,
             ])->all(),
         ];
     }
