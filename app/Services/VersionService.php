@@ -9,6 +9,7 @@ use App\Models\Issue;
 use App\Models\Project;
 use App\Models\User;
 use App\Models\Version;
+use App\Models\Workspace;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -128,7 +129,7 @@ class VersionService
      * shortcut: one IssueService::update per open issue, a 500-issue release is 500 saves in one transaction; batch if releases time out.
      *
      * @param  array{move_open_issues_to?: ?string, release_date?: ?string, confirm?: mixed}  $data
-     * @return array{released: bool, preview?: array, moved?: int, version: Version, warnings: list<array{code: string, message: string, count: int}>}
+     * @return array{released: bool, preview?: array, moved?: int, target?: ?string, version: Version, warnings: list<array{code: string, message: string, count: int}>}
      */
     public function release(Version $version, User $actor, array $data): array
     {
@@ -137,18 +138,26 @@ class VersionService
         $date = $data['release_date'] ?? today()->toDateString();
         $this->ensureUnreleased($version);
         $this->releaseTarget($version, $ref);
-        $this->ensureDateOrder($version->start_date?->toDateString(), $date);
 
         if (! filter_var($data['confirm'] ?? false, FILTER_VALIDATE_BOOL)) {
             $summary = $this->summary($version, $actor);
+            try {
+                $this->ensureDateOrder($version->start_date?->toDateString(), $date);
+            } catch (ValidationException $e) {
+                // A preview never fails on the date: it says so, and the release itself is refused.
+                $summary['warnings'][] = ['code' => 'release_date_before_start', 'message' => $e->errors()['release_date'][0], 'count' => 1];
+            }
 
             return ['released' => false, 'preview' => [...$summary, 'suggested_target' => $this->suggestedTarget($version), 'targets' => $this->targets($version)], 'version' => $version, 'warnings' => $summary['warnings']];
         }
 
         return DB::transaction(function () use ($version, $actor, $project, $ref, $date) {
-            // The project row first: the version, the target and the open set are all read after it (Review Focus 2).
+            // Lock order (CLAUDE.md): the project row, its version row, the workspace row (shared: the audit and inbox rows
+            // written below hold it anyway), then the open issues in id order. The version, the target and the open set are
+            // all read after the project row (Review Focus 2); a delete of an open issue waits for the release or came first.
             Project::whereKey($project->id)->lockForUpdate()->firstOrFail();
             $version->setRawAttributes(Version::whereKey($version->id)->lockForUpdate()->firstOrFail()->getAttributes(), true);
+            Workspace::whereKey($project->workspace_id)->sharedLock()->first();
             $this->ensureUnreleased($version);
             $this->ensureDateOrder($version->start_date?->toDateString(), $date);
             $target = $this->releaseTarget($version, $ref);
@@ -157,7 +166,9 @@ class VersionService
             $moved = 0;
             if ($target) {
                 $issues = app(IssueService::class);
-                foreach ($this->issuesOf($version, $actor)->open()->orderBy('issues.id')->get() as $issue) {
+                // Locked by primary key, so only these rows wait (a locking range read would hold the project's other issues too).
+                $open = $this->issuesOf($version, $actor)->open()->pluck('issues.id');
+                foreach (Issue::whereKey($open)->orderBy('id')->lockForUpdate()->get() as $issue) {
                     // Names, not ids: a version named "12" would win over id 12 in resolveIds.
                     $names = $issue->fixVersions()->whereKeyNot($version->id)->pluck('versions.name')->push($target->name)->unique()->values()->all();
                     $issues->update($issue, $actor, ['fix_versions' => $names]);
@@ -172,7 +183,7 @@ class VersionService
                 'changes' => ['status' => ['from' => VersionStatus::Unreleased->value, 'to' => VersionStatus::Released->value]],
             ], $actor);
 
-            return ['released' => true, 'moved' => $moved, 'version' => $version, 'warnings' => $warnings];
+            return ['released' => true, 'moved' => $moved, 'target' => $target?->name, 'version' => $version, 'warnings' => $warnings];
         });
     }
 

@@ -28,7 +28,7 @@ class ReleaseVersion extends Tool
 
     public function handle(Request $request, ProjectService $projects, VersionService $versions): Response
     {
-        [$project, $version] = $this->projectAndVersion($request, $projects, $versions);
+        [, $version] = $this->projectAndVersion($request, $projects, $versions);
         $rules = new ReleaseVersionRequest;
         $result = $versions->release($version, $request->user(), $request->validate($rules->rules(), $rules->messages()));
         $data = [...(new VersionResource($versions->withCounts(Version::query())->findOrFail($version->id)))->resolve(), ...Arr::except($result, 'version')];
@@ -40,7 +40,7 @@ class ReleaseVersion extends Tool
             return $this->result("Preview only: {$version->name} has {$open} open ".Str::plural('issue', $open).".{$target} Nothing changed; resend with confirm: true to release.", $data);
         }
         $moved = $result['moved'];
-        $where = $moved ? "; {$moved} open ".Str::plural('issue', $moved).' moved to '.$versions->resolve($project, (string) $request->get('move_open_issues_to'))->name : '';
+        $where = $moved ? "; {$moved} open ".Str::plural('issue', $moved)." moved to {$result['target']}" : '';
 
         return $this->result("Released {$version->name}{$where}.", $data);
     }

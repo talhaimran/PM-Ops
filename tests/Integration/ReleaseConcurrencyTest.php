@@ -11,6 +11,7 @@ use App\Models\Version;
 use App\Models\WebhookDelivery;
 use App\Services\VersionService;
 use Illuminate\Contracts\Process\InvokedProcess;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Process;
 
@@ -142,4 +143,73 @@ test('the open set is read under the lock: an issue added meanwhile moves, one m
     expect($output)->toBe('released:6')
         ->and(fixVersionNames())->toMatchArray(['Open 1' => ['1.0'], 'Open 2' => ['1.1'], 'Added' => ['1.1']])
         ->and(collect(fixVersionNames())->filter(fn ($names) => count($names) !== 1)->all())->toBe([]);
+});
+
+test('the open issues are locked after the project and workspace rows: a delete from another connection waits for the release', function () {
+    $last = Issue::orderByDesc('id')->first();
+    $locker = DB::connection('locker');
+    $locker->statement('SET SESSION innodb_lock_wait_timeout = 1');
+    $timedOut = null;
+    DB::listen(function ($query) use ($locker, $last, &$timedOut) {
+        if ($timedOut === null && $query->connectionName !== 'locker' && str_starts_with($query->sql, 'select * from `issues` where `issues`.`id` in')
+            && str_ends_with($query->sql, 'for update')) {
+            try {
+                $locker->table('issues')->where('id', $last->id)->update(['deleted_at' => now()]);
+                $timedOut = false;
+            } catch (QueryException $e) {
+                $timedOut = str_contains($e->getMessage(), 'Lock wait timeout');
+            }
+        }
+    });
+    DB::enableQueryLog();
+
+    $result = app(VersionService::class)->release($this->v10, $this->ann, ['move_open_issues_to' => '1.1', 'confirm' => true]);
+
+    expect($timedOut)->toBeTrue()->and($result['moved'])->toBe(6)
+        ->and(Issue::whereKey($last->id)->exists())->toBeTrue()
+        ->and(collect(fixVersionNames())->unique()->values()->all())->toBe([['1.1']]);
+    // Lock order (CLAUDE.md): project, then the workspace row, then the issues.
+    $queries = collect(DB::getQueryLog())->pluck('query');
+    $project = $queries->search(fn ($q) => str_starts_with($q, 'select * from `projects`') && str_ends_with($q, 'for update'));
+    $workspace = $queries->search(fn ($q) => str_contains($q, 'from `workspaces`') && str_ends_with($q, 'lock in share mode'));
+    $issues = $queries->search(fn ($q) => str_starts_with($q, 'select * from `issues` where `issues`.`id` in') && str_ends_with($q, 'for update'));
+    expect($project)->toBeInt()->and($workspace)->toBeInt()->and($issues)->toBeInt()
+        ->and($project)->toBeLessThan($workspace)->and($workspace)->toBeLessThan($issues);
+});
+
+test('a release racing deletes of issues in the version: every call succeeds, no deadlock or 404, and nothing is moved twice', function () {
+    foreach (range(7, 30) as $i) {
+        makeIssue($this->web, $this->ann, ['title' => "Open {$i}", 'fix_versions' => ['1.0']]);
+    }
+    $doomed = Issue::orderByDesc('id')->limit(3)->pluck('id')->all();
+    $code = <<<'PHP'
+        $at = (float) getenv('PM_AT');
+        while ($at && microtime(true) < $at) { usleep(1000); }
+        app(App\Services\CurrentWorkspace::class)->set(App\Models\Workspace::findOrFail((int) getenv('PM_WS')));
+        app(App\Services\IssueService::class)->delete(App\Models\Issue::findOrFail((int) getenv('PM_ISSUE')), App\Models\User::findOrFail((int) getenv('PM_USER')));
+        echo 'deleted';
+        PHP;
+    $at = microtime(true) + 4;
+    // Each delete starts a little later than the last, so they land at different points of the release's loop.
+    $deletes = collect($doomed)->values()->map(fn ($id, $n) => Process::path(base_path())->env([
+        'APP_ENV' => 'testing', 'DB_CONNECTION' => 'mysql', 'DB_DATABASE' => config('database.connections.mysql.database'),
+        'CACHE_STORE' => 'array', 'SESSION_DRIVER' => 'array', 'BROADCAST_CONNECTION' => 'null', 'QUEUE_CONNECTION' => 'database', 'MAIL_MAILER' => 'array',
+        'PM_AT' => (string) ($at + 0.05 * ($n + 1)), 'PM_WS' => (string) $this->ws->id, 'PM_ISSUE' => (string) $id, 'PM_USER' => (string) $this->ann->id,
+    ])->timeout(120)->start([PHP_BINARY, 'artisan', 'tinker', '--execute='.$code]));
+    $release = releaseProcess($this, $at);
+
+    $released = $release->wait();
+    expect($released->successful())->toBeTrue($released->output().$released->errorOutput());
+    foreach ($deletes->map->wait() as $r) {
+        expect($r->successful())->toBeTrue($r->output().$r->errorOutput())->and(trim($r->output()))->toBe('deleted');
+    }
+
+    // A deleted issue was either moved before its delete went through (1.1) or deleted first and left alone (1.0).
+    $names = fn (int $id) => DB::table('issue_fix_versions')->join('versions', 'versions.id', '=', 'version_id')->where('issue_id', $id)->pluck('name')->all();
+    $leftBehind = collect($doomed)->filter(fn ($id) => $names($id) === ['1.0'])->count();
+    expect(collect($doomed)->every(fn ($id) => in_array($names($id), [['1.0'], ['1.1']], true)))->toBeTrue()
+        ->and(trim($released->output()))->toBe('released:'.(30 - $leftBehind))
+        ->and(Issue::count())->toBe(27)
+        ->and(collect(fixVersionNames())->unique()->values()->all())->toBe([['1.1']])
+        ->and(Version::find($this->v10->id)->status)->toBe(VersionStatus::Released);
 });

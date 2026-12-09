@@ -305,6 +305,15 @@ test('a conflict lists at most the newest 200 changes and says when older ones w
         ->assertJsonMissingPath('changes_truncated');
 });
 
+test('a copy loaded in a list (as bulk and release load them) that was deleted meanwhile is the same 404, not a lazy-loading error', function () {
+    makeIssue(web1()->project, $this->admin);
+    [$loaded] = Issue::orderBy('id')->get()->all();
+    app(IssueService::class)->delete(web1(), $this->sam);
+
+    expect(fn () => app(IssueService::class)->update($loaded, $this->admin, ['title' => 'Late']))
+        ->toThrow(ValidationException::class, "Issue WEB-1 was not found. Search the project's issues to find the right key.");
+});
+
 test('an edit that loaded the issue before someone deleted it is a 404 and changes nothing', function () {
     // The race: the request resolved and authorized the issue, then a delete committed before the update's lock.
     $loaded = app(IssueService::class)->resolve($this->admin, 'WEB-1');

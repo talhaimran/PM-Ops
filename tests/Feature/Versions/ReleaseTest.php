@@ -77,7 +77,7 @@ test('release moves only the open issues to the target, each with its own activi
 
     $result = $this->svc->release($this->v10, $this->ann, ['move_open_issues_to' => '1.1', 'confirm' => true]);
 
-    expect($result)->toMatchArray(['released' => true, 'moved' => 2])->not->toHaveKey('preview')
+    expect($result)->toMatchArray(['released' => true, 'moved' => 2, 'target' => '1.1'])->not->toHaveKey('preview')
         ->and($result['warnings'][0]['code'])->toBe('open_issues')
         ->and(fixVersionsByTitle())->toBe(['Open' => ['1.1'], 'Started' => ['1.1', '2.0'], 'Finished' => ['1.0'], 'Elsewhere' => ['1.1']]);
     $now = Issue::orderBy('id')->pluck('version', 'title');
@@ -143,6 +143,18 @@ test('only an unreleased version can be released: a second release says 1.0 is r
     $archived = $this->svc->update($this->svc->resolve($this->project, '2.0'), $this->ann, ['status' => 'archived']);
     expect(fn () => $this->svc->release($archived, $this->ann, ['confirm' => true]))->toThrow(ValidationException::class, '2.0 is archived');
     expect(AuditLog::where('action', 'version.released')->count())->toBe(1);
+});
+
+test('a preview never fails on the date order: it warns; the release itself is refused', function () {
+    $this->travelTo('2026-12-01 10:00:00');
+    $this->svc->update($this->v10, $this->ann, ['start_date' => '2026-12-10']);
+
+    $preview = $this->svc->release($this->v10->fresh(), $this->ann, []);
+    expect($preview['released'])->toBeFalse()
+        ->and(array_column($preview['warnings'], 'message', 'code'))->toMatchArray(['release_date_before_start' => 'The release date must be on or after the start date.'])
+        ->and(fn () => $this->svc->release($this->v10->fresh(), $this->ann, ['confirm' => true]))->toThrow(ValidationException::class, 'The release date must be on or after the start date.')
+        ->and(array_column($this->svc->release($this->v10->fresh(), $this->ann, ['release_date' => '2026-12-10'])['warnings'], 'code'))->not->toContain('release_date_before_start');
+    expect($this->v10->fresh()->status)->toBe(VersionStatus::Unreleased);
 });
 
 test('the release date can not be before the start date', function () {
