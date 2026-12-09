@@ -247,6 +247,8 @@ class VersionService
             'fixIssues as issues_total' => fn ($q) => $q->whereColumn('issues.project_id', 'versions.project_id'),
             'fixIssues as issues_open' => fn ($q) => $q->whereColumn('issues.project_id', 'versions.project_id')->open(),
             'fixIssues as issues_resolved' => fn ($q) => $q->whereColumn('issues.project_id', 'versions.project_id')->whereNotNull('resolution'),
+            // Done means resolution Done (Issue::scopeCompleted); Won't do and Duplicate are resolved, not done.
+            'fixIssues as issues_done' => fn ($q) => $q->whereColumn('issues.project_id', 'versions.project_id')->completed(),
         ]);
     }
 

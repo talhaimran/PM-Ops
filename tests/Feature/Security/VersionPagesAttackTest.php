@@ -166,18 +166,20 @@ test('props never carry emails or another project\'s versions', function () {
 });
 
 test('a version name or description with markup is stored as plain text, never as HTML', function () {
-    $name = '<script>alert(1)</script>';
-    $this->actingAs($this->member)->post(w('/projects/WEB/versions'), ['name' => $name, 'description' => '<img src=x onerror=alert(1)>'])->assertRedirect();
-    $v = Version::where('project_id', $this->web->id)->where('name', 'like', '%script%')->first();
+    // No comma or slash, so validation accepts it and the page really renders it.
+    $name = '<img src=x onerror=alert(1)>';
+    $description = '<b onmouseover=alert(2)>hi</b>';
+    $this->actingAs($this->member)->post(w('/projects/WEB/versions'), ['name' => $name, 'description' => $description])->assertSessionHasNoErrors()->assertRedirect();
+    $v = Version::where('project_id', $this->web->id)->where('name', $name)->firstOrFail();
+    expect($v->description)->toBe($description);
 
-    if ($v) {
-        $content = $this->actingAs($this->member)->get(w("/projects/WEB/versions/{$v->id}"))->assertOk()->getContent();
+    foreach (['/projects/WEB/versions', "/projects/WEB/versions/{$v->id}"] as $path) {
+        $content = $this->actingAs($this->member)->get(w($path))->assertOk()->getContent();
         // Inertia embeds props as JSON in an HTML-escaped attribute; a raw tag must never appear in the markup.
-        expect($content)->not->toContain('<script>alert(1)</script>')->not->toContain('<img src=x');
-        $this->actingAs($this->member)->get(w('/projects/WEB/versions'))->assertInertia(fn (Assert $p) => $p->where('versions', fn ($rows) => collect($rows)->contains('name', $name)));
-    } else {
-        expect(true)->toBeTrue(); // refused by validation: also safe
+        expect($content)->not->toContain('<img src=x')->not->toContain('<b onmouseover');
     }
+    $this->actingAs($this->member)->get(w("/projects/WEB/versions/{$v->id}"))
+        ->assertInertia(fn (Assert $p) => $p->where('version.name', $name)->where('version.description', $description));
 });
 
 test('the pickers never offer archived versions but the issue keeps its own', function () {

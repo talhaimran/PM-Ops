@@ -26,7 +26,7 @@ test('create, list, show and update over REST', function () {
 
     $this->postJson('/api/v1/projects/WEB/versions', ['name' => '1.0', 'release_date' => '2026-06-01'])
         ->assertCreated()->assertJsonPath('data.name', '1.0')->assertJsonPath('data.status', 'unreleased')
-        ->assertJsonPath('data.issues', ['total' => 0, 'open' => 0, 'resolved' => 0]);
+        ->assertJsonPath('data.issues', ['total' => 0, 'open' => 0, 'resolved' => 0, 'done' => 0]);
     $this->postJson('/api/v1/projects/WEB/versions', ['name' => '1.1']);
     $this->postJson('/api/v1/projects/OPS/versions', ['name' => '9.9']);
 
@@ -60,7 +60,7 @@ test('issue counts follow the fix versions and the viewer sees only live issues'
     makeIssue($this->project, $this->ann, ['affects_versions' => ['1.0']]);
     app(IssueService::class)->delete($gone, $this->ann);
 
-    $this->getJson('/api/v1/projects/WEB/versions/1.0')->assertJsonPath('data.issues', ['total' => 2, 'open' => 1, 'resolved' => 1]);
+    $this->getJson('/api/v1/projects/WEB/versions/1.0')->assertJsonPath('data.issues', ['total' => 2, 'open' => 1, 'resolved' => 1, 'done' => 1]);
 });
 
 test('viewers and read-only tokens read but never write; archived projects refuse writes', function () {

@@ -34,10 +34,19 @@ test('the versions page lists them by status with counts, read-only for viewers'
         ->component('Projects/Versions')
         ->where('can.contribute', false)
         ->has('versions', 3)
-        ->where('versions.0', fn ($v) => $v['name'] === '1.0' && $v['status'] === 'unreleased' && $v['issues'] === ['total' => 2, 'open' => 1, 'resolved' => 1])
+        ->where('versions.0', fn ($v) => $v['name'] === '1.0' && $v['status'] === 'unreleased' && $v['issues'] === ['total' => 2, 'open' => 1, 'resolved' => 1, 'done' => 1])
         ->where('versions.2.status', 'archived'));
 
     $this->actingAs($this->member)->get(w('/projects/WEB/versions'))->assertInertia(fn (Assert $p) => $p->where('can.contribute', true));
+});
+
+test('the progress bars count resolution Done only; Won\'t do is resolved, not done', function () {
+    makeIssue($this->project, $this->ann, ['title' => 'Dropped', 'status' => 'Done', 'resolution' => 'wont_do', 'fix_versions' => ['1.0']]);
+
+    $counts = ['total' => 3, 'open' => 1, 'resolved' => 2, 'done' => 1];
+    $this->actingAs($this->member)->get(w('/projects/WEB/versions'))->assertInertia(fn (Assert $p) => $p->where('versions.0.issues', $counts));
+    $this->actingAs($this->member)->get(w("/projects/WEB/versions/{$this->v10->id}"))->assertInertia(fn (Assert $p) => $p
+        ->where('version.issues', $counts)->where('summary.resolved', 2));
 });
 
 test('members create, edit, archive and restore; viewers cannot', function () {

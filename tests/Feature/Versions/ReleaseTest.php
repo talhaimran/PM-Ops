@@ -232,7 +232,7 @@ test('REST: preview without confirm, release with it; an agent at write level ac
 
     asToken($plain)->postJson('/api/v1/projects/WEB/versions/1.0/release', ['move_open_issues_to' => '1.1', 'confirm' => true])->assertOk()
         ->assertJsonPath('data.status', 'released')->assertJsonPath('meta.released', true)->assertJsonPath('meta.moved', 2)
-        ->assertJsonPath('data.issues', ['total' => 1, 'open' => 0, 'resolved' => 1]);
+        ->assertJsonPath('data.issues', ['total' => 1, 'open' => 0, 'resolved' => 1, 'done' => 1]);
     $moves = Activity::where('action', 'updated')->whereIn('issue_id', [$this->a->id, $this->b->id])->get();
     expect($moves)->toHaveCount(2)->and($moves->pluck('via')->unique()->all())->toBe(['api'])->and($moves->pluck('agent_id')->unique()->all())->toBe([$agent->id]);
 

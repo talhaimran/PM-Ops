@@ -21,10 +21,10 @@ export interface VersionItem {
     start_date: string | null;
     release_date: string | null;
     released_at: string | null;
-    issues: { total: number; open: number; resolved: number };
+    issues: { total: number; open: number; resolved: number; done: number };
 }
 
-/** "7 of 12 done" with a bar: the share of its issues that are resolved. Text carries the numbers; the bar is the glance. */
+/** "7 of 12 done" with a bar: the share of its issues resolved as Done. Text carries the numbers; the bar is the glance. */
 export function Progress({ done, total }: { done: number; total: number }) {
     return (
         <div className="min-w-32">
@@ -56,7 +56,7 @@ export default function Versions({ project, versions, can }: { project: Project;
                 </Link>
                 {dates(v) && <p className="text-sm text-muted">{dates(v)}</p>}
             </div>
-            <Progress done={v.issues.resolved} total={v.issues.total} />
+            <Progress done={v.issues.done} total={v.issues.total} />
             {can.contribute && (
                 <div className="flex gap-2">
                     {v.status !== 'archived' && <SecondaryButton onClick={() => setEditing(v)}>Edit</SecondaryButton>}

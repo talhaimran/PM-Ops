@@ -55,7 +55,7 @@ export default function Release({ project, version, summary, issues, can }: { pr
                     {tile('Points', `${summary.points.done} of ${summary.points.total}`)}
                 </div>
                 <div className="rounded-card bg-card p-4 shadow-xs">
-                    <Progress done={version.issues.resolved} total={version.issues.total} />
+                    <Progress done={version.issues.done} total={version.issues.total} />
                     <div className="mt-3 flex h-2 overflow-hidden rounded-pill bg-card-2" aria-hidden="true">
                         {parts.map(([label, n, color]) => n > 0 && <div key={label} className={color} style={{ width: `${(n / total) * 100}%` }} />)}
                     </div>
