@@ -55,6 +55,7 @@ Route::prefix('v1')->middleware(['auth:sanctum', ResolveTokenWorkspace::class, '
     Route::post('projects/{key}/versions', [VersionController::class, 'store']);
     Route::get('projects/{key}/versions/{versionRef}', [VersionController::class, 'show']);
     Route::patch('projects/{key}/versions/{versionRef}', [VersionController::class, 'update']);
+    Route::post('projects/{key}/versions/{versionRef}/release', [VersionController::class, 'release']);
 
     Route::get('projects/{key}/issues', [IssueListController::class, 'index']);
     Route::get('projects/{key}/summary', [IssueListController::class, 'summary']);

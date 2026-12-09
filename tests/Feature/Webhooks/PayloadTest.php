@@ -37,7 +37,7 @@ function payloadJson(): string
 test('the issue payload has the 7-R6 shape with names, not emails', function () {
     $p = lastPayload('issue.created');
 
-    expect(array_keys($p))->toEqualCanonicalizing(['id', 'event', 'occurred_at', 'workspace', 'project', 'issue', 'comment', 'sprint', 'changes', 'actor'])
+    expect(array_keys($p))->toEqualCanonicalizing(['id', 'event', 'occurred_at', 'workspace', 'project', 'issue', 'comment', 'sprint', 'version', 'changes', 'actor'])
         ->and($p['workspace'])->toBe(['slug' => $this->project->workspace->slug])
         ->and($p['project'])->toBe(['key' => 'WEB', 'name' => 'Website'])
         ->and(array_keys($p['issue']))->toEqualCanonicalizing(['key', 'title', 'type', 'status', 'category', 'resolution', 'priority', 'assignee', 'reporter', 'labels', 'fix_versions', 'affects_versions', 'estimate', 'due_date', 'start_date', 'sprint', 'parent', 'epic', 'description', 'url', 'created_at', 'updated_at', 'deleted'])

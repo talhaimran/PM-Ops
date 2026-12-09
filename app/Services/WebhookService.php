@@ -10,6 +10,7 @@ use App\Models\Issue;
 use App\Models\Project;
 use App\Models\Sprint;
 use App\Models\User;
+use App\Models\Version;
 use App\Models\Webhook;
 use App\Models\WebhookDelivery;
 use App\Models\Workspace;
@@ -158,7 +159,7 @@ class WebhookService
      * transaction in MySQL, so it is rethrown and the change fails cleanly (the client can retry).
      * shortcut: one row per issue per webhook, a 1,000-issue bulk edit queues 1,000 sends; batch if receivers complain.
      *
-     * @param  array{issue?: Issue, comment?: Comment, sprint?: Sprint, changes?: array, activity?: Activity}  $data
+     * @param  array{issue?: Issue, comment?: Comment, sprint?: Sprint, version?: Version, moved_to?: ?string, changes?: array, activity?: Activity}  $data
      */
     public function emit(Project $project, string $event, array $data, ?User $actor): void
     {
@@ -254,7 +255,7 @@ class WebhookService
 
     /**
      * 7-R8: the filter runs on the event's issue (deleted ones too, this project only) with its owner's visibility; an owner who
-     * can no longer see the project gets no row and turns the webhook off after commit. Sprint events (no issue) ignore it.
+     * can no longer see the project gets no row and turns the webhook off after commit. Sprint and version events (no issue) ignore it.
      * Inside the change's transaction this only reads; the one write is the delivery row (webhooks / webhook_deliveries).
      */
     private function matches(Webhook $webhook, Project $project, ?Issue $issue): bool

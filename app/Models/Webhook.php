@@ -15,7 +15,7 @@ class Webhook extends Model
     public const EVENTS = [
         'issue.created', 'issue.updated', 'issue.moved', 'issue.resolved', 'issue.reopened', 'issue.deleted', 'issue.restored',
         'comment.added', 'comment.edited', 'comment.deleted', 'link.added', 'link.removed', 'attachment.added',
-        'sprint.started', 'sprint.completed',
+        'sprint.started', 'sprint.completed', 'version.released',
     ];
 
     protected $hidden = ['secret'];

@@ -2,11 +2,14 @@
 
 namespace App\Services;
 
+use App\Enums\Resolution;
+use App\Enums\StatusCategory;
 use App\Enums\VersionStatus;
 use App\Models\Issue;
 use App\Models\Project;
 use App\Models\User;
 use App\Models\Version;
+use App\Models\Workspace;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -19,7 +22,7 @@ use Illuminate\Validation\ValidationException;
  */
 class VersionService
 {
-    public function __construct(private AuditLogger $audit) {}
+    public function __construct(private AuditLogger $audit, private FilterService $filters, private WebhookService $webhooks) {}
 
     /** @param array{name: string, description?: ?string, start_date?: ?string, release_date?: ?string} $data */
     public function create(Project $project, User $actor, array $data): Version
@@ -88,6 +91,102 @@ class VersionService
         });
     }
 
+    /**
+     * 8-R10: the release page's counts and warnings over the live issues with $version as a fix version in its own project
+     * that $viewer can see (FilterService with the viewer for blocked and open PRs). Counts only, never keys.
+     *
+     * @return array{categories: array{todo: int, in_progress: int, done: int}, open: int, resolved: int, points: array{total: float, done: float}, warnings: list<array{code: string, message: string, count: int}>}
+     */
+    public function summary(Version $version, User $viewer): array
+    {
+        $rows = $this->issuesOf($version, $viewer)->toBase()->join('statuses', 'statuses.id', '=', 'issues.status_id')->groupBy('statuses.category')
+            ->selectRaw('statuses.category, count(*) as issues, sum(issues.resolution is not null) as resolved, coalesce(sum(issues.story_points), 0) as points')
+            // Done points are resolution Done only, as sprint points are.
+            ->selectRaw('coalesce(sum(case when issues.resolution = ? then issues.story_points end), 0) as points_done', [Resolution::Done->value])
+            ->get()->keyBy('category');
+        $count = fn (StatusCategory $c) => (int) ($rows[$c->value]->issues ?? 0);
+        $open = $count(StatusCategory::ToDo) + $count(StatusCategory::InProgress);
+        $blocked = $this->filters->apply($this->issuesOf($version, $viewer), ['blocked' => true], $viewer)->open()->count();
+        $prs = $this->filters->apply($this->issuesOf($version, $viewer), ['has_open_pr' => true], $viewer)->count();
+
+        return [
+            'categories' => ['todo' => $count(StatusCategory::ToDo), 'in_progress' => $count(StatusCategory::InProgress), 'done' => $count(StatusCategory::Done)],
+            'open' => $open,
+            'resolved' => (int) $rows->sum('resolved'),
+            'points' => ['total' => (float) $rows->sum('points'), 'done' => (float) $rows->sum('points_done')],
+            'warnings' => array_values(array_filter([
+                $open ? ['code' => 'open_issues', 'message' => $open === 1 ? '1 issue is still open.' : "{$open} issues are still open.", 'count' => $open] : null,
+                $blocked ? ['code' => 'blocked', 'message' => $blocked === 1 ? '1 open issue is blocked.' : "{$blocked} open issues are blocked.", 'count' => $blocked] : null,
+                $prs ? ['code' => 'open_prs', 'message' => $prs === 1 ? '1 issue has an open pull request.' : "{$prs} issues have open pull requests.", 'count' => $prs] : null,
+            ])),
+        ];
+    }
+
+    /**
+     * 8-R9: without confirm a preview that changes nothing; with it, in one transaction under the project row, the open
+     * issues $actor can see move to the target (each through IssueService: activity row, version bump, webhooks), then the
+     * version is released, audited and announced (version.released). Status, resolution and approvals are never touched.
+     * shortcut: one IssueService::update per open issue, a 500-issue release is 500 saves in one transaction; batch if releases time out.
+     *
+     * @param  array{move_open_issues_to?: ?string, release_date?: ?string, confirm?: mixed}  $data
+     * @return array{released: bool, preview?: array, moved?: int, target?: ?string, version: Version, warnings: list<array{code: string, message: string, count: int}>}
+     */
+    public function release(Version $version, User $actor, array $data): array
+    {
+        $project = $version->loadMissing('project')->project;
+        $ref = $data['move_open_issues_to'] ?? null;
+        $date = $data['release_date'] ?? today()->toDateString();
+        $this->ensureUnreleased($version);
+        $this->releaseTarget($version, $ref);
+
+        if (! filter_var($data['confirm'] ?? false, FILTER_VALIDATE_BOOL)) {
+            $summary = $this->summary($version, $actor);
+            try {
+                $this->ensureDateOrder($version->start_date?->toDateString(), $date);
+            } catch (ValidationException $e) {
+                // A preview never fails on the date: it says so, and the release itself is refused.
+                $summary['warnings'][] = ['code' => 'release_date_before_start', 'message' => $e->errors()['release_date'][0], 'count' => 1];
+            }
+
+            return ['released' => false, 'preview' => [...$summary, 'suggested_target' => $this->suggestedTarget($version), 'targets' => $this->targets($version)], 'version' => $version, 'warnings' => $summary['warnings']];
+        }
+
+        return DB::transaction(function () use ($version, $actor, $project, $ref, $date) {
+            // Lock order (CLAUDE.md): the project row, its version row, the workspace row (shared: the audit and inbox rows
+            // written below hold it anyway), then the open issues in id order. The version, the target and the open set are
+            // all read after the project row (Review Focus 2); a delete of an open issue waits for the release or came first.
+            Project::whereKey($project->id)->lockForUpdate()->firstOrFail();
+            $version->setRawAttributes(Version::whereKey($version->id)->lockForUpdate()->firstOrFail()->getAttributes(), true);
+            Workspace::whereKey($project->workspace_id)->sharedLock()->first();
+            $this->ensureUnreleased($version);
+            $this->ensureDateOrder($version->start_date?->toDateString(), $date);
+            $target = $this->releaseTarget($version, $ref);
+            $warnings = $this->summary($version, $actor)['warnings'];
+
+            $moved = 0;
+            if ($target) {
+                $issues = app(IssueService::class);
+                // Locked by primary key, so only these rows wait (a locking range read would hold the project's other issues too).
+                $open = $this->issuesOf($version, $actor)->open()->pluck('issues.id');
+                foreach (Issue::whereKey($open)->orderBy('id')->lockForUpdate()->get() as $issue) {
+                    // Names, not ids: a version named "12" would win over id 12 in resolveIds.
+                    $names = $issue->fixVersions()->whereKeyNot($version->id)->pluck('versions.name')->push($target->name)->unique()->values()->all();
+                    $issues->update($issue, $actor, ['fix_versions' => $names]);
+                    $moved++;
+                }
+            }
+
+            $version->update(['status' => VersionStatus::Released, 'released_at' => now(), 'release_date' => $date]);
+            $this->audit->log('version.released', $version, ['project' => $project->key, 'name' => $version->name, 'moved' => $moved, 'target' => $target?->name], null, $actor);
+            $this->webhooks->emit($project, 'version.released', [
+                'version' => $version, 'moved_to' => $moved ? $target->name : null,
+                'changes' => ['status' => ['from' => VersionStatus::Unreleased->value, 'to' => VersionStatus::Released->value]],
+            ], $actor);
+
+            return ['released' => true, 'moved' => $moved, 'target' => $target?->name, 'version' => $version, 'warnings' => $warnings];
+        });
+    }
+
     /** Find a version of $project by name (case-insensitive) or id; 404 lists the project's versions. $usable also refuses an archived one. */
     public function resolve(Project $project, string|int $ref, bool $usable = false): Version
     {
@@ -148,6 +247,48 @@ class VersionService
             'fixIssues as issues_open' => fn ($q) => $q->open(),
             'fixIssues as issues_resolved' => fn ($q) => $q->whereNotNull('resolution'),
         ]);
+    }
+
+    /** Live issues with $version as a fix version, in its own project only, that $viewer can see. */
+    private function issuesOf(Version $version, User $viewer): Builder
+    {
+        return Issue::visibleTo($viewer)->where('issues.project_id', $version->project_id)->whereHas('fixVersions', fn ($v) => $v->whereKey($version->id));
+    }
+
+    private function ensureUnreleased(Version $version): void
+    {
+        if ($version->status !== VersionStatus::Unreleased) {
+            throw ValidationException::withMessages(['version' => "{$version->name} is {$version->status->value}; only an unreleased version can be released."]);
+        }
+    }
+
+    /** null for none (or nothing given), else another unreleased version of the same project by name or id; anything else lists the targets. */
+    private function releaseTarget(Version $version, ?string $ref): ?Version
+    {
+        $ref = trim((string) $ref);
+        if ($ref === '' || strcasecmp($ref, 'none') === 0) {
+            return null;
+        }
+        $target = $this->find($version->project, $ref);
+        if (! $target || $target->id === $version->id || $target->status !== VersionStatus::Unreleased) {
+            throw ValidationException::withMessages(['move_open_issues_to' => "\"{$ref}\" is not an unreleased version of {$version->project->key} other than {$version->name}. Targets: ".implode(', ', ['none', ...$this->targets($version)]).'.']);
+        }
+
+        return $target;
+    }
+
+    /** @return list<string> the other unreleased versions' names */
+    private function targets(Version $version): array
+    {
+        return $version->project->versions()->where('status', VersionStatus::Unreleased)->whereKeyNot($version->id)->orderBy('name')->pluck('name')->all();
+    }
+
+    /** The next unreleased version: the earliest release date after this one's (undated ones last), then the lowest id. */
+    private function suggestedTarget(Version $version): ?string
+    {
+        return $version->project->versions()->where('status', VersionStatus::Unreleased)->whereKeyNot($version->id)
+            ->when($version->release_date, fn ($q, $date) => $q->where(fn ($w) => $w->where('release_date', '>', $date->toDateString())->orWhereNull('release_date')))
+            ->orderByRaw('release_date is null')->orderBy('release_date')->orderBy('id')->value('name');
     }
 
     /** By name through the column's collation (so "resume" finds "Résumé"), else by id: a version named "12" wins over id 12. */

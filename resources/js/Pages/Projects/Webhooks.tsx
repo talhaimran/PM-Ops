@@ -46,6 +46,7 @@ const groups: [string, string][] = [
     ['Links', 'link.'],
     ['Attachments', 'attachment.'],
     ['Sprints', 'sprint.'],
+    ['Versions', 'version.'],
 ];
 
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });

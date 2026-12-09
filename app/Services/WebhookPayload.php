@@ -9,6 +9,7 @@ use App\Models\Issue;
 use App\Models\Project;
 use App\Models\Sprint;
 use App\Models\User;
+use App\Models\Version;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 
@@ -33,7 +34,7 @@ class WebhookPayload
     /**
      * `activity` in $data gives the actor's via and agent as recorded; without it they come from ActivityLogger::attribution($actor) now.
      *
-     * @param  array{issue?: Issue, comment?: Comment, sprint?: Sprint, changes?: array, activity?: Activity}  $data
+     * @param  array{issue?: Issue, comment?: Comment, sprint?: Sprint, version?: Version, moved_to?: ?string, changes?: array, activity?: Activity}  $data
      */
     public static function build(Project $project, string $event, array $data, ?User $actor): array
     {
@@ -41,6 +42,7 @@ class WebhookPayload
         $issue = isset($data['issue']) ? Issue::withTrashed()->with(['status', 'assignee', 'reporter', 'labels', 'fixVersions', 'affectsVersions', 'sprint', 'parent', 'epic'])->find($data['issue']->id) : null;
         $comment = $data['comment'] ?? null;
         $sprint = $data['sprint'] ?? null;
+        $version = $data['version'] ?? null;
 
         $payload = [
             'id' => (string) Str::ulid(),
@@ -51,6 +53,7 @@ class WebhookPayload
             'issue' => $issue ? self::issue($project, $issue) : null,
             'comment' => $comment ? self::comment($comment, $event === 'comment.deleted') : null,
             'sprint' => $sprint ? ['name' => $sprint->name, 'state' => $sprint->state->value, 'start_date' => $sprint->start_date?->format('Y-m-d'), 'end_date' => $sprint->end_date?->format('Y-m-d')] : null,
+            'version' => $version ? self::version($project, $version, $data['moved_to'] ?? null) : null,
             'changes' => self::changes($project, $data['changes'] ?? []),
             'actor' => self::actor($actor, $data['activity'] ?? null),
         ];
@@ -91,6 +94,23 @@ class WebhookPayload
             'created_at' => $issue->created_at?->toIso8601String(),
             'updated_at' => $issue->updated_at?->toIso8601String(),
             'deleted' => $issue->trashed(),
+        ];
+    }
+
+    /** 8-R11: counts over this project's live issues with it as a fix version; no issue keys, no notes, no people. */
+    private static function version(Project $project, Version $version, ?string $movedTo): array
+    {
+        $issues = fn () => Issue::where('issues.project_id', $project->id)->whereHas('fixVersions', fn ($v) => $v->whereKey($version->id));
+
+        return [
+            'name' => $version->name,
+            'description' => $version->description,
+            'status' => $version->status->value,
+            'start_date' => $version->start_date?->format('Y-m-d'),
+            'release_date' => $version->release_date?->format('Y-m-d'),
+            'released_at' => $version->released_at?->toIso8601String(),
+            'issues' => ['total' => $issues()->count(), 'resolved' => $issues()->whereNotNull('issues.resolution')->count(), 'open' => $issues()->open()->count()],
+            'open_issues_moved_to' => $movedTo,
         ];
     }
 
