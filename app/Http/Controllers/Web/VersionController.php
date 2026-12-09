@@ -84,8 +84,17 @@ class VersionController extends Controller
     public function release(ReleaseVersionRequest $request, Project $project, Version $version): RedirectResponse
     {
         Gate::authorize('contribute', $project);
-        $this->versions->release($version->setRelation('project', $project), $request->user(), $request->validated());
+        $result = $this->versions->release($version->setRelation('project', $project), $request->user(), $request->validated());
 
-        return back();
+        if (! $result['released']) {
+            return back();
+        }
+        $message = "{$version->name} released.";
+        if ($result['moved'] > 0) {
+            $noun = $result['moved'] === 1 ? 'issue' : 'issues';
+            $message .= " {$result['moved']} open {$noun} moved to {$result['target']}.";
+        }
+
+        return back()->with('warning', $message);
     }
 }

@@ -92,7 +92,8 @@ test('release without confirm only previews; with confirm it moves open issues',
     $this->actingAs($this->member)->post(w("/projects/WEB/versions/{$this->v10->id}/release"), ['move_open_issues_to' => '1.1'])->assertRedirect();
     expect($this->v10->fresh()->status)->toBe(VersionStatus::Unreleased)->and($this->open->fresh()->fixVersions->pluck('name')->all())->toBe(['1.0']);
 
-    $this->actingAs($this->member)->post(w("/projects/WEB/versions/{$this->v10->id}/release"), ['move_open_issues_to' => '1.1', 'release_date' => '2026-12-21', 'confirm' => true])->assertRedirect();
+    $this->actingAs($this->member)->post(w("/projects/WEB/versions/{$this->v10->id}/release"), ['move_open_issues_to' => '1.1', 'release_date' => '2026-12-21', 'confirm' => true])
+        ->assertRedirect()->assertSessionHas('warning', '1.0 released. 1 open issue moved to 1.1.');
 
     expect($this->v10->fresh()->status)->toBe(VersionStatus::Released)->and($this->v10->fresh()->release_date->toDateString())->toBe('2026-12-21')
         ->and($this->open->fresh()->fixVersions->pluck('name')->all())->toBe(['1.1'])
