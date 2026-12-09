@@ -314,9 +314,25 @@ class BulkEditService
             return match (true) {
                 ! $project->isWritable() => [ProjectPolicy::archived($project), null],
                 ! $allowed => [$ability === 'delete' ? "You can't delete {$issue->key}." : "You can't edit {$issue->key}.", null],
-                default => [$reason, $status],
+                default => [$reason ?? $this->versionRefusal($issue, $changes), $status],
             };
         };
+    }
+
+    /** 8-R8: an unknown or archived name refuses the issue with the project's valid list (the check an issue save makes; one it already holds never fails, 8-R5). */
+    private function versionRefusal(Issue $issue, array $changes): ?string
+    {
+        foreach (self::VERSIONS as $field) {
+            if ($add = $changes["{$field}_add"] ?? null) {
+                try {
+                    app(VersionService::class)->resolveIds($issue->project, $add, $issue, false, $field);
+                } catch (ValidationException $e) {
+                    return collect($e->errors())->flatten()->first();
+                }
+            }
+        }
+
+        return null;
     }
 
     /** @return array{0: ?string, 1: ?Status} why $changes can't apply in $project (or null), and the status it resolves to */
@@ -337,16 +353,6 @@ class BulkEditService
         $have = $labels->isEmpty() ? collect() : $project->labels()->whereIn('name', $labels)->pluck('name')->map(Str::lower(...));
         if ($missing = $labels->first(fn ($n) => ! $have->contains(Str::lower(trim($n))))) {
             return ["{$project->key} has no label \"{$missing}\".", null];
-        }
-        // 8-R8: an unknown or archived name refuses the issue with the project's valid list (the same check an issue save makes).
-        foreach (self::VERSIONS as $field) {
-            if ($add = $changes["{$field}_add"] ?? null) {
-                try {
-                    app(VersionService::class)->resolveIds($project, $add, null, false, $field);
-                } catch (ValidationException $e) {
-                    return [collect($e->errors())->flatten()->first(), null];
-                }
-            }
         }
         // 5-R14: someone deactivated takes no new work (the batch Undo goes through IssueService, which lets it put them back).
         if (isset($changes['assignee']) && ! $project->activeMembers()->where('email', strtolower(trim($changes['assignee'])))->exists()) {

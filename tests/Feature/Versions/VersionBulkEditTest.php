@@ -92,3 +92,14 @@ test('the request rejects an unlisted change and non-string names', function () 
     vbulk('preview', ['keys' => ['WEB-1'], 'changes' => ['fix_versions_add' => [['x']]]], $this->ann)[0]->assertSessionHasErrors('changes.fix_versions_add.0');
     vbulk('preview', ['keys' => ['WEB-1'], 'changes' => ['versions_add' => ['1.0']]], $this->ann)[0]->assertSessionHasErrors('changes');
 });
+
+test('an issue that already holds a version archived later is unchanged for that add; others are still refused', function () {
+    makeIssue($this->web, $this->ann, ['fix_versions' => ['0.9']]);
+    makeIssue($this->web, $this->ann);
+    app(VersionService::class)->update($this->old, $this->ann, ['status' => 'archived']);
+
+    [, $bulk] = vbulk('preview', ['keys' => ['WEB-1', 'WEB-2'], 'changes' => ['fix_versions_add' => ['0.9']]], $this->ann);
+    expect($bulk['preview']['unchanged'])->toBe(['WEB-1'])
+        ->and($bulk['preview']['items'])->toBe([])
+        ->and($bulk['preview']['skipped'])->toBe([['key' => 'WEB-2', 'reason' => '0.9 is archived. Versions you can use: 1.0, 1.1.']]);
+});

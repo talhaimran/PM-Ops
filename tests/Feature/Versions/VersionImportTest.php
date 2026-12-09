@@ -32,7 +32,7 @@ function importCsv($t, string $csv, array $mapping)
 const VMAP = ['title' => 0, 'fix_versions' => 1, 'affects_versions' => 2];
 
 test('the headers suggest the mapping and rows import with their versions', function () {
-    $csv = "Title,Fix Versions,Affects Version\nOne,\"1.0; 1.1\",1.0\nTwo,1.1,\nThree,,\n";
+    $csv = "Title,Fix Versions,Affects Version\nOne,\"1.0, 1.1\",1.0\nTwo,1.1,\nThree,,\n";
     $this->actingAs($this->ann)->post(w('/projects/WEB/import/upload'), ['file' => UploadedFile::fake()->createWithContent('i.csv', $csv)]);
     $this->actingAs($this->ann)->get(w('/projects/WEB/import'))->assertInertia(fn ($p) => $p->where('upload.mapping.fix_versions', 1)->where('upload.mapping.affects_versions', 2));
 
@@ -57,4 +57,13 @@ test('an unknown, archived or other project\'s name is a row error with the list
     ]);
     $response->assertSessionHasErrors('rows');
     expect(Issue::count())->toBe(0)->and($this->web->versions()->count())->toBe(3)->and($this->ops->versions()->count())->toBe(1);
+});
+
+test('a version name with a semicolon imports whole; a comma still separates names', function () {
+    app(VersionService::class)->create($this->web, $this->ann, ['name' => 'v1;beta']);
+
+    [$response] = importCsv($this, "Title,Fix,Affects\nOne,\"v1;beta, 1.0\",\n", VMAP);
+
+    $response->assertSessionHasNoErrors();
+    expect(Issue::with('fixVersions')->sole()->fixVersions->pluck('name')->all())->toBe(['1.0', 'v1;beta']);
 });

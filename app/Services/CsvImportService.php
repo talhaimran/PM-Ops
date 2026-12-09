@@ -264,6 +264,11 @@ class CsvImportService
         return [$headers, $rows, $numbers];
     }
 
+    private function split(string $value, string $pattern): array
+    {
+        return array_values(array_filter(array_map('trim', preg_split($pattern, $value)), fn ($l) => $l !== ''));
+    }
+
     /** One row as issue input: mapped, non-empty cells only (so defaults apply); type and priority lower-cased; labels split on , or ;. */
     private function item(array $row, array $mapping): array
     {
@@ -272,7 +277,9 @@ class CsvImportService
             $value = trim($row[$column] ?? '');
             if ($value !== '') {
                 $item[$field] = match ($field) {
-                    'labels', 'fix_versions', 'affects_versions' => array_values(array_filter(array_map('trim', preg_split('/[,;]/', $value)), fn ($l) => $l !== '')),
+                    'labels' => $this->split($value, '/[,;]/'),
+                    // A version name may contain ";" (not ",").
+                    'fix_versions', 'affects_versions' => $this->split($value, '/,/'),
                     'type', 'priority' => Str::lower($value),
                     default => $value,
                 };

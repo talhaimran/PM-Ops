@@ -82,7 +82,7 @@ export default function BulkEditBar({
 
     const changes = () => {
         if (field === 'delete') return { delete: true };
-        if (field === 'labels_add' || field === 'labels_remove' || field.endsWith('_add') || field.endsWith('_remove')) return { [field]: [value] };
+        if (field.endsWith('_add') || field.endsWith('_remove')) return { [field]: [value] };
         if (field === 'estimate') return { estimate: value === null || value === '' ? null : Number(value) };
         return { [field]: value === '' ? null : value };
     };
