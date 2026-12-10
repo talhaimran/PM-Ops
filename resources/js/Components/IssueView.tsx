@@ -16,6 +16,7 @@ import MentionInvite from '@/Components/MentionInvite';
 import PriorityIcon from '@/Components/PriorityIcon';
 import PrimaryButton from '@/Components/PrimaryButton';
 import Reactions from '@/Components/Reactions';
+import VersionPicker from '@/Components/VersionPicker';
 import ResolutionChip, { DuplicateOfModal, resolutionLabels, resolutions } from '@/Components/ResolutionChip';
 import SecondaryButton from '@/Components/SecondaryButton';
 import StatusLozenge from '@/Components/StatusLozenge';
@@ -338,6 +339,10 @@ export default function IssueView({
                                 </div>,
                                 errors.labels,
                             )}
+                            {(options.versions.length > 0 || issue.fix_versions.length > 0) &&
+                                field('Fix versions', <VersionPicker label="Fix versions" options={options.versions} value={issue.fix_versions} disabled={!can.contribute} onChange={(next) => save({ fix_versions: next })} />, errors.fix_versions)}
+                            {(options.versions.length > 0 || issue.affects_versions.length > 0) &&
+                                field('Affects versions', <VersionPicker label="Affects versions" options={options.versions} value={issue.affects_versions} disabled={!can.contribute} onChange={(next) => save({ affects_versions: next })} />, errors.affects_versions)}
                             {field(
                                 'Sprint',
                                 picker('sprint', issue.sprint?.state === 'completed' ? '' : (issue.sprint?.name ?? ''), [

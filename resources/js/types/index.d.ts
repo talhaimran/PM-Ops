@@ -183,6 +183,9 @@ export interface Issue {
     group: { name: string; handle: string } | null;
     reporter: UserSummary | null;
     labels: string[];
+    /** 8-R5: version names; an archived one stays on an issue that has it. */
+    fix_versions: string[];
+    affects_versions: string[];
     story_points: number | null;
     due_date: string | null;
     start_date: string | null;
@@ -268,6 +271,8 @@ export interface IssueOptions {
     types: string[];
     priorities: string[];
     sprints: string[];
+    /** 8-R7: unreleased then released, never archived. */
+    versions: { name: string; status: 'unreleased' | 'released' }[];
 }
 
 export type AgentRunStatus = 'queued' | 'running' | 'finished' | 'failed' | 'cancelled';

@@ -33,6 +33,7 @@ use App\Http\Controllers\Web\SprintController;
 use App\Http\Controllers\Web\StatusController;
 use App\Http\Controllers\Web\SupportSessionController;
 use App\Http\Controllers\Web\UsageController;
+use App\Http\Controllers\Web\VersionController;
 use App\Http\Controllers\Web\WebhookController;
 use App\Http\Controllers\Web\WorkspaceController;
 use App\Http\Controllers\Web\WorkspaceInvitationController;
@@ -216,6 +217,12 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
         Route::delete('/sprints/{sprint}', [SprintController::class, 'destroy'])->name('sprints.destroy')->scopeBindings();
         Route::post('/sprints/{sprint}/start', [SprintController::class, 'start'])->name('sprints.start')->scopeBindings();
         Route::post('/sprints/{sprint}/complete', [SprintController::class, 'complete'])->name('sprints.complete')->scopeBindings();
+        // Spec 7.7: versions and the release page (anyone who may contribute writes, 8-R2).
+        Route::get('/versions', [VersionController::class, 'index'])->name('versions.index');
+        Route::post('/versions', [VersionController::class, 'store'])->name('versions.store');
+        Route::get('/versions/{version}', [VersionController::class, 'show'])->name('versions.show')->scopeBindings()->whereNumber('version');
+        Route::patch('/versions/{version}', [VersionController::class, 'update'])->name('versions.update')->scopeBindings()->whereNumber('version');
+        Route::post('/versions/{version}/release', [VersionController::class, 'release'])->name('versions.release')->scopeBindings()->whereNumber('version');
         Route::get('/settings', [ProjectController::class, 'settings'])->name('settings');
         Route::get('/mentionable', [ProjectController::class, 'mentionable'])->name('mentionable');
         Route::post('/join', [ProjectController::class, 'join'])->name('join');

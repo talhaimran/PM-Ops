@@ -43,20 +43,27 @@ export default function WarningConfirm({
                     onConfirm();
                 }}
             >
-                <div className="flex items-start gap-3">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-tile tint-warn">
-                        <TriangleAlert className="h-5 w-5" aria-hidden="true" />
-                    </span>
-                    <DialogTitle className="pt-1.5 text-heading-2xl text-text">{title}</DialogTitle>
-                </div>
-                <ul className="space-y-2">
-                    {warnings.map((w) => (
-                        <li key={w.text} className="rounded-ctl bg-card-2 px-3 py-2">
-                            <span className="text-md text-text">{w.text}</span>
-                            {w.reason && <span className="block text-sm text-muted">{w.reason}</span>}
-                        </li>
-                    ))}
-                </ul>
+                {warnings.length > 0 ? (
+                    <>
+                        <div className="flex items-start gap-3">
+                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-tile tint-warn">
+                                <TriangleAlert className="h-5 w-5" aria-hidden="true" />
+                            </span>
+                            <DialogTitle className="pt-1.5 text-heading-2xl text-text">{title}</DialogTitle>
+                        </div>
+                        <ul className="space-y-2">
+                            {warnings.map((w) => (
+                                <li key={w.text} className="rounded-ctl bg-card-2 px-3 py-2">
+                                    <span className="text-md text-text">{w.text}</span>
+                                    {w.reason && <span className="block text-sm text-muted">{w.reason}</span>}
+                                </li>
+                            ))}
+                        </ul>
+                    </>
+                ) : (
+                    // Nothing to warn about: a plain confirm.
+                    <DialogTitle className="text-heading-2xl text-text">{title}</DialogTitle>
+                )}
                 {children}
                 <div className="flex justify-end gap-2">
                     <SecondaryButton ref={cancel} onClick={onCancel}>
