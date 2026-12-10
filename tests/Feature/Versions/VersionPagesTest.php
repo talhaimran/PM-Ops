@@ -135,4 +135,11 @@ test('an issue edit sets fix and affects versions and its Undo restores them', f
 
     expect($this->open->fresh()->fixVersions->pluck('name')->sort()->values()->all())->toBe(['1.0', '1.1'])
         ->and($this->open->fresh()->affectsVersions->pluck('name')->all())->toBe(['1.0']);
+
+    // Send the toast's Undo back as the Toaster does: both lists return to what they were.
+    $undo = session('undo');
+    $this->actingAs($this->member)->call(strtoupper($undo['method']), $undo['url'], $undo['data'])->assertSessionHasNoErrors()->assertRedirect();
+    $issue = $this->open->fresh();
+    expect($issue->fixVersions->pluck('name')->all())->toBe(['1.0'])
+        ->and($issue->affectsVersions->pluck('name')->all())->toBe([]);
 });
