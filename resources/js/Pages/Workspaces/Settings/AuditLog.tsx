@@ -9,6 +9,7 @@ import WorkspaceSettingsHeader from '@/Components/WorkspaceSettingsHeader';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, router } from '@inertiajs/react';
 import { Download, ScrollText } from 'lucide-react';
+import { detail } from './auditDetail';
 
 type Entry = {
     id: number;
@@ -85,23 +86,6 @@ const sentences: Record<string, string> = {
     'audit_log.exported': 'Exported the audit log',
 };
 const viaLabel: Record<string, string> = { web: 'Web', api: 'API', mcp: 'MCP', agent_run: 'Run', system: 'System' };
-
-/** "member → admin", or "name: Acme → Acme Co" for before/after changes. */
-function detail(m: Entry['metadata']): string | null {
-    if (!m) return null;
-    if (m.from && m.to) return `${m.from} → ${m.to}`;
-    if (typeof m.before === 'string' && typeof m.after === 'string') return `${m.before} → ${m.after}`;
-    if (m.before && m.after) {
-        const before = m.before as Record<string, unknown>;
-        const after = m.after as Record<string, unknown>;
-        return Object.keys(after)
-            .map((k) => `${k.replaceAll('_', ' ')}: ${String(before[k])} → ${String(after[k])}`)
-            .join('; ');
-    }
-    // Staff and system actions from Platform management carry a reason (3-R18).
-    if (typeof m.reason === 'string') return m.reason;
-    return null;
-}
 
 export default function AuditLog({
     entries,
