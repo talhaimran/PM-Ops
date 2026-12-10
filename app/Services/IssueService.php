@@ -116,8 +116,8 @@ class IssueService
      * through LinkService::link so its checks and activity apply. $attachments copies the live files of the issue (and of each
      * cloned sub-task) as new files and rows (6-R16). All in one transaction: a failure leaves nothing behind (the copied
      * files are deleted).
-     * shortcut: a sub-task's own links and sub-tasks are not copied, and a sub-task cloned alone becomes a top-level issue;
-     * add them when asked.
+     * shortcut: a sub-task's own links and sub-tasks are not copied; add them when asked. A sub-task cloned alone stays
+     * under its parent (9-R14).
      */
     public function clone(Issue $issue, User $actor, bool $subtasks = false, bool $links = false, bool $attachments = false): Issue
     {
@@ -167,7 +167,9 @@ class IssueService
                 && throw ValidationException::withMessages(['attachments' => "Attachments on {$issue->key} changed while cloning. Try again."])->status(409);
             $byIssue = $rows->groupBy('issue_id');
 
-            $made = [$this->copy($issue, $actor, null, $byIssue->get($issue->id, collect()))];
+            // 9-R14: a level −1 issue cloned alone stays under the same parent (it needs one).
+            $parent = $issue->issueType->level < 0 && $issue->parent ? "{$issue->project->key}-{$issue->parent->number}" : null;
+            $made = [$this->copy($issue, $actor, $parent, $byIssue->get($issue->id, collect()))];
             $clone = $made[0][1];
             foreach ($subs as $sub) {
                 $made[] = $this->copy($sub->setRelation('project', $issue->project), $actor, $clone->key, $byIssue->get($sub->id, collect()));

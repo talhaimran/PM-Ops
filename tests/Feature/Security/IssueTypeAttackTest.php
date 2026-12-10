@@ -7,6 +7,8 @@ use App\Models\IssueType;
 use App\Models\User;
 use App\Services\FilterService;
 use App\Services\IssueTypeService;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
 use Inertia\Testing\AssertableInertia as Assert;
 
@@ -95,8 +97,8 @@ test('MCP create_issue, update_issue and bulk_create_issues refuse another works
 test('CSV import refuses another workspace\'s type on a row and imports nothing', function () {
     $csv = "Title,Type\nGood,bug\nBad,Spike\n";
     $this->actingAs($this->ann)->from(w('/projects/WEB/import'))
-        ->post(w('/projects/WEB/import/upload'), ['file' => \Illuminate\Http\UploadedFile::fake()->createWithContent('i.csv', $csv)])->assertSessionHasNoErrors();
-    $pending = \Illuminate\Support\Facades\Cache::get("pm:import:{$this->ws->id}:{$this->ann->id}:{$this->web->id}");
+        ->post(w('/projects/WEB/import/upload'), ['file' => UploadedFile::fake()->createWithContent('i.csv', $csv)])->assertSessionHasNoErrors();
+    $pending = Cache::get("pm:import:{$this->ws->id}:{$this->ann->id}:{$this->web->id}");
     $before = webState();
 
     $this->actingAs($this->ann)->from(w('/projects/WEB/import'))

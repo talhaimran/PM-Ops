@@ -155,3 +155,12 @@ test('clone keeps the type and its sub-tasks stay Sub-tasks', function () {
     expect($clone->issueType->name)->toBe('Story')
         ->and($this->web->issues()->where('parent_id', $clone->id)->sole()->issueType->name)->toBe('Sub-task');
 });
+
+test('9-R14: a sub-task cloned alone stays a Sub-task under the same parent', function () {
+    $story = makeIssue($this->web, $this->ann, ['type' => 'story']);
+    $sub = makeIssue($this->web, $this->ann, ['parent' => $story->key]);
+
+    $clone = app(IssueService::class)->clone($sub->fresh(), $this->ann);
+
+    expect($clone->issueType->name)->toBe('Sub-task')->and($clone->parent_id)->toBe($story->id);
+});
