@@ -5,16 +5,22 @@ namespace App\Http\Controllers\Web;
 use App\Enums\VersionStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Web\Concerns\PresentsIssue;
+use App\Http\Requests\Versions\PublishReleaseNotesRequest;
 use App\Http\Requests\Versions\ReleaseVersionRequest;
 use App\Http\Requests\Versions\StoreVersionRequest;
 use App\Http\Requests\Versions\UpdateVersionRequest;
 use App\Http\Resources\IssueResource;
 use App\Http\Resources\ProjectResource;
 use App\Http\Resources\VersionResource;
+use App\Models\Issue;
 use App\Models\Project;
 use App\Models\Version;
+use App\Services\AiSettingsService;
 use App\Services\IssueService;
+use App\Services\ReleaseNotesService;
+use App\Services\RenderedText;
 use App\Services\VersionService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -63,13 +69,21 @@ class VersionController extends Controller
         $issues = $this->issues->query($user, $project, [])->whereHas('fixVersions', fn ($v) => $v->whereKey($version->id))
             ->withBlocked($user)->withPr()->with(IssueService::DISPLAY)->paginate(50);
 
+        $contribute = $user->can('contribute', $project);
+
         return Inertia::render('Projects/Release', [
             'peek' => $this->peek($request),
             'project' => (new ProjectResource($project))->resolve(),
             'version' => (new VersionResource($this->versions->withCounts(Version::query())->findOrFail($version->id)))->resolve(),
             'summary' => $summary,
             'issues' => IssueResource::collection($issues)->response()->getData(true),
-            'can' => ['contribute' => $user->can('contribute', $project)],
+            // 8-D1: published notes as safe HTML (no raw HTML, no unsafe links); keys link only to issues this viewer can see.
+            // No issue owns the notes, so no attachment:ID resolves (an unsaved Issue carries the project only).
+            'notes' => [
+                'html' => $version->release_notes ? app(RenderedText::class)->html($version->release_notes, $user, (new Issue)->setRelation('project', $project)) : null,
+                'published_by' => $version->notesPublishedBy?->name,
+            ],
+            'can' => ['contribute' => $contribute, 'draft_notes' => $contribute && app(AiSettingsService::class)->modeCEnabled($project)],
         ]);
     }
 
@@ -79,6 +93,22 @@ class VersionController extends Controller
         $this->versions->update($version->setRelation('project', $project), $request->user(), $request->validated());
 
         return back();
+    }
+
+    /** 8-R13: an AI draft for the editor, as JSON; nothing is stored. */
+    public function draftNotes(Request $request, Project $project, Version $version, ReleaseNotesService $notes): JsonResponse
+    {
+        Gate::authorize('contribute', $project);
+
+        return response()->json(['notes' => $notes->draft($version->setRelation('project', $project), $request->user())]);
+    }
+
+    public function publishNotes(PublishReleaseNotesRequest $request, Project $project, Version $version, ReleaseNotesService $notes): RedirectResponse
+    {
+        Gate::authorize('contribute', $project);
+        $notes->publish($version->setRelation('project', $project), $request->user(), $request->validated('notes'));
+
+        return back()->with('warning', "Release notes for {$version->name} published.");
     }
 
     public function release(ReleaseVersionRequest $request, Project $project, Version $version): RedirectResponse

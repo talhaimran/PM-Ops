@@ -16,6 +16,8 @@ use App\Models\Issue;
 use App\Services\ActivityLogger;
 use App\Services\AgentService;
 use App\Services\IssueService;
+use App\Services\ReleaseNotesService;
+use App\Services\VersionService;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
@@ -24,14 +26,14 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Step B (B-R4, B-R5, B-R17, PR 51 owner review): the five tools of an in-app run. They read and propose only; no
+ * Step B (B-R4, B-R5, B-R17, PR 51 owner review), 8-R15: the six tools of an in-app run. They read and propose only; no
  * status, delete or settings tool exists. call() is the gate: a fixed name list (never a method or class named by the
  * model), the run's role allowlist, each tool's validation rules, the agent re-checked, and every issue looked up
  * again as the agent (ActivityLogger::forRun), so a result never holds what the agent can't see.
  */
 class RunTools
 {
-    public const ALL = ['read_issue', 'search_issues', 'propose_fields', 'propose_child_issue', 'propose_link'];
+    public const ALL = ['read_issue', 'search_issues', 'propose_fields', 'propose_child_issue', 'propose_link', 'read_version'];
 
     /** Every field propose_fields knows ("summary" in the role table is the issue's title). */
     private const FIELDS = ['title', 'description', 'type', 'priority', 'labels'];
@@ -83,6 +85,8 @@ class RunTools
                 'type' => $string('Link type.', self::linksFor($role)),
                 'issue' => $string('The other issue\'s key.'),
             ], 'required' => ['type', 'issue']]],
+            'read_version' => ['Read a version of this issue\'s project: its resolution Done issues, grouped into features, fixes and improvements.',
+                ['type' => 'object', 'properties' => ['version' => $string('The version\'s name, e.g. 1.0.')], 'required' => ['version']]],
         ];
 
         return array_map(fn ($name) => ['name' => $name, 'description' => $tools[$name][0], 'parameters' => $tools[$name][1]], $names);
@@ -106,6 +110,7 @@ class RunTools
                 'propose_fields' => $this->proposeFields($run, $args),
                 'propose_child_issue' => $this->proposeChildIssue($run, $args),
                 'propose_link' => $this->proposeLink($run, $args),
+                'read_version' => $this->readVersion($run, $args),
             });
         } catch (ValidationException $e) {
             return ['error' => collect($e->errors())->flatten()->implode(' ')];
@@ -164,6 +169,15 @@ class RunTools
 
         return ['issues' => $this->issues->list($run->user, null, ['q' => $data['q'], 'per_page' => self::SEARCH_LIMIT])->getCollection()
             ->map(fn (Issue $i) => ['key' => $i->key, 'title' => $i->title, 'type' => $i->type->value, 'status' => $i->status->name, 'priority' => $i->priority->value])->all()];
+    }
+
+    /** 8-R14's grouped sources, for a version of the run's own project only, as the agent may see them. */
+    private function readVersion(AgentRun $run, array $args): array
+    {
+        $data = Validator::make($args, ['version' => ['required', 'string', 'max:100']])->validate();
+        $version = app(VersionService::class)->resolve($this->issue($run)->project, $data['version']);
+
+        return ['version' => $version->name, ...app(ReleaseNotesService::class)->sources($version, $run->user)];
     }
 
     private function proposeFields(AgentRun $run, array $args): array

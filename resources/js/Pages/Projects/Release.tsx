@@ -1,15 +1,19 @@
 import EmptyState from '@/Components/EmptyState';
+import InputError from '@/Components/InputError';
 import IssueDrawer from '@/Components/IssueDrawer';
 import IssueTable from '@/Components/IssueTable';
+import { selectClass } from '@/Components/IssueFormModal';
+import { proseClass } from '@/Components/IssueView';
 import Pagination, { Paginated } from '@/Components/Pagination';
 import PrimaryButton from '@/Components/PrimaryButton';
 import { ProjectHeader } from '@/Components/ProjectNav';
 import ReleaseModal, { ReleasePreview } from '@/Components/ReleaseModal';
+import SecondaryButton from '@/Components/SecondaryButton';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Issue, Project } from '@/types';
-import { Head } from '@inertiajs/react';
-import { Inbox } from 'lucide-react';
-import { ReactNode, useState } from 'react';
+import { Head, useForm } from '@inertiajs/react';
+import { Inbox, Sparkles } from 'lucide-react';
+import { FormEvent, ReactNode, useState } from 'react';
 import { Progress, VersionItem } from './Versions';
 
 type Summary = ReleasePreview & {
@@ -25,7 +29,93 @@ const tile = (label: string, value: ReactNode) => (
     </div>
 );
 
-export default function Release({ project, version, summary, issues, can }: { project: Project; version: VersionItem; summary: Summary; issues: Paginated<Issue>; can: { contribute: boolean } }) {
+type Notes = { html: string | null; published_by: string | null };
+type Can = { contribute: boolean; draft_notes: boolean };
+
+const xsrf = () => decodeURIComponent(document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/)?.[1] ?? '');
+
+/** 8-D1, 8-R13: published notes (server-rendered, safe HTML); people who may contribute edit, draft with AI (when on) and publish. */
+function ReleaseNotes({ project, version, notes, can }: { project: Project; version: VersionItem; notes: Notes; can: Can }) {
+    const [editing, setEditing] = useState(false);
+    const [drafting, setDrafting] = useState(false);
+    const [draftError, setDraftError] = useState<string | null>(null);
+    const form = useForm({ notes: version.release_notes ?? '' });
+
+    const draft = async () => {
+        setDrafting(true);
+        setDraftError(null);
+        try {
+            const response = await fetch(route('projects.versions.notes.draft', [project.key, version.id]), {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { Accept: 'application/json', 'X-XSRF-TOKEN': xsrf() },
+            });
+            const body = await response.json().catch(() => ({}));
+            if (response.ok) {
+                form.setData('notes', body.notes ?? '');
+                setEditing(true);
+            } else setDraftError(response.status === 429 ? 'Too many drafts. Wait a minute and try again.' : (body.errors?.notes?.[0] ?? body.message ?? 'The draft didn’t come back. Try again.'));
+        } catch {
+            setDraftError('The draft didn’t come back. Try again.');
+        } finally {
+            setDrafting(false);
+        }
+    };
+    const publish = (e: FormEvent) => {
+        e.preventDefault();
+        form.post(route('projects.versions.notes.publish', [project.key, version.id]), { preserveScroll: true, onSuccess: () => setEditing(false) });
+    };
+    const published = version.release_notes_published_at && `Published ${new Date(version.release_notes_published_at).toLocaleDateString()}${notes.published_by ? ` by ${notes.published_by}` : ''}`;
+
+    return (
+        <section className="rounded-card bg-card p-4 shadow-xs" aria-labelledby="release-notes">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <h2 id="release-notes" className="text-lg text-text">
+                        Release notes
+                    </h2>
+                    {published && <p className="text-sm text-muted">{published}</p>}
+                </div>
+                {can.contribute && !editing && (
+                    <div className="flex flex-wrap gap-2">
+                        {can.draft_notes && (
+                            <SecondaryButton onClick={draft} disabled={drafting}>
+                                <Sparkles className="h-4 w-4" aria-hidden="true" />
+                                {drafting ? 'Drafting…' : 'Draft with AI'}
+                            </SecondaryButton>
+                        )}
+                        <SecondaryButton onClick={() => setEditing(true)}>{notes.html ? 'Edit' : 'Write notes'}</SecondaryButton>
+                    </div>
+                )}
+            </div>
+            <InputError message={draftError ?? undefined} className="mt-2" />
+            {editing ? (
+                <form onSubmit={publish} className="mt-3 space-y-2">
+                    <textarea
+                        aria-label="Release notes (Markdown)"
+                        rows={12}
+                        maxLength={20000}
+                        className={`${selectClass} h-auto w-full py-2 font-mono`}
+                        value={form.data.notes}
+                        onChange={(e) => form.setData('notes', e.target.value)}
+                    />
+                    <InputError message={form.errors.notes} />
+                    <div className="flex justify-end gap-2">
+                        <SecondaryButton onClick={() => setEditing(false)}>Cancel</SecondaryButton>
+                        <PrimaryButton disabled={form.processing || !form.data.notes.trim()}>Publish</PrimaryButton>
+                    </div>
+                </form>
+            ) : notes.html ? (
+                // notes.html is rendered server-side (RenderedText) with html_input=strip and no unsafe links.
+                <div className={`mt-3 ${proseClass}`} dangerouslySetInnerHTML={{ __html: notes.html }} />
+            ) : (
+                <p className="mt-2 text-sm text-muted">No release notes yet.</p>
+            )}
+        </section>
+    );
+}
+
+export default function Release({ project, version, summary, issues, notes, can }: { project: Project; version: VersionItem; summary: Summary; issues: Paginated<Issue>; notes: Notes; can: Can }) {
     const [releasing, setReleasing] = useState(false);
     const c = summary.categories;
     const total = c.todo + c.in_progress + c.done;
@@ -70,6 +160,7 @@ export default function Release({ project, version, summary, issues, can }: { pr
                         ))}
                     </ul>
                 )}
+                <ReleaseNotes project={project} version={version} notes={notes} can={can} />
                 {issues.data.length === 0 ? (
                     <EmptyState icon={Inbox} title="No issues have this fix version." hint="Add it from an issue or with bulk edit." />
                 ) : (

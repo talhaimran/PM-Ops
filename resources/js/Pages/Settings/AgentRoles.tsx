@@ -29,6 +29,7 @@ const toolHints: Record<string, string> = {
     propose_fields: 'Propose new field values',
     propose_child_issue: 'Propose a child issue',
     propose_link: 'Propose a link to another issue',
+    read_version: 'Read a version’s Done issues, for release notes',
 };
 
 /** Settings → Agents → Roles (B-R16): what an in-app run is told and which tools it may use. Built-in roles only have the apply switch. */

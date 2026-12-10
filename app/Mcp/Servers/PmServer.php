@@ -24,6 +24,7 @@ use App\Mcp\Tools\DeleteIssue;
 use App\Mcp\Tools\DeleteLabel;
 use App\Mcp\Tools\DeleteProject;
 use App\Mcp\Tools\DeleteSprint;
+use App\Mcp\Tools\DraftReleaseNotes;
 use App\Mcp\Tools\GetAttachment;
 use App\Mcp\Tools\GetBacklog;
 use App\Mcp\Tools\GetBoard;
@@ -134,6 +135,7 @@ class PmServer extends Server
         CreateVersion::class,
         UpdateVersion::class,
         ReleaseVersion::class,
+        DraftReleaseNotes::class,
         GetBacklog::class,
         RankBacklog::class,
         SearchIssues::class,

@@ -66,7 +66,7 @@ class RunPrompt
     /** One issue as the agent ($viewer, under forRun) may see it: fields, parent, visible links and the last comments. */
     public static function issue(Issue $issue, User $viewer): array
     {
-        $issue->loadMissing(['project', 'status', 'assignee', 'labels']);
+        $issue->loadMissing(['project', 'status', 'assignee', 'labels', 'fixVersions']);
         $parent = ($issue->parent_id ?? $issue->epic_id) ? Issue::visibleTo($viewer)->with('project')->find($issue->parent_id ?? $issue->epic_id) : null;
         $comments = $issue->comments()->with(['author', 'agent.owner'])->latest('id')->limit(self::COMMENTS)->get()->reverse();
 
@@ -79,6 +79,7 @@ class RunPrompt
             'resolution' => $issue->resolution?->value,
             'assignee' => $issue->assignee?->name,
             'labels' => $issue->labels->pluck('name')->all(),
+            'fix_versions' => $issue->fixVersions->pluck('name')->all(),
             'story_points' => $issue->story_points,
             'start_date' => $issue->start_date?->toDateString(),
             'due_date' => $issue->due_date?->toDateString(),

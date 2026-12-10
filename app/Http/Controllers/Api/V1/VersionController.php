@@ -11,6 +11,7 @@ use App\Http\Resources\VersionResource;
 use App\Models\Version;
 use App\Services\Pagination;
 use App\Services\ProjectService;
+use App\Services\ReleaseNotesService;
 use App\Services\VersionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -77,6 +78,18 @@ class VersionController extends Controller
         $result = $this->versions->release($this->versions->resolve($project, $versionRef), $request->user(), $request->validated());
 
         return $this->present($result['version'])->additional(['meta' => Arr::except($result, 'version')]);
+    }
+
+    /**
+     * The version's resolution Done issues you can see (at most 200, newest resolved first), grouped as release notes
+     * are: `features` (stories, epics), `fixes` (bugs), `improvements` (the rest), each {key, title, type, resolved_at}.
+     * Write the notes yourself; a person publishes them in PmOps.
+     */
+    public function notesSources(Request $request, string $key, string $versionRef, ReleaseNotesService $notes): JsonResponse
+    {
+        $project = $this->projects->resolve($request->user(), $key);
+
+        return response()->json(['data' => $notes->sources($this->versions->resolve($project, $versionRef), $request->user())]);
     }
 
     private function present(Version $version): VersionResource
