@@ -95,7 +95,7 @@ export default function IssueLinks({ issue, canEdit }: { issue: Issue; canEdit: 
                                 {items.map((l) => (
                                     <li key={l.key} className="flex items-center hover:bg-card-2">
                                         <Link href={issueUrl(l.key)} className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2">
-                                            <IssueTypeIcon type={l.type ?? 'task'} />
+                                            <IssueTypeIcon type={l.type ?? 'Task'} />
                                             <span className="shrink-0 text-muted">{l.key}</span>
                                             <span className={`min-w-0 flex-1 truncate ${l.category === 'done' ? 'text-muted line-through' : ''}`}>{l.title}</span>
                                             {l.status && l.category && <StatusLozenge status={l.status} category={l.category} color={l.status_color} />}

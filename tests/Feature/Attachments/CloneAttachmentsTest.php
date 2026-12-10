@@ -10,6 +10,7 @@ use App\Models\Attachment;
 use App\Models\AuditLog;
 use App\Models\Issue;
 use App\Models\IssueLink;
+use App\Models\IssueType;
 use App\Models\User;
 use App\Services\AttachmentService;
 use App\Services\Entitlements;
@@ -121,7 +122,7 @@ test('storage: a clone that does not fit is plan_limit, with no rows and no copi
 test('a failing clone (an epic sub-task) removes the copied files', function () {
     ($this->store)($this->issue);
     makeIssue($this->project, $this->ann, ['title' => 'Sub', 'parent' => 'WEB-1']);
-    Issue::where('title', 'Sub')->update(['type' => 'epic']);
+    Issue::where('title', 'Sub')->update(['issue_type_id' => IssueType::where('key', 'epic')->value('id')]);
     $before = ($this->files)();
 
     ($this->clone)(['attachments' => true, 'subtasks' => true])->assertSessionHasErrors();

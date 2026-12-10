@@ -115,8 +115,8 @@ class DashboardService
         $byStatus = Issue::whereIn('issues.project_id', $ids)->join('statuses', 'statuses.id', '=', 'issues.status_id')
             ->selectRaw('issues.project_id, issues.status_id, statuses.category, count(*) as total')
             ->groupBy('issues.project_id', 'issues.status_id', 'statuses.category')->get()->groupBy('project_id');
-        $byType = Issue::whereIn('project_id', $ids)
-            ->selectRaw('project_id, type, count(*) as total')->groupBy('project_id', 'type')->get()->groupBy('project_id');
+        $byType = Issue::withoutEagerLoads()->whereIn('issues.project_id', $ids)->join('issue_types', 'issue_types.id', '=', 'issues.issue_type_id')
+            ->selectRaw('issues.project_id, issue_types.name, count(*) as total')->groupBy('issues.project_id', 'issue_types.name')->get()->groupBy('project_id');
         $overdue = Issue::whereIn('project_id', $ids)
             ->open()
             ->whereDate('due_date', '<', today())
@@ -139,7 +139,7 @@ class DashboardService
 
             return [$project->id => [
                 'statuses' => $statuses->all(),
-                'types' => ($byType[$project->id] ?? collect())->mapWithKeys(fn ($r) => [$r->type->value => (int) $r->total])->all(),
+                'types' => ($byType[$project->id] ?? collect())->mapWithKeys(fn ($r) => [$r->name => (int) $r->total])->all(),
                 'total' => (int) $counts->sum('total'),
                 'open' => (int) $counts->where('category', '!=', StatusCategory::Done->value)->sum('total'),
                 'overdue' => (int) ($overdue[$project->id] ?? 0),

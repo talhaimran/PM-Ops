@@ -85,7 +85,7 @@ class UndoService
         $current = [
             'title' => $issue->title,
             'description' => $issue->description,
-            'type' => $issue->type->value,
+            'type' => $issue->issueType->name,
             'priority' => $issue->priority->value,
             'status' => $issue->status->name,
             'resolution' => $issue->resolution?->value,
@@ -119,7 +119,7 @@ class UndoService
         $issue->loadMissing(IssueService::DISPLAY);
         $previous = Issue::where('project_id', $issue->project_id)
             ->whereIn('status_id', BoardService::columnOf($issue)->statuses->modelKeys())
-            ->where('type', '!=', $issue->type->value === 'epic' ? '' : 'epic')
+            ->when($issue->issueType->level < 1, fn ($q) => $q->onBoard())
             ->where('rank', '<', $issue->rank)
             ->orderByDesc('rank')
             ->first();
@@ -137,7 +137,7 @@ class UndoService
         $issue->loadMissing(IssueService::DISPLAY);
         // The same neighbours BacklogService::rank places against: the sprint's issues, or the open backlog.
         $previous = Issue::where('project_id', $issue->project_id)
-            ->where('type', '!=', 'epic')
+            ->onBoard()
             ->when(
                 $issue->sprint_id,
                 fn ($q, $id) => $q->where('sprint_id', $id),

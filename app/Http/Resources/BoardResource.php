@@ -27,7 +27,7 @@ class BoardResource extends JsonResource
         return [
             'key' => $issue->key,
             'title' => $issue->title,
-            'type' => $issue->type->value,
+            'type' => $issue->issueType->name,
             'priority' => $issue->priority->value,
             'status' => $issue->status->name,
             'category' => $issue->status->category->value,

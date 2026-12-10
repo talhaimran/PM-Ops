@@ -1,7 +1,6 @@
 <?php
 
 use App\Enums\IssuePriority;
-use App\Enums\IssueType;
 use App\Enums\ProjectRole;
 use App\Models\AuditLog;
 use App\Models\Issue;
@@ -104,7 +103,7 @@ test('an upload reads the header and the first 5 rows and suggests a mapping by 
 test('every field maps through the shared input shape; all good imports N issues by the importer, in file order, with one audit row', function () {
     $csv = "\u{FEFF}".csvRows([
         ['Login fails', 'Steps **here**', 'Bug', 'In Progress', 'High', 'OLIVE@example.com', 'QA', 'ui; New-One, new-one', '3', '2026-12-20', '2026-12-10', 'WEB-1', ''],
-        ['Sub of story', '', 'task', 'to do', 'low', '', '@qa', '', '', '', '', '', 'WEB-2'],
+        ['Sub of story', '', 'sub-task', 'to do', 'low', '', '@qa', '', '', '', '', '', 'WEB-2'],
         ['Plain', '', '', '', '', '', '', '', '', '', '', '', ''],
     ]);
     csvUpload($this, $csv)->assertSessionHasNoErrors();
@@ -119,7 +118,7 @@ test('every field maps through the shared input shape; all good imports N issues
         ->and($issues->pluck('reporter_id')->unique()->all())->toBe([$this->sam->id]);
     $first = $issues[0];
     expect($first->description)->toBe('Steps **here**')
-        ->and($first->type)->toBe(IssueType::Bug)
+        ->and($first->issueType->name)->toBe('Bug')
         ->and($first->status->name)->toBe('In Progress')
         ->and($first->priority)->toBe(IssuePriority::High)
         ->and($first->assignee->email)->toBe('olive@example.com')
@@ -131,7 +130,8 @@ test('every field maps through the shared input shape; all good imports N issues
         ->and($first->epic->number)->toBe(1)
         ->and($issues[1]->parent->number)->toBe(2)
         ->and($issues[1]->status->name)->toBe('To Do')
-        ->and($issues[2]->type)->toBe(IssueType::Task);
+        ->and($issues[1]->issueType->name)->toBe('Sub-task')
+        ->and($issues[2]->issueType->name)->toBe('Task');
     expect($this->web->labels()->where('name', 'New-One')->count())->toBe(1);
 
     $audit = AuditLog::where('action', 'issues.imported')->sole();
@@ -169,7 +169,6 @@ test('each bad row is listed with its spreadsheet row number (header = row 1) an
         ->and($by[6])->toBe('Design is not a team on WEB. Use one of: QA.')
         ->and($by[7])->toBe('The title field must not be greater than 255 characters.')
         ->and($by[8])->toContain('The title field is required.')
-        ->and($by[8])->toContain('The type must be one of: task, bug, story, epic.')
         ->and($by[8])->toContain('The priority must be one of:')
         ->and($by[8])->toContain('The story points field must be an integer.')
         ->and($by[8])->toContain('The due date must be a date like 2026-12-31.');

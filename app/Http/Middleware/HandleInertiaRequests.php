@@ -6,6 +6,7 @@ use App\Services\AiSettingsService;
 use App\Services\BillingLink;
 use App\Services\BulkEditService;
 use App\Services\CurrentWorkspace;
+use App\Services\IssueTypeService;
 use App\Services\NotificationService;
 use App\Services\ProjectService;
 use App\Services\SavedFilterService;
@@ -76,6 +77,8 @@ class HandleInertiaRequests extends Middleware
             'starredFilters' => fn () => $request->user() && app(CurrentWorkspace::class)->id() ? app(SavedFilterService::class)->starred($request->user()) : [],
             // 5-R6: the sidebar's Projects section.
             'sidebarProjects' => fn () => $request->user() && app(CurrentWorkspace::class)->id() ? app(ProjectService::class)->sidebar($request->user()) : ['groups' => [], 'more' => false],
+            // 9-R4: the workspace's types once, for IssueTypeIcon and the type pickers.
+            'issue_types' => fn () => $request->user() && app(CurrentWorkspace::class)->id() ? app(IssueTypeService::class)->options(app(CurrentWorkspace::class)->get()) : [],
             'bulkLimit' => fn () => BulkEditService::limit(),
             'edition' => config('pm.edition'),
             'flash' => [

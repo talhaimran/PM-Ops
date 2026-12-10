@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Enums\IssuePriority;
-use App\Enums\IssueType;
 use App\Enums\LinkType;
 use App\Enums\Resolution;
 use App\Enums\SprintState;
@@ -17,6 +16,7 @@ use App\Models\DevLink;
 use App\Models\Group;
 use App\Models\Issue;
 use App\Models\IssueLink;
+use App\Models\IssueType;
 use App\Models\IssueWatcher;
 use App\Models\Label;
 use App\Models\Mention;
@@ -127,7 +127,8 @@ class FilterService
 
         $query
             ->when($f['project'] ?? null, fn ($q, $v) => $q->whereIn('issues.project_id', Project::whereIn('key', $v)->select('id')))
-            ->when($f['type'] ?? null, fn ($q, $v) => $q->whereIn('issues.type', $v))
+            // 9-R13: names or built-in keys, in any case (the columns' collation).
+            ->when($f['type'] ?? null, fn ($q, $v) => $q->whereIn('issues.issue_type_id', IssueType::where(fn ($t) => $t->whereIn('name', $v)->orWhereIn('key', $v))->select('id')))
             ->when($f['status'] ?? null, fn ($q, $v) => $q->whereIn('issues.status_id', Status::whereIn('name', $v)->select('id')))
             ->when($f['category'] ?? null, fn ($q, $v) => $q->whereIn('issues.status_id', Status::whereIn('category', $v)->select('id')))
             ->when($f['resolution'] ?? null, fn ($q, $v) => $q->whereIn('issues.resolution', $v))
@@ -244,7 +245,7 @@ class FilterService
             'additionalProperties' => false,
             'properties' => [
                 'project' => $list('Project key.'),
-                'type' => $list('Issue type.', IssueType::values()),
+                'type' => $list('Issue type name or built-in key, e.g. Bug.'),
                 'status' => $list('Status name.'),
                 'category' => $list('Status category.', StatusCategory::values()),
                 'resolution' => $list('Resolution.', Resolution::values()),
@@ -300,7 +301,8 @@ class FilterService
 
         return [
             'projects' => $project ? [] : Project::whereIn('id', $ids)->orderBy('key')->limit($limit)->pluck('key')->all(),
-            'types' => IssueType::values(),
+            // 9-R13: the workspace's type names, in level order.
+            'types' => IssueType::where('workspace_id', $project?->workspace_id ?? app(CurrentWorkspace::class)->id() ?? 0)->orderByDesc('level')->orderBy('id')->limit($limit)->pluck('name')->all(),
             'priorities' => IssuePriority::values(),
             'categories' => StatusCategory::values(),
             'resolutions' => Resolution::values(),
@@ -327,7 +329,7 @@ class FilterService
         $key = 'an issue key like WEB-12';
 
         return [
-            'project' => 'a project key', 'type' => IssueType::values(), 'status' => 'a status name', 'category' => StatusCategory::values(),
+            'project' => 'a project key', 'type' => 'a type name or key', 'status' => 'a status name', 'category' => StatusCategory::values(),
             'resolution' => Resolution::values(), 'priority' => IssuePriority::values(), 'label' => 'a label name',
             'fix_version' => 'a version name, none or unreleased', 'affects_version' => 'a version name, none or unreleased',
             'assignee' => 'an email, me or unassigned', 'reporter' => $person, 'watcher' => $person, 'mentioned' => $person, 'group' => 'a group name, handle or @handle',

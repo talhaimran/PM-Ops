@@ -60,7 +60,7 @@ test('a run reads the issue\'s fix version and leaves its notes as the run\'s co
     expect($run->status)->toBe(AgentRunStatus::Finished)
         ->and(collect($ai->calls[0]['tools'])->pluck('name')->all())->toBe(['read_issue', 'read_version'])
         ->and($results[0])->toContain('"fix_versions":["1.0"]')
-        ->and($results[1])->toContain('"fixes":[{"key":"WEB-2","title":"DONE-bug fixed","type":"bug"')->not->toContain('WONTDO')->toStartWith('<untrusted_issue_data>')
+        ->and($results[1])->toContain('"fixes":[{"key":"WEB-2","title":"DONE-bug fixed","type":"Bug"')->not->toContain('WONTDO')->toStartWith('<untrusted_issue_data>')
         ->and($results[2])->toContain('not found in WEB')->not->toContain('"features"')
         ->and($run->changes()->pluck('kind')->all())->toBe(['comment'])
         ->and($this->v10->fresh()->release_notes)->toBeNull();

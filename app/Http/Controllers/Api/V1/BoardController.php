@@ -19,7 +19,7 @@ class BoardController extends Controller
     public function __construct(private ProjectService $projects, private IssueService $issues, private BoardService $board) {}
 
     /**
-     * The project's board: columns in order with issue cards sorted by rank (epics hidden).
+     * The project's board: columns in order with issue cards sorted by rank (epics and initiatives hidden).
      *
      * Filters: `assignee` (email or "unassigned"), `type`, `priority`, `label` (name), `q` (title text or key),
      * `blocked` (true/false), `blocked_by` (an issue key). Cards carry `blocked`.

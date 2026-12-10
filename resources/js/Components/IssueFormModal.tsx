@@ -5,8 +5,8 @@ import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
-import { IssueOptions } from '@/types';
-import { useForm } from '@inertiajs/react';
+import { IssueOptions, PageProps } from '@/types';
+import { useForm, usePage } from '@inertiajs/react';
 import { FormEventHandler } from 'react';
 
 export const selectClass =
@@ -25,10 +25,12 @@ export default function IssueFormModal({
     options: IssueOptions;
     parent?: string;
 }) {
+    // A sub-task takes level −1 types; a new issue level 0 and up, Task first picked.
+    const types = usePage<PageProps>().props.issue_types.filter((t) => (t.level < 0) === !!parent);
     const form = useForm({
         title: '',
         description: '',
-        type: 'task',
+        type: (types.find((t) => t.key === 'task') ?? types.find((t) => t.level <= 0))?.name ?? '',
         priority: 'medium',
         status: options.statuses[0]?.name ?? '',
         assignee: '',
@@ -101,8 +103,8 @@ export default function IssueFormModal({
                         'Type',
                         'type',
                         <select id="type" className={`${selectClass} w-full`} value={form.data.type} onChange={(e) => form.setData('type', e.target.value)}>
-                            {options.types.filter((t) => !parent || t !== 'epic').map((t) => (
-                                <option key={t}>{t}</option>
+                            {types.map((t) => (
+                                <option key={t.name}>{t.name}</option>
                             ))}
                         </select>,
                         form.errors.type,

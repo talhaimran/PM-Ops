@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Enums\IssueType;
 use App\Enums\SprintState;
 use App\Events\ProjectChanged;
 use App\Models\Issue;
@@ -21,7 +20,7 @@ class BacklogService
 
     /**
      * Open sprints (active first, then planned) with their issues, then unscheduled issues.
-     * Epics are hidden; done issues are hidden from the backlog section. Everything is ordered by rank.
+     * Epics and initiatives are hidden (9-D1); done issues are hidden from the backlog section. Everything is ordered by rank.
      *
      * @return array{sprints: Collection, backlog: Collection, truncated: bool}
      */
@@ -34,7 +33,7 @@ class BacklogService
             ->get();
 
         $issues = $project->issues()
-            ->where('type', '!=', IssueType::Epic->value)
+            ->onBoard()
             ->where(fn ($q) => $q->whereIn('sprint_id', $sprints->pluck('id'))
                 ->orWhere(fn ($b) => $b->whereNull('sprint_id')->open()))
             ->with(['assignee', 'labels', 'parent', 'status'])
@@ -70,7 +69,7 @@ class BacklogService
 
             $siblings = Issue::where('project_id', $issue->project_id)
                 ->whereKeyNot($issue->id)
-                ->where('type', '!=', IssueType::Epic->value)
+                ->onBoard()
                 ->when(
                     $issue->sprint_id,
                     fn ($q, $id) => $q->where('sprint_id', $id),

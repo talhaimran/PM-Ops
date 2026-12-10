@@ -34,6 +34,8 @@ export type PageProps<
     /** 4-D2: the most issues one bulk edit takes (PM_BULK_LIMIT). */
     bulkLimit: number;
     edition: 'self_hosted' | 'cloud';
+    /** 9-R4: the workspace's issue types in level order (empty outside a workspace). */
+    issue_types: IssueTypeOption[];
     ai: { enabled: boolean };
     /** 3-R25: unread inbox items you can still see, in the current workspace. */
     unread_notifications: number;
@@ -48,6 +50,15 @@ export type PageProps<
     storage: { percent: number; used_mb: number; allowed_mb: number } | null;
     support_session: { staff: string; user: string; ends_at: string } | null;
 };
+
+/** 9-R1: a workspace issue type; key names a built-in (null for custom), level −1..2. */
+export interface IssueTypeOption {
+    name: string;
+    key: string | null;
+    level: number;
+    icon: string;
+    color: string;
+}
 
 export type ProjectRole = 'admin' | 'member' | 'viewer';
 

@@ -6,7 +6,6 @@ use App\Enums\AgentStatus;
 use App\Enums\ApprovalStatus;
 use App\Enums\Entitlement;
 use App\Enums\IssuePriority;
-use App\Enums\IssueType;
 use App\Enums\ProjectRole;
 use App\Enums\SprintState;
 use App\Models\Agent;
@@ -245,7 +244,7 @@ class ProjectService
                 ->map(fn (Group $g) => ['name' => $g->name, 'handle' => $g->handle, 'people' => $g->members_count, 'team' => (bool) $g->team])->all(),
             // 8-R7: unreleased then released, never archived (an issue's own archived version shows from the issue).
             'versions' => $project->versions()->usable()->get(['name', 'status'])->map(fn ($v) => ['name' => $v->name, 'status' => $v->status->value])->all(),
-            'types' => IssueType::values(),
+            'types' => collect(app(IssueTypeService::class)->options($project->loadMissing('workspace')->workspace))->pluck('name')->all(),
             'priorities' => IssuePriority::values(),
         ];
     }

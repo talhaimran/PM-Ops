@@ -534,7 +534,7 @@ test('prune: a run older than 30 days keeps who, what and tokens and drops its d
         ->toBe([$this->owner->id, $this->issue->id, 'WEB-1', $this->agent->id, 105, 25])
         ->and($old->started_at)->not->toBeNull()
         ->and($old->changes()->orderBy('id')->get()->map(fn ($c) => [$c->target, $c->before, $c->after, $c->status, $c->message])->all())->toEqual([
-            ['type', ['value' => 'task'], ['value' => 'bug'], AgentRunChangeStatus::Applied, null],
+            ['type', ['value' => 'Task'], ['value' => 'bug'], AgentRunChangeStatus::Applied, null],
             ['priority', null, [], AgentRunChangeStatus::Discarded, 'Cleared after 30 days.'], [null, null, [], AgentRunChangeStatus::Discarded, 'Cleared after 30 days.'],
         ])
         ->and($recent->fresh()->steps)->not->toBeNull();

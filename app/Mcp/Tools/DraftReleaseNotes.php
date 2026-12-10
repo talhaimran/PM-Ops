@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 /** 8-R14: data, not AI text. The agent has its own model; AI drafting in PmOps is only when a person asks. */
 #[Name('draft_release_notes')]
-#[Description('The material for a version\'s release notes: its resolution Done issues you can see (at most 200, newest resolved first), grouped into features (stories, epics), fixes (bugs) and improvements (the rest), each with key, title, type and resolved_at; truncated is true when more were left out. Write the notes yourself; a person publishes them in PmOps.')]
+#[Description('The material for a version\'s release notes: its resolution Done issues you can see (at most 200, newest resolved first), grouped into features (stories, epics, initiatives), fixes (bugs) and improvements (the rest), each with key, title, type and resolved_at; truncated is true when more were left out. Write the notes yourself; a person publishes them in PmOps.')]
 #[IsReadOnly]
 class DraftReleaseNotes extends Tool
 {

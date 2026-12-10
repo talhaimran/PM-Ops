@@ -141,12 +141,12 @@ test('get_issue and the REST issue group links by type with each issue\'s catego
 
     $links = $this->getJson('/api/v1/issues/WEB-2')->assertOk()->assertJsonPath('data.blocked', true)->json('data.links');
     expect(array_keys($links))->toBe(['is blocked by', 'precedes', 'relates to'])
-        ->and($links['is blocked by'])->toEqual([['key' => 'API-1', 'title' => 'Api one', 'type' => 'task', 'status' => 'In Progress', 'category' => 'in_progress', 'status_color' => null]])
+        ->and($links['is blocked by'])->toEqual([['key' => 'API-1', 'title' => 'Api one', 'type' => 'Task', 'status' => 'In Progress', 'category' => 'in_progress', 'status_color' => null]])
         ->and($links['precedes'][0]['key'])->toBe('WEB-4')
         ->and($links['relates to'][0]['category'])->toBe('to_do');
 
     apiAs($this->admin);
-    PmServer::tool(GetIssue::class, ['issue' => 'WEB-3'])->assertOk()->assertSee('"links":{"relates to":[{"key":"WEB-2","title":"Issue 2","type":"task","status":"To Do","category":"to_do"');
+    PmServer::tool(GetIssue::class, ['issue' => 'WEB-3'])->assertOk()->assertSee('"links":{"relates to":[{"key":"WEB-2","title":"Issue 2","type":"Task","status":"To Do","category":"to_do"');
     $this->getJson('/api/v1/issues/WEB-5')->assertOk()->assertJsonPath('data.links', [])->assertJsonPath('data.blocked', false);
 });
 

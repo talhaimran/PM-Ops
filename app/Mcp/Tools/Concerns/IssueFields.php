@@ -3,7 +3,6 @@
 namespace App\Mcp\Tools\Concerns;
 
 use App\Enums\IssuePriority;
-use App\Enums\IssueType;
 use App\Enums\Resolution;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 
@@ -14,7 +13,7 @@ trait IssueFields
     {
         return [
             'description' => $schema->string()->description('Markdown description. @ plus a project member\'s email mentions and notifies them; @ plus a group\'s handle (e.g. @qa) notifies each of its people who can see the issue. The response may carry `warnings` (`mention_not_member`, `mention_group_hidden`, `mention_rate_limited`).'),
-            'type' => $schema->string()->enum(IssueType::class)->description('Default task.'),
+            'type' => $schema->string()->description('A type name or built-in key (task, story, bug, epic, subtask, initiative), any case; an unknown one lists the workspace\'s types. Default Task, or Sub-task with a parent.'),
             'priority' => $schema->string()->enum(IssuePriority::class)->description('Default medium.'),
             'status' => $schema->string()->description('Status name, e.g. "To Do", "In Progress" (a column name works when the column has one status). Case-insensitive.'),
             'resolution' => $schema->string()->enum(Resolution::class)->description('How a Done-category issue ended; only with a Done status (or on an issue already Done). Default done when moving into one. duplicate needs duplicate_of.'),

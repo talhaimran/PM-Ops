@@ -4,7 +4,6 @@ namespace App\Services\Ai;
 
 use App\Enums\AgentRunChangeStatus;
 use App\Enums\IssuePriority;
-use App\Enums\IssueType;
 use App\Enums\LinkType;
 use App\Http\Requests\Issues\StoreIssueRequest;
 use App\Http\Requests\Issues\UpdateIssueRequest;
@@ -68,7 +67,7 @@ class RunTools
         $fields = [
             'title' => $string('A new title (summary).'),
             'description' => $string('A new description (Markdown).'),
-            'type' => $string('Issue type.', IssueType::values()),
+            'type' => $string('Issue type: a type name of this workspace, e.g. Task, Bug or Story.'),
             'priority' => $string('Priority.', IssuePriority::values()),
             'labels' => ['type' => 'array', 'items' => ['type' => 'string'], 'description' => 'Label names; the full new set.'],
         ];
@@ -168,7 +167,7 @@ class RunTools
         $data = Validator::make($args, ['q' => ['required', 'string', 'max:200']])->validate();
 
         return ['issues' => $this->issues->list($run->user, null, ['q' => $data['q'], 'per_page' => self::SEARCH_LIMIT])->getCollection()
-            ->map(fn (Issue $i) => ['key' => $i->key, 'title' => $i->title, 'type' => $i->type->value, 'status' => $i->status->name, 'priority' => $i->priority->value])->all()];
+            ->map(fn (Issue $i) => ['key' => $i->key, 'title' => $i->title, 'type' => $i->issueType->name, 'status' => $i->status->name, 'priority' => $i->priority->value])->all()];
     }
 
     /** 8-R14's grouped sources, for a version of the run's own project only, as the agent may see them. */
@@ -192,7 +191,7 @@ class RunTools
         $data = $this->validated($args, [...$fields, 'labels.*'], new UpdateIssueRequest);
         $issue = $this->issue($run);
         $this->ensureRoom($run, count($data));
-        $now = ['title' => $issue->title, 'description' => $issue->description, 'type' => $issue->type->value, 'priority' => $issue->priority->value,
+        $now = ['title' => $issue->title, 'description' => $issue->description, 'type' => $issue->issueType->name, 'priority' => $issue->priority->value,
             'labels' => $issue->labels()->pluck('name')->all()];
         $version = $this->shown[$run->id] ?? $issue->version;
         foreach ($data as $field => $value) {

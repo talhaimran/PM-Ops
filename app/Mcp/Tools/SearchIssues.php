@@ -3,7 +3,6 @@
 namespace App\Mcp\Tools;
 
 use App\Enums\IssuePriority;
-use App\Enums\IssueType;
 use App\Enums\Resolution;
 use App\Enums\StatusCategory;
 use App\Http\Requests\Lists\IssueListRequest;
@@ -51,7 +50,7 @@ class SearchIssues extends Tool
             'q' => $schema->string()->description('Text in the title, description or comments (prefix match, ranked by relevance without a sort), or an issue key like WEB-12.'),
             'project' => $schema->string()->description('Limit to one project key; omit to search all your projects.'),
             'assignee' => $schema->string()->description('Member email, or "unassigned".'),
-            'type' => $schema->string()->enum(IssueType::class),
+            'type' => $schema->string()->description('Issue type name or built-in key, e.g. Bug.'),
             'priority' => $schema->string()->enum(IssuePriority::class),
             'label' => $schema->string()->description('Label name.'),
             'category' => $schema->string()->enum(StatusCategory::class)->description('Status category: to_do, in_progress or done.'),

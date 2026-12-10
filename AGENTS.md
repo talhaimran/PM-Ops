@@ -39,13 +39,13 @@ Project (key WEB, name, description)
 ├── versions: name (unique, no comma), description, start/release date, status unreleased / released / archived; issues carry `fix_versions` and `affects_versions` (names)
 └── issues: WEB-1, WEB-2, … (numbers are never reused)
       title, description (Markdown)
-      type: task | bug | story | epic
+      type: a workspace type by name or built-in key, any case: Initiative (level 2), Epic (1), Story, Task, Bug (0), Sub-task (−1), plus any an Admin adds; output is the name ("Task"). Default Task, or Sub-task with a parent
       priority: lowest | low | medium | high | highest
       status (a workspace status mapped to one of the project's columns) + its category: to_do | in_progress | done
       ("done" means category done, wherever its column sits), assignee (member), reporter, labels[], story_points, due_date (YYYY-MM-DD)
       group → the Team: the name (or handle) of a group on the project (`get_project` lists them), or null; changing it notifies nobody
-      epic → an Epic in the same project (epics can't have an epic)
-      parent → makes it a sub-task; one level only (a sub-task can't have sub-tasks; epics can't be sub-tasks)
+      epic → a level 1 issue (an Epic) in the same project; only level 0 issues have an epic
+      parent → a level 0 issue in the same project; only level −1 issues (Sub-task) have a parent
       sprint → a planned or active sprint, or null = backlog
       rank (board/backlog order), comments[] (Markdown), activity[] (who changed what, via web | api | mcp)
 ```
@@ -81,7 +81,7 @@ Permissions: **Admins** manage settings, members, columns and the project itself
 | `update_comment` | Edit your own comment; send its `version` (from `get_issue`), a stale one saves nothing | comment_id, body, version | |
 | `delete_comment` | Delete your comment (admins: any). Soft, like issues | comment_id | |
 | `list_labels` / `create_label` / `update_label` / `delete_label` | Manage labels (by name) | project (+ name or label) | color, name |
-| `get_board` | Columns with their statuses and issue cards in rank order (epics hidden); cards carry `category`, `resolution`, `resolved_at` | project | filter (the filter model, below; wins over a flat param), assignee, type, priority, label, category, resolution, q, sprint |
+| `get_board` | Columns with their statuses and issue cards in rank order (levels 0 and −1; epics and initiatives hidden); cards carry `category`, `resolution`, `resolved_at` | project | filter (the filter model, below; wins over a flat param), assignee, type, priority, label, category, resolution, q, sprint |
 | `move_issue` | Change status and/or position on the board. Moving to a Done-category status waits for a person's approval; `resolution` says how it ended (default `done`). A blocked issue (or one whose predecessor isn't resolved) needs `confirm: true` to enter In Progress, as for `update_issue` | issue | status, resolution, duplicate_of, position, after, reason, confirm |
 | `list_columns` | Columns with their statuses (name, category) and issue counts | project | |
 | `create_column` / `update_column` / `delete_column` | People only (as above) | project (+ name or column) | position, name, status, category, move_issues_to |
@@ -95,7 +95,7 @@ Permissions: **Admins** manage settings, members, columns and the project itself
 | `create_version` | Unreleased version; names are unique per project (case aside) and have no comma. Put it on issues with `fix_versions` / `affects_versions` (names; a list replaces, `[]` clears; archived versions can't be added) | project, name | description, start_date, release_date |
 | `update_version` | Rename, re-date, archive (`status: archived`), restore (`status: unreleased`; an archived version that had been released comes back as released, so send it again to undo that release), or undo a release (`status: unreleased`). `released` is refused: only the Release action sets it | project, version | name, description, start_date, release_date, status |
 | `release_version` | Release an unreleased version (REST `POST /api/v1/projects/{key}/versions/{version}/release`). Without `confirm: true` it is a preview that changes nothing: `preview` has counts per category (`todo`, `in_progress`, `done`), `open`, `resolved`, `points`, `suggested_target` (the next unreleased version) and `targets`. With it, open issues you can see move to `move_open_issues_to` (another unreleased version of the project; `none` or nothing leaves them), each with its own activity entry and `version` bump, then the version is released on `release_date` (default today). Done issues, statuses and approval requests are untouched. Both answers carry `warnings` (open, blocked and open-PR counts); they never block. A released or archived version is refused (`1.0 is released`). Write level | project, version | move_open_issues_to, release_date, confirm |
-| `draft_release_notes` | The material for a version's release notes, not AI text (REST `GET /api/v1/projects/{key}/versions/{version}/release-notes-sources`): its resolution Done issues you can see (at most 200, newest resolved first), grouped into `features` (stories, epics), `fixes` (bugs) and `improvements` (the rest), each `{key, title, type, resolved_at}`, plus `truncated` (REST: `meta.truncated`), true when there were more and the oldest resolved were left out. Write the notes yourself (use `get_issue` for detail); a person publishes them in PmOps, and the published text shows in `list_versions`. Read level | project, version | |
+| `draft_release_notes` | The material for a version's release notes, not AI text (REST `GET /api/v1/projects/{key}/versions/{version}/release-notes-sources`): its resolution Done issues you can see (at most 200, newest resolved first), grouped into `features` (stories, epics, initiatives), `fixes` (bugs) and `improvements` (the rest), each `{key, title, type, resolved_at}`, plus `truncated` (REST: `meta.truncated`), true when there were more and the oldest resolved were left out. Write the notes yourself (use `get_issue` for detail); a person publishes them in PmOps, and the published text shows in `list_versions`. Read level | project, version | |
 | `get_backlog` | Open sprints and backlog in rank order | project | |
 | `rank_backlog` | Reorder within, or move between, backlog and sprints | issue | sprint, position, after |
 | `search_issues` | Filter and sort issues across projects with the filter model (below); each issue carries `blocked`. Returns `filter`: the normalized filter it used | | filter, q, project, assignee, type, priority, label, category, resolution, sprint, blocked, blocked_by, watching, sort, page, per_page, cursor, fields |

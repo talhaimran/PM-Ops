@@ -18,7 +18,7 @@ test('project board page includes create options', function () {
             ->component('Projects/Board')
             ->where('board.columns.0.issues.0.key', 'WEB-1')
             ->has('options.statuses', 4)
-            ->has('options.types', 4));
+            ->has('options.types', 6));
 });
 
 test('creating from the web redirects to the issue', function () {

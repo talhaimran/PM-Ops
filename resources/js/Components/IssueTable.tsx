@@ -13,7 +13,7 @@ import { ArrowDown, ArrowUp, Ban } from 'lucide-react';
 type Column = { sort?: string; label: string; className?: string; cell: (i: Issue, peek?: boolean) => React.ReactNode };
 
 const columns: Column[] = [
-    { sort: 'type', label: 'Type', className: 'w-12', cell: (i) => <IssueTypeIcon type={i.type} subtask={!!i.parent} /> },
+    { sort: 'type', label: 'Type', className: 'w-12', cell: (i) => <IssueTypeIcon type={i.type} /> },
     {
         sort: 'key',
         label: 'Key',

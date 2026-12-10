@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Enums\AgentRunChangeStatus;
 use App\Enums\AgentRunStatus;
-use App\Enums\IssueType;
 use App\Events\AgentRunChanged;
 use App\Exceptions\EditConflict;
 use App\Models\AgentRun;
@@ -135,7 +134,7 @@ class ChangeSetService
                 $this->issues->update($issue, $by, [$change->target => $after['value'], 'version' => $version]);
                 break;
             case 'child_issue':
-                $this->issues->create($issue->project, $by, [...$after, ($issue->type === IssueType::Epic ? 'epic' : 'parent') => $issue->key]);
+                $this->issues->create($issue->project, $by, [...$after, ($issue->issueType->level === 1 ? 'epic' : 'parent') => $issue->key]);
                 break;
             case 'link':
                 $this->links->link($issue, $after['type'], $this->issues->resolve($by, $after['issue']), $by);

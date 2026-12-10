@@ -3,7 +3,6 @@
 namespace App\Models;
 
 use App\Enums\IssuePriority;
-use App\Enums\IssueType;
 use App\Enums\LinkType;
 use App\Enums\Resolution;
 use App\Enums\StatusCategory;
@@ -18,7 +17,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Collection;
 
 #[Fillable([
-    'project_id', 'number', 'title', 'description', 'type', 'priority', 'status_id', 'resolution', 'resolved_at',
+    'project_id', 'number', 'title', 'description', 'issue_type_id', 'priority', 'status_id', 'resolution', 'resolved_at',
     'assignee_id', 'group_id', 'reporter_id', 'story_points', 'due_date', 'start_date', 'epic_id', 'parent_id', 'sprint_id', 'rank',
 ])]
 class Issue extends Model
@@ -43,13 +42,15 @@ class Issue extends Model
     /** Set by IssueService::loadFull: DevLink::forIssue for get_issue and REST; never stored. */
     public ?array $devLinks = null;
 
+    /** 9-R1: the type is shown wherever an issue is, so it always comes along (one query per load). */
+    protected $with = ['issueType'];
+
     /** Spec 7.11: the version a new issue starts at (the column default), so a created model carries it too. */
     protected $attributes = ['version' => 1];
 
     protected function casts(): array
     {
         return [
-            'type' => IssueType::class,
             'priority' => IssuePriority::class,
             'due_date' => 'date:Y-m-d',
             'start_date' => 'date:Y-m-d',
@@ -69,6 +70,17 @@ class Issue extends Model
     public function project(): BelongsTo
     {
         return $this->belongsTo(Project::class);
+    }
+
+    public function issueType(): BelongsTo
+    {
+        return $this->belongsTo(IssueType::class);
+    }
+
+    /** 9-D1: boards and backlogs show levels 0 and −1; epics and initiatives (levels 1 and up) live elsewhere. */
+    public function scopeOnBoard(Builder $query): void
+    {
+        $query->whereIn('issues.issue_type_id', IssueType::where('level', '<', 1)->select('id'));
     }
 
     public function status(): BelongsTo

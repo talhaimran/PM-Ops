@@ -7,6 +7,7 @@ use App\Mcp\Servers\PmServer;
 use App\Mcp\Tools\CloneIssue;
 use App\Models\Issue;
 use App\Models\IssueLink;
+use App\Models\IssueType;
 use App\Models\Label;
 use App\Models\User;
 use App\Services\LinkService;
@@ -34,7 +35,7 @@ beforeEach(function () {
 test('a clone copies the content, starts in To Do and links to the original', function () {
     $this->postJson('/api/v1/issues/WEB-1/clone')->assertCreated()
         ->assertJsonPath('data.key', 'WEB-2')->assertJsonPath('data.title', 'Original')->assertJsonPath('data.description', 'Body')
-        ->assertJsonPath('data.type', 'bug')->assertJsonPath('data.labels', ['frontend'])->assertJsonPath('data.story_points', 5)
+        ->assertJsonPath('data.type', 'Bug')->assertJsonPath('data.labels', ['frontend'])->assertJsonPath('data.story_points', 5)
         ->assertJsonPath('data.status', 'To Do')->assertJsonPath('data.assignee', null);
 
     $clone = ($this->issue)(2);
@@ -164,7 +165,7 @@ test('web clone redirects to the new issue and flashes an Undo that deletes it',
 test('a failure part way leaves nothing behind', function () {
     // Force a failure after the clone exists: an epic sub-task can't be cloned under a clone.
     makeIssue($this->web, $this->admin, ['title' => 'Sub', 'parent' => 'WEB-1']);
-    Issue::where('title', 'Sub')->update(['type' => 'epic']); // an epic can't be a sub-task: its clone is refused
+    Issue::where('title', 'Sub')->update(['issue_type_id' => IssueType::where('key', 'epic')->value('id')]); // an epic can't be a sub-task: its clone is refused
     $before = Issue::count();
 
     $this->postJson('/api/v1/issues/WEB-1/clone', ['subtasks' => true])->assertUnprocessable();

@@ -24,11 +24,11 @@ import { UNDO_LIFETIME } from '@/undo';
 import { dropAnnouncement } from '@/board';
 import { useLiveReload, useProjectChannel } from '@/useLiveReload';
 import { Filter, FilterOptions, queryFor, SavedFilterItem } from '@/filters';
-import { IssueOptions, Project, Resolution, StatusCategory } from '@/types';
+import { IssueOptions, PageProps, Project, Resolution, StatusCategory } from '@/types';
 import { closestCorners, DndContext, DragOverlay } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 export interface Card {
@@ -141,8 +141,12 @@ export default function Board({
     const clearFilters = () => visit({});
     const sprintValue = filter.sprint as string[] | undefined;
     const sprintOnly = !!sprint && sprintValue?.length === 1 && (sprintValue[0] === 'current' || sprintValue[0] === sprint.name);
-    // Epics live in the backlog, not on the board.
-    const barOptions = useMemo(() => ({ ...filter_options, types: filter_options.types.filter((t) => t !== 'epic') }), [filter_options]);
+    // 9-D1: epics and initiatives (levels 1 and up) aren't on the board.
+    const { issue_types } = usePage<PageProps>().props;
+    const barOptions = useMemo(
+        () => ({ ...filter_options, types: filter_options.types.filter((t) => (issue_types.find((x) => x.name === t)?.level ?? 0) < 1) }),
+        [filter_options, issue_types],
+    );
 
     return (
         <AuthenticatedLayout
@@ -306,7 +310,7 @@ function CardView({ card, dragging = false, chip }: { card: Card; dragging?: boo
     return (
         <div className={`rounded-item border bg-card p-3 text-text ${dimmed ? 'opacity-60' : ''} ${dragging ? 'border-line-2 shadow-lift' : 'border-transparent shadow-xs hover:border-line-2'}`}>
             <div className="flex items-center gap-2">
-                <IssueTypeIcon type={card.type} subtask={!!card.parent} />
+                <IssueTypeIcon type={card.type} />
                 <span className="text-2xs text-muted" title={card.parent ? `Sub-task of ${card.parent}` : undefined}>
                     {card.key}
                 </span>

@@ -73,7 +73,7 @@ class WebhookPayload
         return [
             'key' => $key,
             'title' => $issue->title,
-            'type' => $issue->type->value,
+            'type' => $issue->issueType->name,
             'status' => $issue->status->name,
             'category' => $issue->status->category->value,
             'resolution' => $issue->resolution?->value,

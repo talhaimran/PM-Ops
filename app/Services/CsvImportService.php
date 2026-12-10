@@ -269,7 +269,7 @@ class CsvImportService
         return array_values(array_filter(array_map('trim', preg_split($pattern, $value)), fn ($l) => $l !== ''));
     }
 
-    /** One row as issue input: mapped, non-empty cells only (so defaults apply); type and priority lower-cased; labels split on , or ;. */
+    /** One row as issue input: mapped, non-empty cells only (so defaults apply); priority lower-cased (a type is matched by name or key in any case); labels split on , or ;. */
     private function item(array $row, array $mapping): array
     {
         $item = [];
@@ -280,7 +280,7 @@ class CsvImportService
                     'labels' => $this->split($value, '/[,;]/'),
                     // A version name may contain ";" (not ",").
                     'fix_versions', 'affects_versions' => $this->split($value, '/,/'),
-                    'type', 'priority' => Str::lower($value),
+                    'priority' => Str::lower($value),
                     default => $value,
                 };
             }

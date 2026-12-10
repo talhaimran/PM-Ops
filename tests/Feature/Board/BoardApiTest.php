@@ -52,9 +52,9 @@ test('board filters by assignee, type, priority, label and search', function () 
 });
 
 test('invalid filter values list the valid options', function () {
-    $this->getJson('/api/v1/projects/WEB/board?type=saga')
+    $this->getJson('/api/v1/projects/WEB/board?priority=urgent')
         ->assertUnprocessable()
-        ->assertJsonPath('errors.type.0', fn ($m) => str_contains($m, 'task, bug, story, epic'));
+        ->assertJsonPath('errors.priority.0', fn ($m) => str_contains($m, 'lowest, low, medium, high, highest'));
 });
 
 test('moving to another column at a position changes status and logs it', function () {
