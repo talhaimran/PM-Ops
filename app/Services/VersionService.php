@@ -81,7 +81,7 @@ class VersionService
             }
             $meta = ['project' => $project->key, 'name' => $version->name];
             if ($changes->isNotEmpty() || isset($descriptionChanged)) {
-                $this->audit->log('version.updated', $version, [...$meta, 'changes' => [...$changes->all(), ...(isset($descriptionChanged) ? ['description_changed' => true] : [])]], null, $actor);
+                $this->audit->log('version.updated', $version, [...$meta, 'before' => $changes->map(fn ($c) => $c['from'])->all(), 'after' => $changes->map(fn ($c) => $c['to'])->all(), ...(isset($descriptionChanged) ? ['description_changed' => true] : [])], null, $actor);
             }
             if ($own) {
                 $this->audit->log($moved['to'] === VersionStatus::Archived->value ? 'version.archived' : 'version.restored', $version, $meta, null, $actor);

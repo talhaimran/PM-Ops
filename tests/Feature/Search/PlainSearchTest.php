@@ -13,6 +13,7 @@ use App\Services\AiRequestGuard;
 use App\Services\AiSettingsService;
 use App\Services\CommentService;
 use App\Services\SprintService;
+use App\Services\VersionService;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Exception\ConnectTimeoutException;
 use GuzzleHttp\Exception\NetworkTimeoutException;
@@ -132,6 +133,18 @@ test('people are sent as names only and mapped back to emails; unknown and ambig
 
     $sent = json_encode($ai->calls[0]);
     expect($sent)->toContain('Bob Builder')->toContain('Mia Member')->not->toContain('@example.com');
+});
+
+test('version filters map to fix_version and affects_version; an archived or unknown name is dropped', function () {
+    $versions = app(VersionService::class);
+    $versions->create($this->web, $this->owner, ['name' => '1.1']);
+    $versions->update($versions->create($this->web, $this->owner, ['name' => '0.9']), $this->owner, ['status' => 'archived']);
+    scriptAi([toolReply('set_filter', ['fix_version' => ['1.1', 'unreleased'], 'affects_version' => ['0.9', 'none', '7.7']])]);
+
+    $json = plainSearch($this, 'bugs fixed in 1.1')->assertOk()->json();
+
+    expect($json['filter'])->toEqual(['fix_version' => ['1.1', 'unreleased'], 'affects_version' => ['none']])
+        ->and(collect($json['dropped'])->map(fn ($d) => [$d['field'], $d['value']])->all())->toEqual([['affects_version', '0.9'], ['affects_version', '7.7']]);
 });
 
 test('the request holds the text and the viewer\'s options only: no issue content, no email, nothing from hidden projects', function () {

@@ -86,13 +86,13 @@ export default function Versions({ project, versions, can }: { project: Project;
                     <>
                         {groups.map(([title, items]) => (
                             <section key={title} aria-label={title} className="space-y-2">
-                                <h2 className="text-heading-lg text-text">{title}</h2>
+                                <h2 className="text-lg text-text">{title}</h2>
                                 {items.length ? <ul className="space-y-2">{items.map(row)}</ul> : <p className="text-muted">None.</p>}
                             </section>
                         ))}
                         {archived.length > 0 && (
                             <details>
-                                <summary className="cursor-pointer text-heading-lg text-text">Archived ({archived.length})</summary>
+                                <summary className="cursor-pointer text-lg text-text">Archived ({archived.length})</summary>
                                 <ul className="mt-2 space-y-2">{archived.map(row)}</ul>
                             </details>
                         )}

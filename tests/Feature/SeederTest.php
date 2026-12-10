@@ -25,6 +25,7 @@ use App\Models\Project;
 use App\Models\SavedFilter;
 use App\Models\Status;
 use App\Models\User;
+use App\Models\Version;
 use App\Models\Webhook;
 use App\Models\WebhookDelivery;
 use App\Models\Workspace;
@@ -197,4 +198,16 @@ test('demo seed has an off webhook and a GitHub connection with WEB-3 linked', f
         ->and($links['branch'])->toHaveCount(1)->and($links['commit'])->toHaveCount(2)
         ->and([$pr->state, $pr->check_status])->toBe(['merged', 'passing'])
         ->and(WebhookDelivery::count())->toBe(0);
+});
+
+test('demo seed has a released 1.0 with notes, an unreleased 1.1 and an archived 0.9', function () {
+    $this->artisan('db:seed')->assertSuccessful();
+
+    $versions = Version::withCount('fixIssues')->get()->keyBy('name');
+
+    expect($versions->keys()->all())->toEqualCanonicalizing(['0.9', '1.0', '1.1'])
+        ->and($versions['1.0']->status->value)->toBe('released')->and($versions['1.0']->release_notes)->not->toBeEmpty()
+        ->and($versions['1.0']->fix_issues_count)->toBe(3)
+        ->and($versions['1.1']->status->value)->toBe('unreleased')->and($versions['1.1']->fix_issues_count)->toBe(4)
+        ->and($versions['0.9']->status->value)->toBe('archived');
 });

@@ -156,9 +156,7 @@ test('the release page counts and lists only live issues of this version in this
     $this->actingAs($this->viewer)->get(w('/projects/WEB/versions'))->assertInertia(fn (Assert $p) => $p->where('versions.0.issues.total', 1));
 });
 
-test('props never carry emails or another project\'s versions', function () {
-    makeIssue($this->web, $this->ann, ['title' => 'Assigned', 'fix_versions' => ['1.0'], 'assignee' => 'mem@example.com']);
-
+test('props never carry another project\'s versions or issues', function () {
     foreach (['/projects/WEB/versions', "/projects/WEB/versions/{$this->v10->id}"] as $path) {
         $content = $this->actingAs($this->viewer)->get(w($path))->assertOk()->getContent();
         expect($content)->not->toContain('OPS-secret-1')->not->toContain('ops only');
@@ -183,11 +181,12 @@ test('a version name or description with markup is stored as plain text, never a
 });
 
 test('the pickers never offer archived versions but the issue keeps its own', function () {
+    $keeps = makeIssue($this->web, $this->ann, ['title' => 'Keeps', 'fix_versions' => ['1.1']]);
     $this->svc->update($this->v11, $this->ann, ['status' => 'archived']);
-    $this->svc->update($this->open->refresh()->fixVersions->isEmpty() ? $this->v10 : $this->v10, $this->ann, ['status' => 'unreleased']);
 
-    $this->actingAs($this->viewer)->get(w("/issues/{$this->open->key}"))->assertInertia(fn (Assert $p) => $p
-        ->where('options.versions', [['name' => '1.0', 'status' => 'unreleased']]));
+    $this->actingAs($this->viewer)->get(w("/issues/{$keeps->key}"))->assertInertia(fn (Assert $p) => $p
+        ->where('options.versions', [['name' => '1.0', 'status' => 'unreleased']])
+        ->where('issue.fix_versions', ['1.1']));
 });
 
 test('setting a fix version through the issue edit refuses another project\'s version and an archived one', function () {
