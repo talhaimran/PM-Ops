@@ -83,13 +83,16 @@ class VersionController extends Controller
     /**
      * The version's resolution Done issues you can see (at most 200, newest resolved first), grouped as release notes
      * are: `features` (stories, epics), `fixes` (bugs), `improvements` (the rest), each {key, title, type, resolved_at}.
+     * `meta.truncated` is true when there were more than 200 and the oldest resolved were left out.
      * Write the notes yourself; a person publishes them in PmOps.
      */
     public function notesSources(Request $request, string $key, string $versionRef, ReleaseNotesService $notes): JsonResponse
     {
         $project = $this->projects->resolve($request->user(), $key);
 
-        return response()->json(['data' => $notes->sources($this->versions->resolve($project, $versionRef), $request->user())]);
+        $sources = $notes->sources($this->versions->resolve($project, $versionRef), $request->user());
+
+        return response()->json(['data' => Arr::except($sources, 'truncated'), 'meta' => ['truncated' => $sources['truncated']]]);
     }
 
     private function present(Version $version): VersionResource

@@ -40,6 +40,13 @@ function ReleaseNotes({ project, version, notes, can }: { project: Project; vers
     const [drafting, setDrafting] = useState(false);
     const [draftError, setDraftError] = useState<string | null>(null);
     const form = useForm({ notes: version.release_notes ?? '' });
+    // Edit and Cancel both go back to what is published, so an abandoned draft or edit is never reopened (and published) by mistake.
+    const startOver = (open: boolean) => {
+        form.setData('notes', version.release_notes ?? '');
+        form.clearErrors();
+        setDraftError(null);
+        setEditing(open);
+    };
 
     const draft = async () => {
         setDrafting(true);
@@ -84,7 +91,7 @@ function ReleaseNotes({ project, version, notes, can }: { project: Project; vers
                                 {drafting ? 'Drafting…' : 'Draft with AI'}
                             </SecondaryButton>
                         )}
-                        <SecondaryButton onClick={() => setEditing(true)}>{notes.html ? 'Edit' : 'Write notes'}</SecondaryButton>
+                        <SecondaryButton onClick={() => startOver(true)}>{notes.html ? 'Edit' : 'Write notes'}</SecondaryButton>
                     </div>
                 )}
             </div>
@@ -101,7 +108,7 @@ function ReleaseNotes({ project, version, notes, can }: { project: Project; vers
                     />
                     <InputError message={form.errors.notes} />
                     <div className="flex justify-end gap-2">
-                        <SecondaryButton onClick={() => setEditing(false)}>Cancel</SecondaryButton>
+                        <SecondaryButton onClick={() => startOver(false)}>Cancel</SecondaryButton>
                         <PrimaryButton disabled={form.processing || !form.data.notes.trim()}>Publish</PrimaryButton>
                     </div>
                 </form>

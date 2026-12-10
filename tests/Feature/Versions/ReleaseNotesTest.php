@@ -92,7 +92,7 @@ test('the draft has no tools and a 60 second timeout', function () {
     expect($ai->calls)->toHaveCount(1)->and($ai->calls[0]['tools'])->toBe([])->and($ai->calls[0]['timeout'])->toBe(60);
 });
 
-test('at most 200 issues are sent, newest resolved first', function () {
+test('at most 200 issues are sent, newest resolved first; the sources say they were cut', function () {
     $template = Issue::where('title', 'DONE-task tidy')->sole();
     $next = Issue::where('project_id', $this->web->id)->withTrashed()->max('number');
     foreach (range(1, 200) as $i) {
@@ -106,6 +106,11 @@ test('at most 200 issues are sent, newest resolved first', function () {
 
     $sent = $ai->calls[0]['messages'][0]['content'];
     expect(substr_count($sent, '"key":'))->toBe(200)->and($sent)->toContain('BULK-200')->toContain('BULK-1"')->not->toContain('DONE-');
+
+    [, $token] = makeAgent($this->member, AgentLevel::Read);
+    asToken($token)->getJson('/api/v1/projects/WEB/versions/1.0/release-notes-sources')->assertOk()->assertJsonPath('meta.truncated', true);
+    $mcp = mcpJson($token, 'draft_release_notes', ['project' => 'WEB', 'version' => '1.0']);
+    expect($mcp['truncated'])->toBeTrue()->and(collect($mcp)->except('truncated')->flatten(1)->count())->toBe(200);
 });
 
 test('no provider, Mode C off in the workspace or the project: the button is hidden and the endpoint 404s', function (Closure $off) {
@@ -198,14 +203,16 @@ test('REST sources and draft_release_notes give an agent the Done issues it can 
     $ai = scriptAi([]);
     $keys = fn (array $group) => collect($group)->pluck('key')->all();
 
-    $rest = asToken($token)->getJson('/api/v1/projects/WEB/versions/1.0/release-notes-sources')->assertOk()->json('data');
-    expect($keys($rest['features']))->toEqualCanonicalizing([$this->story->key, $this->epic->key])
+    $response = asToken($token)->getJson('/api/v1/projects/WEB/versions/1.0/release-notes-sources')->assertOk()->assertJsonPath('meta.truncated', false);
+    $rest = $response->json('data');
+    expect(array_keys($rest))->toBe(['features', 'fixes', 'improvements'])
+        ->and($keys($rest['features']))->toEqualCanonicalizing([$this->story->key, $this->epic->key])
         ->and($keys($rest['fixes']))->toBe([$this->bug->key])
         ->and($keys($rest['improvements']))->toBe([$this->task->key])
         ->and(array_keys($rest['fixes'][0]))->toBe(['key', 'title', 'type', 'resolved_at']);
 
     $mcp = mcpJson($token, 'draft_release_notes', ['project' => 'WEB', 'version' => '1.0']);
-    expect($mcp)->toEqual($rest);
+    expect($mcp)->toEqual([...$rest, 'truncated' => false]);
     $text = asToken($token, ['Accept' => 'application/json, text/event-stream'])
         ->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => 'draft_release_notes', 'arguments' => ['project' => 'WEB', 'version' => '1.0']]])
         ->json('result.content.0.text');

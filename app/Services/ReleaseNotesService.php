@@ -37,11 +37,16 @@ class ReleaseNotesService
 
     public function __construct(private AiClient $ai, private AiSettingsService $settings, private AuditLogger $audit) {}
 
-    /** @return array{features: list<array>, fixes: list<array>, improvements: list<array>} each {key, title, type, resolved_at} */
+    /**
+     * truncated: there were more than MAX_ISSUES, and the oldest resolved were left out.
+     *
+     * @return array{features: list<array>, fixes: list<array>, improvements: list<array>, truncated: bool} each {key, title, type, resolved_at}
+     */
     public function sources(Version $version, User $viewer): array
     {
         $groups = ['features' => [], 'fixes' => [], 'improvements' => []];
-        foreach ($this->done($version, $viewer) as $issue) {
+        $done = $this->done($version, $viewer);
+        foreach ($done->take(self::MAX_ISSUES) as $issue) {
             $group = match ($issue->type) {
                 IssueType::Story, IssueType::Epic => 'features',
                 IssueType::Bug => 'fixes',
@@ -50,7 +55,7 @@ class ReleaseNotesService
             $groups[$group][] = ['key' => $issue->key, 'title' => $issue->title, 'type' => $issue->type->value, 'resolved_at' => $issue->resolved_at?->toIso8601String()];
         }
 
-        return $groups;
+        return [...$groups, 'truncated' => $done->count() > self::MAX_ISSUES];
     }
 
     /** @throws ValidationException no provider or Mode C off (404), the month's cap, nothing Done, or a provider error */
@@ -69,7 +74,7 @@ class ReleaseNotesService
         if ($stop = $this->settings->capReached($workspace)) {
             throw ValidationException::withMessages(['notes' => $stop]);
         }
-        $issues = $this->done($version, $user)->map(fn (Issue $i) => [
+        $issues = $this->done($version, $user)->take(self::MAX_ISSUES)->map(fn (Issue $i) => [
             'key' => $i->key, 'type' => $i->type->value, 'title' => $i->title, 'description' => mb_substr((string) $i->description, 0, self::DESCRIPTION),
         ])->all();
         if (! $issues) {
@@ -111,11 +116,11 @@ class ReleaseNotesService
         });
     }
 
-    /** The version's live resolution Done issues in its own project that $viewer can see, newest resolved first. @return Collection<int, Issue> */
+    /** The version's live resolution Done issues in its own project that $viewer can see, newest resolved first; one past the cap, to tell when it cut. @return Collection<int, Issue> */
     private function done(Version $version, User $viewer): Collection
     {
         return Issue::visibleTo($viewer)->where('issues.project_id', $version->project_id)->whereHas('fixVersions', fn ($v) => $v->whereKey($version->id))
-            ->completed()->with('project')->orderByDesc('resolved_at')->orderByDesc('id')->limit(self::MAX_ISSUES)->get();
+            ->completed()->with('project')->orderByDesc('resolved_at')->orderByDesc('id')->limit(self::MAX_ISSUES + 1)->get();
     }
 
     private function record(Workspace $workspace, User $user, int $in, int $out): void
