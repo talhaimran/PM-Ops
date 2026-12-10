@@ -65,3 +65,16 @@ test('a run reads the issue\'s fix version and leaves its notes as the run\'s co
         ->and($run->changes()->pluck('kind')->all())->toBe(['comment'])
         ->and($this->v10->fresh()->release_notes)->toBeNull();
 });
+
+test('rolling the migration back removes only the role it added, never a Release notes role that was there before', function () {
+    $migration = require database_path('migrations/2026_12_18_000001_add_release_notes_role.php');
+
+    $migration->down();
+    expect(AgentRole::whereNull('workspace_id')->where('name', 'Release notes')->exists())->toBeFalse();
+
+    // A global role of that name made some other way: up() leaves it alone, so down() must too.
+    $other = AgentRole::forceCreate(['name' => 'Release notes', 'instructions' => 'Our own notes role.', 'allowed_tools' => ['read_issue'], 'apply_mode' => 'propose']);
+    $migration->up();
+    $migration->down();
+    expect(AgentRole::whereNull('workspace_id')->where('name', 'Release notes')->pluck('id')->all())->toBe([$other->id]);
+});

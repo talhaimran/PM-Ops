@@ -8,6 +8,10 @@ return new class extends Migration
 {
     private const NAME = 'Release notes';
 
+    private const INSTRUCTIONS = 'You draft release notes. Read the version named in the request, or this issue\'s fix version, and write short Markdown notes grouped into Features, Fixes and Improvements.';
+
+    private const TOOLS = ['read_issue', 'read_version'];
+
     public function up(): void
     {
         if (DB::table('agent_roles')->whereNull('workspace_id')->where('name', self::NAME)->exists()) {
@@ -15,8 +19,8 @@ return new class extends Migration
         }
         DB::table('agent_roles')->insert([
             'name' => self::NAME,
-            'instructions' => 'You draft release notes. Read the version named in the request, or this issue\'s fix version, and write short Markdown notes grouped into Features, Fixes and Improvements.',
-            'allowed_tools' => json_encode(['read_issue', 'read_version']),
+            'instructions' => self::INSTRUCTIONS,
+            'allowed_tools' => json_encode(self::TOOLS),
             'apply_mode' => 'propose',
             'created_at' => now(),
             'updated_at' => now(),
@@ -25,7 +29,10 @@ return new class extends Migration
 
     public function down(): void
     {
+        // Only the row up() inserts: a global "Release notes" row that was there before (other instructions or tools) stays.
         // Past runs keep their copy of the role's name (role_id goes null).
-        DB::table('agent_roles')->whereNull('workspace_id')->where('name', self::NAME)->delete();
+        DB::table('agent_roles')->whereNull('workspace_id')->where('name', self::NAME)->where('instructions', self::INSTRUCTIONS)->get(['id', 'allowed_tools'])
+            ->filter(fn ($row) => json_decode($row->allowed_tools, true) == self::TOOLS)
+            ->each(fn ($row) => DB::table('agent_roles')->where('id', $row->id)->delete());
     }
 };

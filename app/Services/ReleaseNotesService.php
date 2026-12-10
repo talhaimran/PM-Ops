@@ -71,6 +71,7 @@ class ReleaseNotesService
         }
         $workspace = $project->workspace()->firstOrFail();
         // shortcut: the cap is checked without a lock, as plain-English search does (bounded by the throttle).
+        // shortcut: B-D10 soft cap, nothing reserved, so drafts in flight together can pass it by one call each; reserve across runs, search and drafts if the owner makes the cap hard.
         if ($stop = $this->settings->capReached($workspace)) {
             throw ValidationException::withMessages(['notes' => $stop]);
         }
