@@ -77,4 +77,11 @@ test('rolling the migration back removes only the role it added, never a Release
     $migration->up();
     $migration->down();
     expect(AgentRole::whereNull('workspace_id')->where('name', 'Release notes')->pluck('id')->all())->toBe([$other->id]);
+
+    // Same instructions and tools, only the apply mode differs: still not this migration's row.
+    $other->delete();
+    $applies = AgentRole::forceCreate(['name' => 'Release notes', 'instructions' => 'You draft release notes. Read the version named in the request, or this issue\'s fix version, and write short Markdown notes grouped into Features, Fixes and Improvements.', 'allowed_tools' => ['read_issue', 'read_version'], 'apply_mode' => 'apply']);
+    $migration->up();
+    $migration->down();
+    expect(AgentRole::whereNull('workspace_id')->where('name', 'Release notes')->pluck('id')->all())->toBe([$applies->id]);
 });

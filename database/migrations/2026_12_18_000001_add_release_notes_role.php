@@ -12,6 +12,8 @@ return new class extends Migration
 
     private const TOOLS = ['read_issue', 'read_version'];
 
+    private const APPLY_MODE = 'propose';
+
     public function up(): void
     {
         if (DB::table('agent_roles')->whereNull('workspace_id')->where('name', self::NAME)->exists()) {
@@ -21,7 +23,7 @@ return new class extends Migration
             'name' => self::NAME,
             'instructions' => self::INSTRUCTIONS,
             'allowed_tools' => json_encode(self::TOOLS),
-            'apply_mode' => 'propose',
+            'apply_mode' => self::APPLY_MODE,
             'created_at' => now(),
             'updated_at' => now(),
         ]);
@@ -29,9 +31,10 @@ return new class extends Migration
 
     public function down(): void
     {
-        // Only the row up() inserts: a global "Release notes" row that was there before (other instructions or tools) stays.
+        // Only the row up() inserts: a global "Release notes" row that was there before (other instructions, tools or apply mode) stays.
+        // shortcut: a row identical to ours in every field can't be told apart without a marker column; add one if that ever matters.
         // Past runs keep their copy of the role's name (role_id goes null).
-        DB::table('agent_roles')->whereNull('workspace_id')->where('name', self::NAME)->where('instructions', self::INSTRUCTIONS)->get(['id', 'allowed_tools'])
+        DB::table('agent_roles')->whereNull('workspace_id')->where('name', self::NAME)->where('instructions', self::INSTRUCTIONS)->where('apply_mode', self::APPLY_MODE)->get(['id', 'allowed_tools'])
             ->filter(fn ($row) => json_decode($row->allowed_tools, true) == self::TOOLS)
             ->each(fn ($row) => DB::table('agent_roles')->where('id', $row->id)->delete());
     }
