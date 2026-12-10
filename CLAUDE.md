@@ -126,6 +126,14 @@ Spec section 5 lists the conventions for all new code; these are how step 0 buil
 - Secrets (webhook secret, GitHub token and webhook secret) are `encrypted` and hidden, shown once through `SecretOnce`; their pages call `Inertia::encryptHistory()` and closing the dialog clears the flash from history. `api_key` and `token` are in `dontFlash`. Neither goes in an audit row or a later prop.
 - Webhook and GitHub settings are web only and people only (`ProjectPolicy::manage`); a webhook or connection is found in the route's project only (404 otherwise).
 
+## Versions (step 8)
+- `VersionService` is the only writer of `versions` and of the release move. Every version write (create, update, release, publish notes) locks the project row first, then re-reads the version row; an issue save carrying `fix_versions` / `affects_versions` locks the project row before the issue row. `release` locks the project, the version, the workspace row (shared), then the open issues in id order (`Issue::whereKey(..)->orderBy('id')->lockForUpdate()`), so a concurrent delete waits or is skipped.
+- A `Version` is a release; `issues.version` / `comments.version` are edit counters (step 1). Don't mix the names: the REST/MCP issue field is `version` (counter), versions are `fix_versions` / `affects_versions` (names).
+- Version filters (`fix_version`, `affects_version`) live only in `FilterService`; `options()['versions']` lists non-archived names, `archived_versions` feeds bulk Remove only.
+- `VersionService::summary` is the one count (categories, open, resolved, points, warnings) for the release page, preview and webhook. `issues.done` (resolution Done, `Issue::scopeCompleted`) drives progress bars; `resolved` is any resolution. Counts and summaries cover the version's own project and what the viewer can see.
+- Release notes only through `ReleaseNotesService`: `sources` (at most 200 resolution Done issues, `truncated` says when it cut), `draft` (web, people only, Mode C, never stored) and `publish` (people only, audited as `version.release_notes_published`, text not logged). Agents get sources only (`draft_release_notes`, `read_version`), never AI text. Rendered through `RenderedText` with no attachments.
+- Audit labels for every `version.*` action are in `AuditLog.tsx`'s `sentences`; add one when a new action is written.
+
 ## UI rules (step U)
 - Tokens: `tailwind.config.js` reads `docs/design-system/tokens.json`; use the token classes (`bg-card`, `text-muted`, `tint-amber`, `rounded-ctl`, `h-control-h`…). No hex colours, no default Tailwind colours, no `/40`-style opacity on token colours (they are CSS variables). `tests/Feature/Ui/DesignTokensTest.php` enforces this.
 - Motion: timings only from `resources/js/motion.ts` (`transition('drawerIn')`), never number literals in components. Reduced motion is handled there and in `app.css`.

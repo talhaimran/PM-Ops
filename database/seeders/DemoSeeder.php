@@ -31,9 +31,11 @@ use App\Services\LinkService;
 use App\Services\ProjectCategoryService;
 use App\Services\ProjectService;
 use App\Services\ReactionService;
+use App\Services\ReleaseNotesService;
 use App\Services\SavedFilterService;
 use App\Services\SprintService;
 use App\Services\StatusService;
+use App\Services\VersionService;
 use App\Services\WatcherService;
 use App\Services\WebhookService;
 use App\Services\WorkspaceService;
@@ -221,6 +223,7 @@ class DemoSeeder extends Seeder
             app(StatusService::class)->resolveFor($project, 'Done'), 'Review notes are addressed and checks are green.',
         );
 
+        $this->seedVersions($project, $demo);
         $this->seedIntegrations($project, $demo);
         $this->seedRun($workspace, $demo, $agent, $issues->resolve($demo, 'WEB-19'));
 
@@ -232,6 +235,37 @@ class DemoSeeder extends Seeder
         $this->command?->line('  MCP over HTTP: '.url('/mcp').' (Authorization: Bearer <token>)');
         $this->command?->line('  MCP over stdio: PM_MCP_TOKEN=<token> php artisan mcp:start pm');
         $this->command?->warn('  The token is shown only now. Revoke it at '.url('/demo/settings/agents').' when you are done.');
+    }
+
+    /**
+     * Step 8 (spec 7.7): 1.0 released with published notes (its three Done issues), 1.1 unreleased with open issues (WEB-9 is
+     * blocked by WEB-7) and an archived 0.9. All through the services; publishing stores the text and makes no AI call.
+     */
+    private function seedVersions(Project $project, User $demo): void
+    {
+        $versions = app(VersionService::class);
+        $issues = app(IssueService::class);
+        $at = fn (int $days) => now()->addDays($days)->toDateString();
+
+        $versions->update($versions->create($project, $demo, ['name' => '0.9', 'description' => 'Early preview.']), $demo, ['status' => 'archived']);
+        $v10 = $versions->create($project, $demo, ['name' => '1.0', 'description' => 'First release of the new design system.', 'start_date' => $at(-30)]);
+        $versions->create($project, $demo, ['name' => '1.1', 'description' => 'The new checkout.', 'start_date' => $at(-2), 'release_date' => $at(21)]);
+
+        foreach (['Define color and spacing tokens', 'Saved addresses API', 'Feature flag for new checkout'] as $title) {
+            $issues->update($this->issueTitled($project, $title), $demo, ['fix_versions' => ['1.0']]);
+        }
+        foreach (['Single-page checkout layout', 'Apple Pay integration', 'Cart total rounds wrong with 3+ discounts', 'Button and input components'] as $title) {
+            $issues->update($this->issueTitled($project, $title), $demo, ['fix_versions' => ['1.1']]);
+        }
+        $issues->update($this->issueTitled($project, 'Button and input components'), $demo, ['affects_versions' => ['1.0']]);
+
+        $versions->release($v10, $demo, ['confirm' => true, 'release_date' => $at(-3)]);
+        app(ReleaseNotesService::class)->publish($v10->refresh(), $demo, "## Features\n\n- Color and spacing tokens\n- Saved addresses API\n\n## Improvements\n\n- New checkout is behind a feature flag");
+    }
+
+    private function issueTitled(Project $project, string $title): Issue
+    {
+        return $project->issues()->where('title', $title)->firstOrFail();
     }
 
     /**

@@ -268,6 +268,17 @@ For Platform management on Cloud; self-hosted installs leave all of it off.
 - **System events:** members, projects and workspace changes are recorded in an outbox and POSTed, signed, to `PM_SYSTEM_EVENTS_URL` (see the env table; schemas in `docs/contract/events/`). `system-events:activity` runs daily at 00:20 and `system-events:pending` every 10 minutes to queue events that were never attempted (a failed delivery retries on its own, with backoff, for 24 hours). Delivery runs on the queue, so system events need a running queue worker.
 - **Billing link:** with `PM_BILLING_URL` and `PM_BILLING_LINK_SECRET` set, Owners get a **Billing** link that redirects with a signed 5-minute token (`docs/contract/billing-token.json`). Banners tell Owners about a trial ending, a past-due or canceling plan, and everyone about going over a limit.
 
+## Versions and releases
+
+A version is a release of a project (`1.0`, `2024.3`). Create them under **Versions** in the project's navigation, or with REST/MCP. Names are unique in a project, up to 60 characters, with no comma or slash.
+
+- **On issues:** each issue has **Fix versions** (where it ships) and **Affects versions** (where the bug was seen). You can set them on the issue page, in bulk edit, in CSV import, and with `fix_versions` / `affects_versions` over REST and MCP. Archived versions can't be added to an issue, only removed.
+- **Filters:** `fix_version` and `affects_version` work on the board, lists, Search, saved filters, webhooks and plain-English search. `none` means no version; `unreleased` means any unreleased one.
+- **Status:** Unreleased, Released or Archived. Editing never sets Released: use **Release**.
+- **Release:** the release page shows progress, counts and warnings (open, blocked, open pull requests; they never block). You pick where open issues move (another unreleased version, or nowhere), then confirm. Done issues are untouched. A released version can be set back to Unreleased by editing it (REST/MCP `update_version`).
+- **Release notes:** on a version's page, **Draft with AI** writes notes from the version's Done issues, you edit them, then **Publish**. Drafting needs an AI provider (Settings -> AI) and Mode C turned on for the workspace and the project; it counts toward the monthly token cap. Without these you can still write and publish notes by hand. Nothing is stored until you publish. Agents get the Done issues as source material (`draft_release_notes`) and don't write the notes.
+- **Webhook and export:** the `version.released` event fires on release; the project export lists every version.
+
 ## Webhooks
 
 A project's Admins (people, not agents) add webhooks under **Project settings → Webhooks**: a URL, the events to send, and an optional filter (the same filter bar as the board, or a copy of a saved filter; no `me`). Each send is a signed `POST` of JSON; the secret is shown once when you create or rotate it.
