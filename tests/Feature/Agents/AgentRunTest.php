@@ -165,7 +165,7 @@ test('start needs a role or a typed instruction; an instruction alone gets every
     $run = runAgentNow($this->runs->start($this->owner, $this->agent, $this->issue, null, 'Tighten the wording'));
 
     expect($run->role_name)->toBe('Instruction')
-        ->and(collect($ai->calls[0]['tools'])->pluck('name')->all())->toBe(['read_issue', 'search_issues', 'propose_fields', 'propose_child_issue', 'propose_link'])
+        ->and(collect($ai->calls[0]['tools'])->pluck('name')->all())->toBe(['read_issue', 'search_issues', 'propose_fields', 'propose_child_issue', 'propose_link', 'read_version'])
         ->and($ai->calls[0]['messages'][0]['content'])->toContain('Tighten the wording');
 });
 

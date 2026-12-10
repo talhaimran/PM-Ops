@@ -32,7 +32,7 @@ import { Ban, Ellipsis, TriangleAlert } from 'lucide-react';
 import { ElementType, ReactNode, useEffect, useState } from 'react';
 
 // Minimal Markdown styling without @tailwindcss/typography.
-const proseClass =
+export const proseClass =
     'break-words text-text [&_a]:text-primary [&_a]:underline [&_blockquote]:border-l-4 [&_blockquote]:border-line [&_blockquote]:pl-3 [&_.mention]:rounded-ctl [&_.mention]:px-1 [&_.mention]:tint-cobalt [&_a.issue-key]:no-underline [&_a.issue-key]:font-medium [&_code]:rounded-ctl [&_code]:bg-card-2 [&_code]:px-1 [&_h1]:text-lg [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-ctl [&_pre]:bg-card-2 [&_pre]:p-2 [&_ul]:list-disc [&_ul]:pl-5';
 
 // Inline field: looks like text until hovered or focused.

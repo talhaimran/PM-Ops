@@ -223,6 +223,9 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
         Route::get('/versions/{version}', [VersionController::class, 'show'])->name('versions.show')->scopeBindings()->whereNumber('version');
         Route::patch('/versions/{version}', [VersionController::class, 'update'])->name('versions.update')->scopeBindings()->whereNumber('version');
         Route::post('/versions/{version}/release', [VersionController::class, 'release'])->name('versions.release')->scopeBindings()->whereNumber('version');
+        // 8-R13: release notes (web and people only); the draft calls the AI provider, so it is throttled per person.
+        Route::post('/versions/{version}/notes/draft', [VersionController::class, 'draftNotes'])->name('versions.notes.draft')->scopeBindings()->whereNumber('version')->middleware('throttle:10,1,release-notes');
+        Route::post('/versions/{version}/notes', [VersionController::class, 'publishNotes'])->name('versions.notes.publish')->scopeBindings()->whereNumber('version');
         Route::get('/settings', [ProjectController::class, 'settings'])->name('settings');
         Route::get('/mentionable', [ProjectController::class, 'mentionable'])->name('mentionable');
         Route::post('/join', [ProjectController::class, 'join'])->name('join');

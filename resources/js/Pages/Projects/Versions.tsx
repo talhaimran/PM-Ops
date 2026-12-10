@@ -21,6 +21,8 @@ export interface VersionItem {
     start_date: string | null;
     release_date: string | null;
     released_at: string | null;
+    release_notes: string | null;
+    release_notes_published_at: string | null;
     issues: { total: number; open: number; resolved: number; done: number };
 }
 

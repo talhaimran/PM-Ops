@@ -134,7 +134,7 @@ test('another workspace\'s role is not found', function () {
 test('the page lists built-in and custom roles for Owners and Admins', function () {
     AgentRole::create(['workspace_id' => $this->ws->id, 'name' => 'Mine', 'instructions' => 'x', 'allowed_tools' => ['read_issue']]);
     $this->actingAs($this->admin)->get(w('/settings/agents/roles'))->assertInertia(fn (Assert $p) => $p->component('Settings/AgentRoles')
-        ->where('roles', fn ($roles) => collect($roles)->pluck('name')->sort()->values()->all() === ['Mine', 'Planner', 'Summariser', 'Triage', 'Writer']
+        ->where('roles', fn ($roles) => collect($roles)->pluck('name')->sort()->values()->all() === ['Mine', 'Planner', 'Release notes', 'Summariser', 'Triage', 'Writer']
             && collect($roles)->firstWhere('name', 'Mine')['builtin'] === false && collect($roles)->firstWhere('name', 'Triage')['builtin'] === true)
         ->where('tools', RunTools::ALL));
 });

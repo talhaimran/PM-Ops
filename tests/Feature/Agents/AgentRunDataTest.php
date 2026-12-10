@@ -49,7 +49,7 @@ test('deleting an account keeps its runs and the month usage', function () {
         ->and(app(AiSettingsService::class)->usage($ws)['used'])->toBe(120);
 });
 
-test('the four built-in roles are seeded with their B-R5 tool sets', function () {
+test('the five built-in roles are seeded with their B-R5 and 8-R15 tool sets', function () {
     $roles = AgentRole::whereNull('workspace_id')->orderBy('id')->get();
 
     expect($roles->mapWithKeys(fn ($r) => [$r->name => $r->allowed_tools])->all())->toEqual([
@@ -57,6 +57,7 @@ test('the four built-in roles are seeded with their B-R5 tool sets', function ()
         'Writer' => ['read_issue', 'propose_fields'],
         'Planner' => ['read_issue', 'search_issues', 'propose_child_issue', 'propose_link'],
         'Summariser' => ['read_issue', 'search_issues'],
+        'Release notes' => ['read_issue', 'read_version'],
     ])
         ->and($roles->pluck('apply_mode')->unique()->all())->toBe(['propose'])
         ->and($roles->every(fn ($r) => filled($r->instructions)))->toBeTrue();

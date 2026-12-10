@@ -297,7 +297,7 @@ test('the start route queues a run; it needs a role or an instruction and one of
     $this->post(w('/issues/WEB-1/runs'), ['agent' => $this->agent->id])->assertSessionHasErrors(['instruction' => 'Pick a role or type an instruction.']);
     $this->post(w('/issues/WEB-1/runs'), ['agent' => $this->agent->id, 'instruction' => str_repeat('x', 4001)])->assertSessionHasErrors('instruction');
     $this->post(w('/issues/WEB-1/runs'), ['agent' => $this->agent->id, 'role' => 999999])
-        ->assertSessionHasErrors(['role' => 'That role was not found. Roles: Planner, Summariser, Triage, Writer.']);
+        ->assertSessionHasErrors(['role' => 'That role was not found. Roles: Planner, Release notes, Summariser, Triage, Writer.']);
     $bob = User::factory()->create();
     joinWorkspace($bob);
     [$bobsAgent] = makeAgent($bob, AgentLevel::Write);
