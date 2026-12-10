@@ -110,9 +110,9 @@ test('release without confirm only previews; with confirm it moves open issues',
         ->and(AuditLog::where('action', 'version.released')->count())->toBe(1);
 });
 
-test('a refused release keeps the dialog data on the error', function () {
+test('a refused release returns the error on move_open_issues_to with the input kept, and changes nothing', function () {
     $this->actingAs($this->member)->post(w("/projects/WEB/versions/{$this->v10->id}/release"), ['move_open_issues_to' => 'nope', 'confirm' => true])
-        ->assertSessionHasErrors('move_open_issues_to');
+        ->assertSessionHasErrors('move_open_issues_to')->assertSessionHasInput('move_open_issues_to', 'nope');
     expect($this->v10->fresh()->status)->toBe(VersionStatus::Unreleased);
 });
 

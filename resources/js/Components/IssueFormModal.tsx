@@ -192,7 +192,7 @@ export default function IssueFormModal({
                         {(['fix_versions', 'affects_versions'] as const).map((k) => (
                             <fieldset key={k}>
                                 <legend className="text-sm font-medium text-text">{k === 'fix_versions' ? 'Fix versions' : 'Affects versions'}</legend>
-                                <VersionPicker label={k} options={options.versions} value={form.data[k]} onChange={(next) => form.setData(k, next)} />
+                                <VersionPicker label={k === 'fix_versions' ? 'Fix versions' : 'Affects versions'} options={options.versions} value={form.data[k]} onChange={(next) => form.setData(k, next)} />
                                 <InputError className="mt-1" message={form.errors[k]} />
                             </fieldset>
                         ))}

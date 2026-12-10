@@ -62,7 +62,7 @@ test('update renames, archives, restores and unreleases; it never releases', fun
 
     expect(AuditLog::where('action', 'like', 'version.%')->orderBy('id')->pluck('action')->all())
         ->toBe(['version.created', 'version.updated', 'version.archived', 'version.restored', 'version.archived', 'version.restored', 'version.updated']);
-    expect(AuditLog::where('action', 'version.updated')->first()->metadata['changes']['name'])->toEqual(['from' => '1.0', 'to' => '1.0.1']);
+    expect(AuditLog::where('action', 'version.updated')->first()->metadata)->toMatchArray(['before' => ['name' => '1.0'], 'after' => ['name' => '1.0.1']]);
 });
 
 test('resolve finds by name or id in this project only', function () {
@@ -110,11 +110,18 @@ test('usable puts unreleased first and leaves archived out', function () {
     expect($this->project->versions()->usable()->pluck('name')->all())->toBe(['b', 'a']);
 });
 
+test('the audit row shows before and after of a changed field for the audit log page', function () {
+    $v = $this->svc->create($this->project, $this->ann, ['name' => '1.0']);
+    $this->svc->update($v, $this->ann, ['name' => '1.1']);
+
+    expect(AuditLog::where('action', 'version.updated')->sole()->metadata)->toMatchArray(['before' => ['name' => '1.0'], 'after' => ['name' => '1.1']]);
+});
+
 test('the audit row keeps a flag for a changed description, never the text', function () {
     $v = $this->svc->create($this->project, $this->ann, ['name' => '1.0', 'description' => 'old text']);
     $this->svc->update($v, $this->ann, ['description' => 'new text', 'name' => '1.1']);
 
     $meta = AuditLog::where('action', 'version.updated')->sole()->metadata;
-    expect($meta['changes'])->toEqual(['name' => ['from' => '1.0', 'to' => '1.1'], 'description_changed' => true])
+    expect($meta)->toMatchArray(['before' => ['name' => '1.0'], 'after' => ['name' => '1.1'], 'description_changed' => true])
         ->and(json_encode($meta))->not->toContain('old text')->not->toContain('new text');
 });

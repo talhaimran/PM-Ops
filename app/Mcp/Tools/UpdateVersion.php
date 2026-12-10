@@ -42,7 +42,7 @@ class UpdateVersion extends Tool
             'description' => $schema->string()->nullable(),
             'start_date' => $schema->string()->format('date')->nullable(),
             'release_date' => $schema->string()->format('date')->nullable(),
-            'status' => $schema->string()->enum(VersionStatus::class)->description('archived to archive; unreleased to restore an archived version or undo a release.'),
+            'status' => $schema->string()->enum(VersionStatus::class)->description('archived to archive; unreleased to restore an archived version (it returns to released if it was released before archiving, then unreleased again to undo that release); unreleased also undoes a release.'),
         ];
     }
 }
