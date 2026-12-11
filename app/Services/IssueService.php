@@ -918,6 +918,11 @@ class IssueService
             }
         }
 
+        // 9-R6: level −1 needs a parent; checked when created, retyped or the parent is sent, so an old orphan stays editable.
+        if ($type->level === -1 && ! $parent && (! $issue || $retyped || array_key_exists('parent_id', $attributes))) {
+            $fail('parent', Str::plural($type->name).' need a parent. Send parent, or pick another type.');
+        }
+
         if ($retyped && $type->level !== 0 && $issue->subtasks()->exists()) {
             $fail('type', "{$key($issue)} has sub-tasks, so it cannot become {$a($type->name)}.");
         }

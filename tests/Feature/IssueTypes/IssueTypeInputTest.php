@@ -93,6 +93,23 @@ test('Task 1 level rule: an epic link needs a level 1 target and a level 0 issue
         ->assertJsonPath('errors.type.0', 'WEB-2 has sub-tasks, so it cannot become an Epic.');
 });
 
+test('9-R6 (PR 89 review): a Sub-task needs a parent on create, on clearing the parent and on a retype', function () {
+    apiAs($this->ann);
+    $story = makeIssue($this->web, $this->ann, ['type' => 'story']);
+    $sub = makeIssue($this->web, $this->ann, ['parent' => $story->key]);
+    $task = makeIssue($this->web, $this->ann);
+    $message = 'Sub-tasks need a parent. Send parent, or pick another type.';
+
+    $this->postJson('/api/v1/projects/WEB/issues', ['title' => 'x', 'type' => 'subtask'])->assertUnprocessable()->assertJsonPath('errors.parent.0', $message);
+    $this->patchJson("/api/v1/issues/{$sub->key}", ['parent' => null, 'version' => 1])->assertUnprocessable()->assertJsonPath('errors.parent.0', $message);
+    $this->patchJson("/api/v1/issues/{$task->key}", ['type' => 'subtask', 'version' => 1])->assertUnprocessable()->assertJsonPath('errors.parent.0', $message);
+    expect($sub->fresh()->parent_id)->toBe($story->id);
+
+    // Clearing the parent together with a type that stands alone is fine.
+    $this->patchJson("/api/v1/issues/{$sub->key}", ['parent' => null, 'type' => 'task', 'version' => 1])->assertOk();
+    expect($sub->fresh())->parent_id->toBeNull()->issueType->name->toBe('Task');
+});
+
 test('9-R13: the type filter takes names or keys in any case', function () {
     apiAs($this->ann);
     makeIssue($this->web, $this->ann, ['type' => 'bug']);
