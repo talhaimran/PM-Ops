@@ -24,15 +24,20 @@ class PurgeDeletedIssues extends Command
         $issues = 0;
 
         // eachById, not each: rows are deleted while paging, and offset paging would skip every other page.
-        // Sub-tasks go with their parent at the DB level, so a row may already be gone when its turn comes.
+        // Level −1 children go with their parent (9-R9), so a row may already be gone when its turn comes.
         Issue::onlyTrashed()->where('deleted_at', '<', $before)->with('project')->eachById(function (Issue $issue) use (&$issues, $audit, $attachments) {
             DB::transaction(function () use (&$issues, $audit, $attachments, $issue) {
                 // Audit row first: its workspace FK takes the workspace row, which comes before child rows (an upload's order).
                 // E8: the audit log by key only; the title goes with the issue.
                 $audit->system('issue.purged', $issue, $issue->project->workspace()->first(), ['deleted_at' => $issue->deleted_at->toIso8601String()]);
-                // 6-R12: its and its sub-tasks' attachments, which the cascade would drop without their files.
-                $attachments->forget(Attachment::withTrashed()->whereIn('issue_id', Issue::withTrashed()->where('parent_id', $issue->id)->select('id'))
-                    ->orWhere('issue_id', $issue->id)->get());
+                $subtasks = Issue::withTrashed()->where('parent_id', $issue->id)->subtaskLevel()->pluck('id');
+                // 6-R12: its and its level −1 children's attachments, which the cascade would drop without their files.
+                $attachments->forget(Attachment::withTrashed()->whereIn('issue_id', [$issue->id, ...$subtasks])->get());
+                // Other children stay, with no parent. Cleared here rather than by the keys' SET NULL, which MySQL refuses
+                // for some multi-row cascades on issues (error 6575, too many tables).
+                Issue::withTrashed()->where('parent_id', $issue->id)->whereKeyNot($subtasks)->toBase()->update(['parent_id' => null]);
+                Issue::withTrashed()->where('epic_id', $issue->id)->toBase()->update(['epic_id' => null]);
+                Issue::withTrashed()->whereKey($subtasks)->forceDelete();
                 $issues += (int) $issue->forceDelete();
             });
         });

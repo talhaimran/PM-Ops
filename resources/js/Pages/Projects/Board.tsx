@@ -311,7 +311,7 @@ function CardView({ card, dragging = false, chip }: { card: Card; dragging?: boo
         <div className={`rounded-item border bg-card p-3 text-text ${dimmed ? 'opacity-60' : ''} ${dragging ? 'border-line-2 shadow-lift' : 'border-transparent shadow-xs hover:border-line-2'}`}>
             <div className="flex items-center gap-2">
                 <IssueTypeIcon type={card.type} />
-                <span className="text-2xs text-muted" title={card.parent ? `Sub-task of ${card.parent}` : undefined}>
+                <span className="text-2xs text-muted" title={card.parent ? `Parent: ${card.parent}` : undefined}>
                     {card.key}
                 </span>
             </div>

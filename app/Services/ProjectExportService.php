@@ -103,7 +103,7 @@ class ProjectExportService
         $sprints = $project->sprints()->pluck('name', 'id');
         $chunk = max(1, (int) config('pm.export_chunk'));
         $first = true;
-        $query = $project->issues()->with(['status', 'assignee', 'group', 'reporter', 'labels', 'fixVersions', 'affectsVersions', 'epic', 'parent', 'sprint']);
+        $query = $project->issues()->with(['status', 'assignee', 'group', 'reporter', 'labels', 'fixVersions', 'affectsVersions', 'parent.project', 'parent.parent', 'sprint']);
         foreach ($query->lazyById($chunk)->chunk($chunk) as $issues) {
             foreach ($this->issues($project, $viewer, $issues->collect(), $statuses, $sprints, $onFile) as $issue) {
                 yield ($first ? '' : ',').json_encode($issue, self::FLAGS);

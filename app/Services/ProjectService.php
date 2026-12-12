@@ -205,8 +205,11 @@ class ProjectService
     {
         // Issues first: they restrict column deletes, so the project cascade can't remove them in any order.
         DB::transaction(function () use ($project) {
-            // Deleting a project is permanent: its issues go for good, including soft-deleted ones.
-            $project->issues()->withTrashed()->whereNotNull('parent_id')->forceDelete();
+            // Deleting a project is permanent: its issues go for good, including soft-deleted ones. Children elsewhere (an
+            // Initiative's epics) stay with no parent (9-R9). Parents are cleared first rather than by the keys' SET NULL,
+            // which MySQL refuses for some multi-row cascades on issues (error 6575, too many tables).
+            DB::table('issues')->join('issues as up', 'up.id', '=', 'issues.parent_id')->where('up.project_id', $project->id)->update(['issues.parent_id' => null]);
+            DB::table('issues')->join('issues as up', 'up.id', '=', 'issues.epic_id')->where('up.project_id', $project->id)->update(['issues.epic_id' => null]);
             $project->issues()->withTrashed()->forceDelete();
             // An agent limited to this project alone would be left with none, which means all of them: revoke it.
             // Its row is locked first, so two deletes of its last two projects run in turn and the second sees the

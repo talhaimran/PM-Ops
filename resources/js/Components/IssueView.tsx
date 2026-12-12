@@ -212,7 +212,7 @@ export default function IssueView({
                             </Heading>
                         )}
                         <InputError message={errors.title} />
-                        {can.contribute && level === 0 && !issue.parent && (
+                        {can.contribute && level === 0 && (
                             <SecondaryButton className="mt-3" onClick={() => setAddingSubtask(true)}>
                                 + Add sub-task
                             </SecondaryButton>
@@ -411,35 +411,36 @@ export default function IssueView({
                                 />,
                                 errors.due_date,
                             )}
-                            {level < 1 &&
+                            {/* 9-R6: one parent, one level up; a sub-task links to its parent, others edit it by key (Task 5 adds a picker). */}
+                            {level < 2 &&
                                 field(
-                                    issue.parent ? 'Parent' : 'Epic',
-                                    issue.parent ? (
+                                    'Parent',
+                                    level < 0 && issue.parent ? (
                                         <Link href={issueUrl(issue.parent.key)} className="block truncate pt-2 text-primary hover:underline">
                                             {issue.parent.key} {issue.parent.title}
                                         </Link>
                                     ) : (
                                         <TextInput
-                                            aria-label="Epic key"
+                                            aria-label="Parent key"
                                             className={`${inlineField} py-1.5`}
                                             placeholder={`None (e.g. ${issue.project}-1)`}
-                                            key={`${settled}-${issue.epic?.key ?? ''}`}
-                                            defaultValue={issue.epic?.key ?? ''}
+                                            key={`${settled}-${issue.parent?.key ?? ''}`}
+                                            defaultValue={issue.parent?.key ?? ''}
                                             disabled={!can.contribute}
                                             onBlur={(e) => {
                                                 const v = e.target.value.trim() || null;
-                                                if (v !== (issue.epic?.key ?? null)) save({ epic: v });
+                                                if (v !== (issue.parent?.key ?? null)) save({ parent: v });
                                             }}
                                         />
                                     ),
-                                    errors.epic ?? errors.parent,
+                                    errors.parent,
                                 )}
                             {field(
                                 'Type',
                                 <div className="flex items-center gap-1">
                                     <IssueTypeIcon type={issue.type} className="ms-1" />
-                                    {/* A sub-task takes level −1 types; any other issue level 0 and up. */}
-                                    {picker('type', issue.type, plain(issueTypes.filter((t) => (t.level < 0) === !!issue.parent).map((t) => t.name)))}
+                                    {/* 9-R6: under a parent the level stays; without one, any level that needs no parent. */}
+                                    {picker('type', issue.type, plain(issueTypes.filter((t) => (issue.parent ? t.level === level : t.level >= 0)).map((t) => t.name)))}
                                 </div>,
                                 errors.type,
                             )}
@@ -504,8 +505,8 @@ export default function IssueView({
                 {/* Spec 5.1: Development follows Attachments on the full page only. */}
                 {full && issue.dev_links && <DevelopmentPanel issueKey={issue.key} links={issue.dev_links} canConnect={can.manage} />}
 
-                {full && linkList('Issues in this epic', issue.epic_issues)}
-                {full && linkList('Sub-tasks', issue.subtasks)}
+                {/* subtasks: the children the reader can see (9-D2); Task 5 replaces this with the Child issues panel. */}
+                {full && linkList(level > 0 ? 'Child issues' : 'Sub-tasks', issue.subtasks)}
 
                 {full && (
                     <section>

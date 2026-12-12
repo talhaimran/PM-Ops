@@ -134,7 +134,8 @@ class ChangeSetService
                 $this->issues->update($issue, $by, [$change->target => $after['value'], 'version' => $version]);
                 break;
             case 'child_issue':
-                $this->issues->create($issue->project, $by, [...$after, ($issue->issueType->level === 1 ? 'epic' : 'parent') => $issue->key]);
+                // 9-R14: under the issue; without a type it gets the one a level down (9-R3).
+                $this->issues->create($issue->project, $by, [...$after, 'parent' => $issue->key]);
                 break;
             case 'link':
                 $this->links->link($issue, $after['type'], $this->issues->resolve($by, $after['issue']), $by);

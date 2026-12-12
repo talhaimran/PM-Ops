@@ -39,7 +39,7 @@ class WebhookPayload
     public static function build(Project $project, string $event, array $data, ?User $actor): array
     {
         $project->loadMissing('workspace');
-        $issue = isset($data['issue']) ? Issue::withTrashed()->with(['status', 'assignee', 'reporter', 'labels', 'fixVersions', 'affectsVersions', 'sprint', 'parent', 'epic'])->find($data['issue']->id) : null;
+        $issue = isset($data['issue']) ? Issue::withTrashed()->with(['status', 'assignee', 'reporter', 'labels', 'fixVersions', 'affectsVersions', 'sprint', 'parent.parent'])->find($data['issue']->id) : null;
         $comment = $data['comment'] ?? null;
         $sprint = $data['sprint'] ?? null;
         $version = $data['version'] ?? null;
@@ -88,7 +88,8 @@ class WebhookPayload
             'start_date' => $issue->start_date?->format('Y-m-d'),
             'sprint' => $issue->sprint?->name,
             'parent' => $other($issue->parent),
-            'epic' => $other($issue->epic),
+            // 9-D2: the nearest epic above, always in this project.
+            'epic' => $other($issue->nearestEpic()),
             'description' => $issue->description,
             'url' => route('issues.show', ['workspace' => $project->workspace->slug, 'key' => $key]),
             'created_at' => $issue->created_at?->toIso8601String(),

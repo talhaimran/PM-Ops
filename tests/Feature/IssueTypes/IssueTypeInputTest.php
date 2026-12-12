@@ -75,22 +75,22 @@ test('9-R3: without a type, create picks Task, or the level below the parent', f
         ->and(app(IssueTypeService::class)->defaultFor($this->ws, 2)->name)->toBe('Epic');
 });
 
-test('Task 1 level rule: an epic link needs a level 1 target and a level 0 issue; a parent needs level 0 over level -1', function () {
+test('9-R6 (replaces the Task 1 rule): epic is a level 1 parent; a parent sits one level up; a retype keeps children fitting', function () {
     apiAs($this->ann);
     makeIssue($this->web, $this->ann, ['type' => 'epic']);
     makeIssue($this->web, $this->ann, ['type' => 'story']);
     $fail = fn (array $data, string $field, string $message) => $this->postJson('/api/v1/projects/WEB/issues', ['title' => 'x', ...$data])
         ->assertUnprocessable()->assertJsonPath("errors.{$field}.0", $message);
 
-    $fail(['epic' => 'WEB-2'], 'epic', 'WEB-2 is a Story, not an epic. Use the parent field to make a sub-task.');
-    $fail(['type' => 'epic', 'epic' => 'WEB-1'], 'epic', 'Epics cannot belong to an epic.');
-    $fail(['type' => 'task', 'parent' => 'WEB-2'], 'parent', 'Tasks cannot be sub-tasks. Use the type Sub-task.');
-    $fail(['type' => 'subtask', 'parent' => 'WEB-1'], 'parent', 'WEB-1 is an Epic. Use the epic field to link to an epic.');
+    $fail(['epic' => 'WEB-2'], 'epic', 'WEB-2 is a Story, not an epic.');
+    $fail(['type' => 'epic', 'epic' => 'WEB-1'], 'epic', 'WEB-1 is an Epic (level 1). An Epic\'s parent must be at level 2: Initiative.');
+    $fail(['type' => 'task', 'parent' => 'WEB-2'], 'parent', 'WEB-2 is a Story (level 0). A Task\'s parent must be at level 1: Epic.');
+    $fail(['type' => 'subtask', 'parent' => 'WEB-1'], 'parent', 'WEB-1 is an Epic (level 1). A Sub-task\'s parent must be at level 0: Story, Task, Bug.');
 
     $this->postJson('/api/v1/projects/WEB/issues', ['title' => 'sub', 'parent' => 'WEB-2'])->assertCreated();
-    $fail(['parent' => 'WEB-3'], 'parent', 'WEB-3 is already a sub-task; sub-tasks are only one level deep.');
+    $fail(['parent' => 'WEB-3'], 'parent', 'WEB-3 is a Sub-task (level −1). Sub-tasks can\'t have child issues.');
     $this->patchJson('/api/v1/issues/WEB-2', ['type' => 'epic', 'version' => 1])->assertUnprocessable()
-        ->assertJsonPath('errors.type.0', 'WEB-2 has sub-tasks, so it cannot become an Epic.');
+        ->assertJsonPath('errors.type.0', 'WEB-2 has child issues at level −1, so it must stay at level 0.');
 });
 
 test('9-R6 (PR 89 review): a Sub-task needs a parent on create, on clearing the parent and on a retype', function () {

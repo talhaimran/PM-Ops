@@ -18,7 +18,10 @@ export default function Show({ issue, project, activity, options, can }: IssueVi
         const timer = setInterval(() => router.reload({ only: ['issue'] }), LINK_REFRESH_MS);
         return () => clearInterval(timer);
     }, []);
-    const crumbs = [issue.epic, issue.parent].filter((l): l is IssueLink => !!l).map((l) => ({ label: l.key, href: issueUrl(l.key) }));
+    // A sub-task's epic is two up; a story's epic is its parent, so it shows once.
+    const crumbs = [issue.epic, issue.parent]
+        .filter((l, i, all): l is IssueLink => !!l && all.findIndex((o) => o?.key === l.key) === i)
+        .map((l) => ({ label: l.key, href: issueUrl(l.key) }));
 
     return (
         <AuthenticatedLayout project={project} header={<ProjectHeader project={project} crumbs={[...crumbs, { label: issue.key, href: issueUrl(issue.key) }]} />}>

@@ -18,8 +18,13 @@ class IssueResource extends JsonResource
     public function toArray(Request $request): array
     {
         $projectKey = $this->project->key;
-        $link = fn (?Issue $i) => $i ? ['key' => "{$projectKey}-{$i->number}", 'title' => $i->title] : null;
+        // This project's key for its own issues; only a parent or child elsewhere (an Initiative's) needs its project loaded.
+        $link = fn (?Issue $i) => $i ? ['key' => ($i->project_id === $this->project_id ? $projectKey : $i->project->key)."-{$i->number}", 'title' => $i->title] : null;
         $child = fn (Issue $i) => [...$link($i), 'type' => $i->issueType->name, 'status' => $i->status->name, 'category' => $i->status->category->value, 'status_color' => $i->status->color];
+        // 9-R7: an Initiative may sit in another project; it is shown only to a reader who can see that project (Review Focus 1).
+        // shortcut: one query per issue whose parent is in another project; Task 3's tree service batches it.
+        $parent = $this->parent && ($this->parent->project_id === $this->project_id || ($reader = auth()->user())
+            && $reader->accessibleProjects()->whereKey($this->parent->project_id)->exists()) ? $this->parent : null;
 
         // Nested collections are resolved to plain arrays: Inertia would wrap nested resources in {data: …}.
         return $this->selected([
@@ -49,8 +54,9 @@ class IssueResource extends JsonResource
             'story_points' => $this->story_points,
             'due_date' => $this->due_date?->format('Y-m-d'),
             'start_date' => $this->start_date?->format('Y-m-d'),
-            'epic' => $link($this->epic),
-            'parent' => $link($this->parent),
+            // 9-D2: the nearest epic above, in this project.
+            'epic' => $link($this->resource->nearestEpic()),
+            'parent' => $link($parent),
             'sprint' => $this->sprint ? ['id' => $this->sprint->id, 'name' => $this->sprint->name, 'state' => $this->sprint->state->value] : null,
             // Spec 7.5: an unresolved blocker the viewer can see; set on lists (Issue::withBlocked) and the single issue.
             'blocked' => $this->when(array_key_exists('blocked', $this->resource->getAttributes()), fn () => (bool) $this->resource->getAttributes()['blocked']),
@@ -70,8 +76,9 @@ class IssueResource extends JsonResource
             // 7-R19: the PR badge's state on lists (Issue::withPr); the full links only on the single issue (IssueService::loadFull).
             'pr' => $this->when(array_key_exists('pr', $this->resource->getAttributes()), fn () => $this->resource->getAttributes()['pr']),
             'dev_links' => $this->when($this->resource->devLinks !== null, fn () => $this->resource->devLinks),
-            'subtasks' => $this->whenLoaded('subtasks', fn () => $this->subtasks->map($child)->all()),
-            'epic_issues' => $this->whenLoaded('epicIssues', fn () => $this->epicIssues->map($child)->all()),
+            // 9-D2: both old names are the children the reader can see (IssueService::loadFull).
+            'subtasks' => $this->whenLoaded('children', fn () => $this->children->map($child)->all()),
+            'epic_issues' => $this->whenLoaded('children', fn () => $this->children->map($child)->all()),
             'comments' => $this->whenLoaded('comments', fn () => CommentResource::collection($this->comments)->resolve()),
             // Spec 7.8 (6-R15): non-deleted files, oldest first; only on the single issue (IssueService::loadFull).
             'attachments' => $this->whenLoaded('attachments', fn () => AttachmentResource::collection($this->attachments)->resolve()),

@@ -113,7 +113,7 @@ test('every field maps through the shared input shape; all good imports N issues
 
     csvImport($this)->assertSessionHasNoErrors()->assertRedirect(w('/projects/WEB/issues'));
 
-    $issues = Issue::where('number', '>', 2)->with(['status', 'assignee', 'group', 'labels', 'epic', 'parent'])->orderBy('rank')->get();
+    $issues = Issue::where('number', '>', 2)->with(['status', 'assignee', 'group', 'labels', 'parent'])->orderBy('rank')->get();
     expect($issues->pluck('title')->all())->toBe(['Login fails', 'Sub of story', 'Plain'])
         ->and($issues->pluck('reporter_id')->unique()->all())->toBe([$this->sam->id]);
     $first = $issues[0];
@@ -127,7 +127,8 @@ test('every field maps through the shared input shape; all good imports N issues
         ->and($first->story_points)->toBe(3)
         ->and($first->due_date->toDateString())->toBe('2026-12-20')
         ->and($first->start_date->toDateString())->toBe('2026-12-10')
-        ->and($first->epic->number)->toBe(1)
+        // 9-D2: the Epic column is read as Parent.
+        ->and($first->parent->number)->toBe(1)
         ->and($issues[1]->parent->number)->toBe(2)
         ->and($issues[1]->status->name)->toBe('To Do')
         ->and($issues[1]->issueType->name)->toBe('Sub-task')
@@ -178,11 +179,11 @@ test('each bad row is listed with its spreadsheet row number (header = row 1) an
     expect(Issue::count())->toBe(2)->and(AuditLog::where('action', 'issues.imported')->count())->toBe(0);
 });
 
-test('an unknown epic key is a row error, the same message create_issue gives', function () {
+test('an unknown epic key is a row error, the same message create_issue gives (9-R7)', function () {
     csvUpload($this, csvRows([['A', '', '', '', '', '', '', '', '', '', '', 'WEB-99', '']]));
     csvPreview($this);
 
-    expect(session('import_preview')['errors'])->toBe([['row' => 2, 'message' => 'Issue "WEB-99" was not found in WEB. Links must point to an issue in the same project (e.g. WEB-1).']]);
+    expect(session('import_preview')['errors'])->toBe([['row' => 2, 'message' => 'Issue "WEB-99" was not found.']]);
 });
 
 test('row numbers count the header and blank lines, and a multi-line cell is one row', function () {

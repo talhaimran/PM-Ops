@@ -98,8 +98,9 @@ class BulkEditService
         $check = $this->checker($user, $changes);
 
         if (! empty($changes['delete'])) {
-            // Sub-tasks first, so each gets its own delete (and restore) rather than going with its parent.
-            usort($items, fn ($a, $b) => (int) ! ($found[strtoupper($a['key'])]->parent_id ?? null) <=> (int) ! ($found[strtoupper($b['key'])]->parent_id ?? null));
+            // Level −1 issues first, so each gets its own delete (and restore) rather than going with its parent (9-R9).
+            $level = fn (array $item) => ($found[strtoupper($item['key'])] ?? null)?->issueType->level ?? 0;
+            usort($items, fn ($a, $b) => (int) ($level($a) >= 0) <=> (int) ($level($b) >= 0));
         }
         if (! $confirm && isset($changes['status'])) {
             // Only issues still at their previewed version: a stale one is skipped below, not named.
