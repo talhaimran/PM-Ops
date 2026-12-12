@@ -80,7 +80,6 @@ class UndoService
     public function forUpdate(Issue $issue, array $fields, User $viewer): array
     {
         $issue->loadMissing(IssueService::DISPLAY);
-        $key = fn (?Issue $linked) => $linked ? "{$issue->project->key}-{$linked->number}" : null;
 
         $current = [
             'title' => $issue->title,
@@ -98,8 +97,8 @@ class UndoService
             'story_points' => $issue->story_points,
             'start_date' => $issue->start_date?->format('Y-m-d'),
             'due_date' => $issue->due_date?->format('Y-m-d'),
-            'epic' => $key($issue->epic),
-            'parent' => $key($issue->parent),
+            // 9-R14: the parent by key (an Initiative may be in another project); `epic` is never sent back.
+            'parent' => $issue->parent?->key,
             'sprint' => $issue->sprint?->name,
         ];
 

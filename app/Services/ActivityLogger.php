@@ -98,7 +98,8 @@ class ActivityLogger
     }
 
     /**
-     * 2-D2: drop each `duplicate_of` and `shifted_by` change naming an issue $viewer can't see, in place, with one query for all $rows.
+     * 2-D2: drop each `duplicate_of`, `shifted_by` and `parent` change naming an issue $viewer can't see (an Initiative may sit in
+     * another project, 9-R7), in place, with one query for all $rows.
      * Redacted rather than hidden: the same row holds the status, resolution or date changes, which the reader may see.
      * Keys are matched as stored, so one whose project was renamed since is dropped too.
      *
@@ -106,10 +107,11 @@ class ActivityLogger
      */
     public static function hideUnseenOriginals(iterable $rows, User $viewer): void
     {
-        $named = collect($rows)->flatMap(fn (Activity $a) => collect(['duplicate_of', 'shifted_by'])->filter(fn ($f) => isset($a->changes[$f]['to']))->map(fn ($f) => [$a, $f]));
-        $seen = Issue::visibleKeys($viewer, $named->map(fn ($n) => $n[0]->changes[$n[1]]['to']));
-        foreach ($named as [$a, $field]) {
-            if (! $seen->contains(strtoupper((string) $a->changes[$field]['to']))) {
+        $named = collect($rows)->flatMap(fn (Activity $a) => collect(['duplicate_of', 'shifted_by', 'parent'])
+            ->crossJoin(['from', 'to'])->filter(fn ($f) => isset($a->changes[$f[0]][$f[1]]))->map(fn ($f) => [$a, ...$f]));
+        $seen = Issue::visibleKeys($viewer, $named->map(fn ($n) => $n[0]->changes[$n[1]][$n[2]]));
+        foreach ($named as [$a, $field, $side]) {
+            if (isset($a->changes[$field][$side]) && ! $seen->contains(strtoupper((string) $a->changes[$field][$side]))) {
                 $a->changes = Arr::except($a->changes, $field);
             }
         }

@@ -35,7 +35,7 @@ use Throwable;
 class IssueService
 {
     /** Relations needed to render an issue (IssueResource) and its activity diff. */
-    public const DISPLAY = ['project', 'status', 'assignee', 'group', 'reporter', 'epic', 'parent', 'labels', 'sprint', 'fixVersions', 'affectsVersions', 'issueType'];
+    public const DISPLAY = ['project', 'status', 'assignee', 'group', 'reporter', 'parent.project', 'parent.parent', 'labels', 'sprint', 'fixVersions', 'affectsVersions', 'issueType'];
 
     public function __construct(
         private ProjectService $projects,
@@ -56,7 +56,7 @@ class IssueService
 
     /**
      * Create an issue. $data uses the shared input shape: status = status name, assignee = email,
-     * labels = names, epic/parent = issue keys.
+     * labels = names, parent = an issue key (`epic` too, for a level 1 key: 9-D2).
      */
     public function create(Project $project, User $actor, array $data, ?Issue $clonedFrom = null, int $attached = 0): Issue
     {
@@ -64,7 +64,7 @@ class IssueService
             // The project row first (as moves and column changes do), so the status read below can't race a column delete.
             Project::whereKey($project->id)->lockForUpdate()->first();
             // A clone copies what the original has, so an archived version is kept as it is on an Undo.
-            [$attributes, $labelIds, $status, $versionIds] = $this->resolveInput($project, $data, null, restoring: (bool) $clonedFrom);
+            [$attributes, $labelIds, $status, $versionIds] = $this->resolveInput($project, $actor, $data, null, restoring: (bool) $clonedFrom);
             $this->checkDates($attributes, null);
 
             // A-L6: an agent can't skip the approval by creating the issue in Done, even when Done is the default (first) status.
@@ -111,13 +111,13 @@ class IssueService
 
     /**
      * Spec 7.9 (2-R7): a copy of $issue in its project: title, description, type, labels and story points, in the first To Do
-     * status, unassigned, with no sprint, epic or dates, linked "copy clones original". $subtasks clones each sub-task under
-     * it by the same rules; $links copies the blocks, precedes and relates to links whose other end $actor can see (2-D2),
+     * status, unassigned, with no sprint, parent or dates, linked "copy clones original". $subtasks clones its direct children
+     * in the same project under it by the same rules (9-R14); $links copies the blocks, precedes and relates to links whose other end $actor can see (2-D2),
      * through LinkService::link so its checks and activity apply. $attachments copies the live files of the issue (and of each
      * cloned sub-task) as new files and rows (6-R16). All in one transaction: a failure leaves nothing behind (the copied
      * files are deleted).
-     * shortcut: a sub-task's own links and sub-tasks are not copied; add them when asked. A sub-task cloned alone stays
-     * under its parent (9-R14).
+     * shortcut: a child's own links and children are not copied; add them when asked. A level −1 issue cloned alone stays
+     * under its parent (9-R14): it needs one.
      */
     public function clone(Issue $issue, User $actor, bool $subtasks = false, bool $links = false, bool $attachments = false): Issue
     {
@@ -131,7 +131,8 @@ class IssueService
             'attachments' => "{$issue->key} has {$count} attachments; a clone copies at most {$limit}. Clone it without attachments.",
             default => "{$issue->key} has {$count} links to copy; a clone copies at most {$limit}. Clone it without links.",
         }]);
-        if ($subtasks && ($count = Issue::where('parent_id', $issue->id)->count()) > $limit) {
+        $children = fn () => Issue::where('parent_id', $issue->id)->where('project_id', $issue->project_id);
+        if ($subtasks && ($count = $children()->count()) > $limit) {
             throw $tooMany('subtasks', $count);
         }
         if ($links && ($count = $this->copyableLinks($issue, $actor)->count()) > $limit) {
@@ -140,7 +141,7 @@ class IssueService
 
         // Files first, outside every lock (6-R16): new uuid paths next to the originals; the transaction below adds the rows.
         $files = [];
-        $sources = fn () => $subtasks ? Issue::where('parent_id', $issue->id)->orderBy('number')->limit($limit + 1)->pluck('id')->prepend($issue->id) : collect([$issue->id]);
+        $sources = fn () => $subtasks ? $children()->orderBy('number')->limit($limit + 1)->pluck('id')->prepend($issue->id) : collect([$issue->id]);
         if ($attachments) {
             if (($count = Attachment::whereIn('issue_id', $sources())->count()) > $limit) {
                 throw $tooMany('attachments', $count);
@@ -148,9 +149,9 @@ class IssueService
             $files = $this->attachments->copyFiles(Attachment::whereIn('issue_id', $sources())->orderBy('id')->limit($limit + 1)->get());
         }
 
-        $run = fn () => DB::transaction(function () use ($issue, $actor, $subtasks, $links, $attachments, $limit, $tooMany, $files) {
-            // Own copy of each sub-task's labels, loaded once.
-            $subs = $subtasks ? Issue::where('parent_id', $issue->id)->with(['labels', 'fixVersions', 'affectsVersions'])->orderBy('number')->limit($limit + 1)->get() : collect();
+        $run = fn () => DB::transaction(function () use ($issue, $actor, $subtasks, $links, $attachments, $limit, $tooMany, $files, $children) {
+            // Own copy of each child's labels, loaded once.
+            $subs = $subtasks ? $children()->with(['labels', 'fixVersions', 'affectsVersions'])->orderBy('number')->limit($limit + 1)->get() : collect();
             $copies = $links ? $this->copyableLinks($issue, $actor)->with(['source.project', 'target.project'])->orderBy('id')->limit($limit + 1)->get() : collect();
             foreach (['subtasks' => $subs, 'links' => $copies] as $option => $rows) {
                 if ($rows->count() > $limit) {
@@ -263,15 +264,18 @@ class IssueService
     {
         $due = fn (Issue $current) => array_key_exists('due_date', $data) ? $data['due_date'] : $current->due_date?->format('Y-m-d');
         $reach = $may ? $this->links->shiftable($issue, $actor, $due($issue)) : [];
+        // 9-R8: the new parent, found before the transaction so it is locked with this issue in id order.
+        $parentId = $this->namedParentId($actor, $data);
 
-        return DB::transaction(function () use ($issue, $actor, $data, $action, $reach, $may, $due) {
+        return DB::transaction(function () use ($issue, $actor, $data, $action, $reach, $may, $due, $parentId) {
             // The project row first (as moves and column changes do), so the status read can't race a column delete.
-            $projects = [...(isset($data['status']) || isset($data['resolution']) || array_key_exists('fix_versions', $data) || array_key_exists('affects_versions', $data) ? [$issue->project_id] : []), ...array_values($reach)];
+            $reparent = array_key_exists('parent', $data) || array_key_exists('epic', $data);
+            $projects = [...(isset($data['status']) || isset($data['resolution']) || array_key_exists('fix_versions', $data) || array_key_exists('affects_versions', $data) || $reparent ? [$issue->project_id] : []), ...array_values($reach)];
             if ($projects) {
                 Project::whereIn('id', array_unique($projects))->orderBy('id')->lockForUpdate()->get();
             }
-            if ($reach) {
-                Issue::withTrashed()->whereIn('id', [$issue->id, ...array_keys($reach)])->orderBy('id')->lockForUpdate()->get(['id']);
+            if ($reach || $parentId) {
+                Issue::withTrashed()->whereIn('id', [$issue->id, ...array_keys($reach), ...($parentId ? [$parentId] : [])])->orderBy('id')->lockForUpdate()->get(['id']);
             }
             // Then the issue row, and the issue as it is now: a copy loaded earlier may be stale, and the version check
             // and the bump below can't interleave with another save (Review Focus 3).
@@ -293,7 +297,7 @@ class IssueService
             $before = $this->snapshot($issue);
             [$fromStatus, $fromSprint] = [$issue->status, $issue->sprint];
             $wasDone = $issue->status->isDone();
-            [$attributes, $labelIds, $status, $versionIds] = $this->resolveInput($issue->project, $data, $issue, restoring: $action === 'undid');
+            [$attributes, $labelIds, $status, $versionIds] = $this->resolveInput($issue->project, $actor, $data, $issue, restoring: $action === 'undid');
             [$resolution, $original] = $this->resolution($issue->project, $issue, $status, $data, $actor);
             $this->checkDates($attributes, $issue);
             if ($action === 'updated' && $status && empty($data['confirm']) && $warnings = $this->links->warnings($issue, $status, $actor)) {
@@ -440,9 +444,9 @@ class IssueService
     }
 
     /** create()'s input checks for $data, writing nothing: what the CSV import preview runs on each row (5-R17). */
-    public function check(Project $project, array $data): void
+    public function check(Project $project, User $actor, array $data): void
     {
-        [$attributes] = $this->resolveInput($project, $data, null);
+        [$attributes] = $this->resolveInput($project, $actor, $data, null);
         $this->checkDates($attributes, null);
     }
 
@@ -468,11 +472,14 @@ class IssueService
             return $issue;
         });
 
-        return DB::transaction(function () use ($actor, $items, $issues) {
+        // 9-R8: the parents named join the up-front lock below.
+        $parents = $items->map(fn ($data) => $this->namedParentId($actor, $data))->filter();
+
+        return DB::transaction(function () use ($actor, $items, $issues, $parents) {
             // Every project row first, in id order, before any issue row: the order move and approve use, so no deadlock.
             Project::whereIn('id', $issues->pluck('project_id')->unique())->orderBy('id')->lockForUpdate()->get();
-            // Then every issue row, in id order, so all stale items are found before anything changes (1-R11).
-            $versions = Issue::whereIn('id', $issues->pluck('id'))->orderBy('id')->lockForUpdate()->pluck('version', 'id');
+            // Then every issue row and every parent named, in id order, so all stale items are found before anything changes (1-R11, 9-R8).
+            $versions = Issue::whereIn('id', $issues->pluck('id')->merge($parents)->unique()->sort()->values())->orderBy('id')->lockForUpdate()->pluck('version', 'id');
             // Deleted meanwhile: the same not-found error as if it had been gone before the call.
             $issues->reject(fn ($issue) => $versions->has($issue->id))->each(fn ($issue, $i) => $this->forItem("updates.{$i}", fn () => $this->resolve($actor, $items[$i]['key']), as: 'key'));
             $stale = $issues->filter(fn ($issue, $i) => isset($items[$i]['version']) && (int) $items[$i]['version'] !== $versions[$issue->id]);
@@ -515,8 +522,8 @@ class IssueService
     }
 
     /**
-     * Soft delete: the issue and its sub-tasks disappear everywhere but keep their rows, keys and history
-     * until issues:purge removes them. Issues in a deleted epic keep their link; the epic just isn't shown.
+     * Soft delete: the issue and its level −1 children disappear everywhere but keep their rows, keys and history
+     * until issues:purge removes them. Other children keep their parent_id; the deleted parent just isn't shown (9-R9).
      */
     public function delete(Issue $issue, User $actor): Activity
     {
@@ -524,7 +531,7 @@ class IssueService
             // One timestamp for the issue and its sub-tasks, so restore() can tell them from sub-tasks deleted earlier.
             // shortcut: second precision, so a sub-task deleted in the same second as its parent is restored with it.
             $at = now()->startOfSecond();
-            Issue::where(fn ($q) => $q->whereKey($issue->id)->orWhere('parent_id', $issue->id))->update(['deleted_at' => $at]);
+            Issue::where(fn ($q) => $q->whereKey($issue->id)->orWhere(fn ($q) => $q->where('parent_id', $issue->id)->subtaskLevel()))->update(['deleted_at' => $at]);
             $issue->setAttribute('deleted_at', $at)->syncOriginal();
 
             return $this->activity->log($issue, $actor, 'deleted');
@@ -535,7 +542,8 @@ class IssueService
     public function restore(Issue $issue, User $actor): Issue
     {
         $issue->loadMissing('project');
-        $parent = $issue->parent_id ? Issue::onlyTrashed()->find($issue->parent_id) : null;
+        // Only a level −1 issue needs its parent back first; others come back on their own (9-R9).
+        $parent = $issue->parent_id && $issue->issueType->level < 0 ? Issue::onlyTrashed()->find($issue->parent_id) : null;
 
         if ($parent) {
             throw ValidationException::withMessages([
@@ -545,7 +553,7 @@ class IssueService
 
         return DB::transaction(function () use ($issue, $actor) {
             Issue::onlyTrashed()
-                ->where(fn ($q) => $q->whereKey($issue->id)->orWhere('parent_id', $issue->id))
+                ->where(fn ($q) => $q->whereKey($issue->id)->orWhere(fn ($q) => $q->where('parent_id', $issue->id)->subtaskLevel()))
                 ->where('deleted_at', $issue->deleted_at)
                 ->restore();
             $issue->setAttribute('deleted_at', null)->syncOriginal();
@@ -563,8 +571,8 @@ class IssueService
     public function deleted(Project $project): array
     {
         return $project->issues()->onlyTrashed()
-            // Sub-tasks deleted with their parent come back with it, so only the parent is listed.
-            ->where(fn ($q) => $q->whereNull('parent_id')->orWhereHas('parent'))
+            // Level −1 issues deleted with their parent come back with it, so only the parent is listed.
+            ->where(fn ($q) => $q->whereNull('parent_id')->orWhereHas('parent')->orWhereNot(fn ($q) => $q->subtaskLevel()))
             ->with(['activities' => fn ($q) => $q->where('action', 'deleted')->with('user')->latest('id')])
             ->latest('deleted_at')
             ->limit(200)
@@ -630,8 +638,8 @@ class IssueService
         $issue->devLinks = DevLink::forIssue($issue);
 
         return $issue->load([
-            'subtasks' => fn ($q) => $q->with('status')->orderBy('number'),
-            'epicIssues' => fn ($q) => $q->with('status')->orderBy('number')->limit(100),
+            // Only children the viewer can see: an Initiative's may live in other projects (Review Focus 1).
+            'children' => fn ($q) => $q->visibleTo($viewer)->with(['status', 'project'])->orderBy('number')->limit(100),
             'comments' => fn ($q) => $q->with(['author', 'agent.owner', 'reactions.user', 'reactions.agent.owner'])->oldest()->limit(100),
             // shortcut: unbounded (a cap would hide files from agents, who have no attachment list to page); cap with paging if issues collect hundreds.
             'attachments' => fn ($q) => $q->with(['user', 'agent.owner'])->orderBy('id'),
@@ -733,7 +741,7 @@ class IssueService
      *
      * @return array{0: array<string, mixed>, 1: ?list<int>, 2: ?Status, 3: array<string, list<int>>} the status when `status` was given; the version ids by relation (fixVersions, affectsVersions) for the keys given
      */
-    private function resolveInput(Project $project, array $data, ?Issue $issue, bool $restoring = false): array
+    private function resolveInput(Project $project, User $actor, array $data, ?Issue $issue, bool $restoring = false): array
     {
         $attributes = collect($data)->only(['title', 'description', 'story_points', 'due_date', 'start_date'])->all();
         $labelIds = $status = null;
@@ -766,13 +774,8 @@ class IssueService
             }
         }
 
-        $epic = $parent = null;
-        if (array_key_exists('epic', $data)) {
-            $epic = $data['epic'] === null ? null : $this->resolveLinked($project, $data['epic'], 'epic');
-            $attributes['epic_id'] = $epic?->id;
-        }
-        if (array_key_exists('parent', $data)) {
-            $parent = $data['parent'] === null ? null : $this->resolveLinked($project, $data['parent'], 'parent');
+        [$sent, $parent, $field] = $this->parentInput($actor, $data);
+        if ($sent) {
             $attributes['parent_id'] = $parent?->id;
         }
 
@@ -781,8 +784,8 @@ class IssueService
         if ($type) {
             $attributes['issue_type_id'] = $type->id;
         }
-        if (array_intersect(['type', 'epic', 'parent'], array_keys($data))) {
-            $this->validateLinks($project, $issue, $type ?? $issue->issueType, $attributes, $epic, $parent);
+        if (! $issue || $sent || isset($data['type'])) {
+            $this->validateParent($issue, $type ?? $issue->issueType, $parent, $project, $sent, $field);
         }
 
         return [$attributes, $labelIds, $status, $versionIds];
@@ -878,57 +881,105 @@ class IssueService
     }
 
     /**
-     * The epic and parent rules by level (Task 1 of step 9; the full level rule replaces it): an epic link joins a level 0
-     * issue to a level 1 one, a parent joins a level −1 issue to a level 0 one.
+     * 9-R7, 9-D2: [sent, parent] from `parent`, or `epic` naming a level 1 issue. The parent is found among what $actor can
+     * see in this workspace, so a hidden key reads like an unknown one. Its row is read again with a lock (9-R8): a retype
+     * committed after this transaction's snapshot is seen, and none can commit until this one does.
+     * shortcut: the type row itself is a plain read, so a type created or re-levelled after the snapshot and given to the
+     * parent within that window is missed; read it with the row if type settings ever change levels often.
+     *
+     * @return array{0: bool, 1: ?Issue, 2: string} the key the input used
      */
-    private function validateLinks(Project $project, ?Issue $issue, IssueType $type, array $attributes, ?Issue $epic, ?Issue $parent): void
+    private function parentInput(User $actor, array $data): array
     {
-        $epic ??= array_key_exists('epic_id', $attributes) ? null : $issue?->epic;
-        $parent ??= array_key_exists('parent_id', $attributes) ? null : $issue?->parent;
+        $field = array_key_exists('epic', $data) ? 'epic' : 'parent';
+        if (! array_key_exists($field, $data)) {
+            return [false, null, $field];
+        }
+        if ($field === 'epic' && array_key_exists('parent', $data)) {
+            throw ValidationException::withMessages(['epic' => 'Send parent only.']);
+        }
+        if ($data[$field] === null) {
+            return [true, null, $field];
+        }
+        try {
+            $parent = $this->resolve($actor, (string) $data[$field]);
+        } catch (ValidationException) {
+            throw ValidationException::withMessages([$field => "Issue \"{$data[$field]}\" was not found."]);
+        }
+        $parent->issue_type_id = Issue::whereKey($parent->id)->lockForUpdate()->value('issue_type_id');
+        $parent->load('issueType');
+        if ($field === 'epic' && $parent->issueType->level !== 1) {
+            throw ValidationException::withMessages(['epic' => "{$parent->key} is ".self::a($parent->issueType->name).', not an epic.']);
+        }
+
+        return [true, $parent, $field];
+    }
+
+    /** 9-R8: the id of the parent $data names, for an up-front lock; null when none or not found (resolveInput then refuses). */
+    private function namedParentId(User $actor, array $data): ?int
+    {
+        $key = $data['parent'] ?? $data['epic'] ?? null;
+        try {
+            return is_string($key) ? $this->resolve($actor, $key)->id : null;
+        } catch (ValidationException) {
+            return null;
+        }
+    }
+
+    /**
+     * 9-R6, 9-R7: the one level rule. A parent sits exactly one level up, in the same project unless it is at level 2 or
+     * above; level −1 needs one. A retype keeps the parent and every child fitting, read with locks (9-R8). $sent: the input
+     * named the parent (or null) under $field (`epic` for the alias); otherwise $issue keeps its own. Checked on create, on a retype or when the parent is sent,
+     * so an old orphan stays editable.
+     */
+    private function validateParent(?Issue $issue, IssueType $type, ?Issue $parent, Project $project, bool $sent, string $field = 'parent'): void
+    {
         $retyped = $issue && $type->level !== $issue->issueType->level;
-        $key = fn (Issue $i) => "{$project->key}-{$i->number}";
-        $a = fn (string $name) => (preg_match('/^[aeiou]/i', $name) ? 'an ' : 'a ').$name;
+        if ($issue && ! $sent) {
+            // The parent it keeps, deleted or not (restoring it brings the link back).
+            $parent = $retyped && $issue->parent_id ? Issue::withTrashed()->with('project')->whereKey($issue->parent_id)->lockForUpdate()->first() : null;
+        }
         $fail = fn (string $field, string $message) => throw ValidationException::withMessages([$field => $message]);
+        $names = fn (int $level) => $project->workspace->issueTypes()->level($level)->orderBy('id')->pluck('name');
 
-        // An epic kept from before is checked again only when the type moves to another level.
-        if ($epic && (! $issue || $retyped || array_key_exists('epic_id', $attributes))) {
-            if ($type->level !== 0) {
-                $fail('epic', Str::plural($type->name).' cannot belong to an epic.');
-            }
-            if ($epic->issueType->level !== 1) {
-                $fail('epic', "{$key($epic)} is {$a($epic->issueType->name)}, not an epic. Use the parent field to make a sub-task.");
-            }
+        // Soft-deleted children count too: a restore brings them back under it.
+        if ($retyped && $child = $issue->children()->withTrashed()->lockForUpdate()->first()) {
+            $fail('type', "{$issue->key} has child issues at level ".self::level($child->issueType->level).', so it must stay at level '.self::level($child->issueType->level + 1).'.');
         }
 
-        if ($parent) {
+        if ($parent && $sent) {
             if ($issue && $parent->is($issue)) {
-                $fail('parent', 'An issue cannot be its own parent.');
+                $fail($field, 'An issue cannot be its own parent.');
             }
+            if ($parent->project_id !== $project->id && $parent->issueType->level < 2) {
+                $fail($field, "{$parent->key} is in another project. Only Initiatives can be parents across projects.");
+            }
+        }
+        if ($parent && $parent->issueType->level !== $type->level + 1) {
+            $is = "{$parent->key} is ".self::a($parent->issueType->name).' (level '.self::level($parent->issueType->level).')';
             match (true) {
-                $parent->issueType->level === 1 => $fail('parent', "{$key($parent)} is {$a($parent->issueType->name)}. Use the epic field to link to an epic."),
-                $parent->issueType->level < 0 => $fail('parent', "{$key($parent)} is already a sub-task; sub-tasks are only one level deep."),
-                $parent->issueType->level > 1 => $fail('parent', "{$key($parent)} is {$a($parent->issueType->name)}, so it can't have sub-tasks."),
-                default => null,
+                ! $sent => $fail($field, "{$issue->key} is under {$parent->key} (".self::a($parent->issueType->name).', level '.self::level($parent->issueType->level)
+                    .'), so its type must be at level '.self::level($parent->issueType->level - 1).': '.$names($parent->issueType->level - 1)->implode(', ').'. Send parent with the type to move it.'),
+                ($above = $names($type->level + 1))->isEmpty() => $fail($field, Str::plural($type->name)." can't have a parent."),
+                $names($parent->issueType->level - 1)->isEmpty() => $fail($field, "{$is}. ".Str::plural($parent->issueType->name)." can't have child issues."),
+                default => $fail($field, "{$is}. ".ucfirst(self::a($type->name))."'s parent must be at level ".self::level($type->level + 1).': '.$above->implode(', ').'.'),
             };
-            if ($type->level !== -1) {
-                $fail('parent', Str::plural($type->name).' cannot be sub-tasks. Use the type '.$this->types->defaultFor($project->workspace, 0)->name.'.');
-            }
-            if ($issue?->subtasks()->exists()) {
-                $fail('parent', "{$key($issue)} has sub-tasks, so it cannot become a sub-task.");
-            }
         }
+        if ($type->level < 0 && ! $parent && (! $issue || $retyped || $sent)) {
+            $fail($field, Str::plural($type->name).' need a parent. Send parent, or pick another type.');
+        }
+    }
 
-        // 9-R6: level −1 needs a parent; checked when created, retyped or the parent is sent, so an old orphan stays editable.
-        if ($type->level === -1 && ! $parent && (! $issue || $retyped || array_key_exists('parent_id', $attributes))) {
-            $fail('parent', Str::plural($type->name).' need a parent. Send parent, or pick another type.');
-        }
+    /** "a Story", "an Epic". */
+    private static function a(string $name): string
+    {
+        return (preg_match('/^[aeiou]/i', $name) ? 'an ' : 'a ').$name;
+    }
 
-        if ($retyped && $type->level !== 0 && $issue->subtasks()->exists()) {
-            $fail('type', "{$key($issue)} has sub-tasks, so it cannot become {$a($type->name)}.");
-        }
-        if ($retyped && $issue->issueType->level === 1 && $issue->epicIssues()->exists()) {
-            $fail('type', "{$key($issue)} has issues linked to it as an epic; unlink them before changing its type.");
-        }
+    /** A level as people read it: −1, not -1. */
+    private static function level(int $level): string
+    {
+        return str_replace('-', '−', (string) $level);
     }
 
     private function resolveOpenSprintId(Project $project, string $ref): int
@@ -1019,26 +1070,9 @@ class IssueService
         return collect($names)->map(fn ($n) => $byName[Str::lower(trim($n))]->id)->unique()->values()->all();
     }
 
-    private function resolveLinked(Project $project, string $key, string $field): Issue
-    {
-        $prefix = $project->key.'-';
-        $number = Str::startsWith(Str::upper(trim($key)), $prefix) ? Str::after(Str::upper(trim($key)), $prefix) : null;
-        $linked = ctype_digit((string) $number) ? $project->issues()->where('number', $number)->first() : null;
-
-        if (! $linked) {
-            throw ValidationException::withMessages([
-                $field => "Issue \"{$key}\" was not found in {$project->key}. Links must point to an issue in the same project (e.g. {$prefix}1).",
-            ]);
-        }
-
-        return $linked;
-    }
-
     /** Human-readable values used for activity diffs; update() shortens the description when it logs one. */
     private function snapshot(Issue $issue): array
     {
-        $key = fn (?Issue $i) => $i ? "{$issue->project->key}-{$i->number}" : null;
-
         return [
             'title' => $issue->title,
             'description' => $issue->description,
@@ -1054,8 +1088,7 @@ class IssueService
             'story_points' => $issue->story_points,
             'due_date' => $issue->due_date?->format('Y-m-d'),
             'start_date' => $issue->start_date?->format('Y-m-d'),
-            'epic' => $key($issue->epic),
-            'parent' => $key($issue->parent),
+            'parent' => $issue->parent?->key,
             'sprint' => $issue->sprint?->name,
         ];
     }

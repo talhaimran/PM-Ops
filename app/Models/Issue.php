@@ -18,7 +18,7 @@ use Illuminate\Support\Collection;
 
 #[Fillable([
     'project_id', 'number', 'title', 'description', 'issue_type_id', 'priority', 'status_id', 'resolution', 'resolved_at',
-    'assignee_id', 'group_id', 'reporter_id', 'story_points', 'due_date', 'start_date', 'epic_id', 'parent_id', 'sprint_id', 'rank',
+    'assignee_id', 'group_id', 'reporter_id', 'story_points', 'due_date', 'start_date', 'parent_id', 'sprint_id', 'rank',
 ])]
 class Issue extends Model
 {
@@ -83,6 +83,12 @@ class Issue extends Model
         $query->whereIn('issues.issue_type_id', IssueType::where('level', '<', 1)->select('id'));
     }
 
+    /** 9-R9: level −1 issues, the only children that go with their parent on delete, restore and purge. */
+    public function scopeSubtaskLevel(Builder $query): void
+    {
+        $query->whereIn('issues.issue_type_id', IssueType::where('level', '<', 0)->select('id'));
+    }
+
     public function status(): BelongsTo
     {
         return $this->belongsTo(Status::class);
@@ -115,11 +121,6 @@ class Issue extends Model
         return $this->belongsTo(User::class, 'reporter_id');
     }
 
-    public function epic(): BelongsTo
-    {
-        return $this->belongsTo(Issue::class, 'epic_id');
-    }
-
     public function sprint(): BelongsTo
     {
         return $this->belongsTo(Sprint::class);
@@ -130,14 +131,22 @@ class Issue extends Model
         return $this->belongsTo(Issue::class, 'parent_id');
     }
 
-    public function subtasks(): HasMany
+    /** Spec 7.1: the issues one level down whose parent this is (any project: an Initiative's epics may live elsewhere). */
+    public function children(): HasMany
     {
         return $this->hasMany(Issue::class, 'parent_id');
     }
 
-    public function epicIssues(): HasMany
+    /** 9-D2: the `epic` output alias, the nearest level 1 ancestor in this issue's project (load parent.parent). */
+    public function nearestEpic(): ?Issue
     {
-        return $this->hasMany(Issue::class, 'epic_id');
+        $up = $this->parent;
+        // Only a sub-task's epic is two levels up; reading parent.parent otherwise would need it loaded everywhere.
+        if ($up?->issueType->level === 0) {
+            $up = $up->parent;
+        }
+
+        return $up?->issueType->level === 1 && $up->project_id === $this->project_id ? $up : null;
     }
 
     public function labels(): BelongsToMany

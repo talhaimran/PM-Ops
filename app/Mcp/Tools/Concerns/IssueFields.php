@@ -13,7 +13,7 @@ trait IssueFields
     {
         return [
             'description' => $schema->string()->description('Markdown description. @ plus a project member\'s email mentions and notifies them; @ plus a group\'s handle (e.g. @qa) notifies each of its people who can see the issue. The response may carry `warnings` (`mention_not_member`, `mention_group_hidden`, `mention_rate_limited`).'),
-            'type' => $schema->string()->description('A type name or built-in key (task, story, bug, epic, subtask, initiative), any case; an unknown one lists the workspace\'s types. Default Task, or Sub-task with a parent.'),
+            'type' => $schema->string()->description('A type name or built-in key (task, story, bug, epic, subtask, initiative), any case; an unknown one lists the workspace\'s types. Default Task, or the first type one level below the parent (Sub-task under a Story, Task under an Epic).'),
             'priority' => $schema->string()->enum(IssuePriority::class)->description('Default medium.'),
             'status' => $schema->string()->description('Status name, e.g. "To Do", "In Progress" (a column name works when the column has one status). Case-insensitive.'),
             'resolution' => $schema->string()->enum(Resolution::class)->description('How a Done-category issue ended; only with a Done status (or on an issue already Done). Default done when moving into one. duplicate needs duplicate_of.'),
@@ -26,8 +26,8 @@ trait IssueFields
             'story_points' => $schema->integer()->min(0)->max(1000)->nullable(),
             'due_date' => $schema->string()->format('date')->nullable()->description('YYYY-MM-DD.'),
             'start_date' => $schema->string()->format('date')->nullable()->description('YYYY-MM-DD; not after due_date.'),
-            'epic' => $schema->string()->nullable()->description('Key of an epic in the same project, e.g. WEB-3; null to unlink.'),
-            'parent' => $schema->string()->nullable()->description('Key of the parent issue to make this a sub-task (one level deep); null to detach.'),
+            'parent' => $schema->string()->nullable()->description('Key of the parent issue, exactly one level up (Initiative 2 > Epic 1 > Story/Task/Bug 0 > Sub-task -1), e.g. WEB-3; null to detach. Same project, except an Initiative, which may be in another project. Sub-tasks need one.'),
+            'epic' => $schema->string()->nullable()->description('Deprecated: use parent. An epic\'s key, read as parent; not together with parent.'),
             'sprint' => $schema->string()->nullable()->description('Name (or id) of a planned or active sprint; null for the backlog.'),
         ];
     }

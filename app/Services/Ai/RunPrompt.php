@@ -53,7 +53,7 @@ class RunPrompt
         $issue = $run->issue;
         $data = [
             ...self::issue($issue, $run->user),
-            'children' => Issue::visibleTo($run->user)->where(fn ($q) => $q->where('parent_id', $issue->id)->orWhere('epic_id', $issue->id))
+            'children' => Issue::visibleTo($run->user)->where('parent_id', $issue->id)
                 ->with(['project', 'status'])->orderBy('number')->limit(self::CHILDREN)->get()
                 ->map(fn (Issue $child) => ['key' => $child->key, 'title' => $child->title, 'status' => $child->status->name])->all(),
             'field_options' => ['type' => IssueType::where('workspace_id', $issue->project->workspace_id)->orderByDesc('level')->orderBy('id')->pluck('name')->all(), 'priority' => IssuePriority::values()],
@@ -67,7 +67,7 @@ class RunPrompt
     public static function issue(Issue $issue, User $viewer): array
     {
         $issue->loadMissing(['project', 'status', 'assignee', 'labels', 'fixVersions']);
-        $parent = ($issue->parent_id ?? $issue->epic_id) ? Issue::visibleTo($viewer)->with('project')->find($issue->parent_id ?? $issue->epic_id) : null;
+        $parent = $issue->parent_id ? Issue::visibleTo($viewer)->with('project')->find($issue->parent_id) : null;
         $comments = $issue->comments()->with(['author', 'agent.owner'])->latest('id')->limit(self::COMMENTS)->get()->reverse();
 
         return [

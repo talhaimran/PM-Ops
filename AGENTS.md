@@ -39,13 +39,16 @@ Project (key WEB, name, description)
 ├── versions: name (unique, no comma), description, start/release date, status unreleased / released / archived; issues carry `fix_versions` and `affects_versions` (names)
 └── issues: WEB-1, WEB-2, … (numbers are never reused)
       title, description (Markdown)
-      type: a workspace type by name or built-in key, any case: Initiative (level 2), Epic (1), Story, Task, Bug (0), Sub-task (−1), plus any an Admin adds; output is the name ("Task"). Default Task, or Sub-task with a parent
+      type: a workspace type by name or built-in key, any case: Initiative (level 2), Epic (1), Story, Task, Bug (0), Sub-task (−1), plus any an Admin adds; output is the name ("Task"). Default Task, or the first type one level below the parent (Sub-task under a Story, Task under an Epic, Epic under an Initiative)
       priority: lowest | low | medium | high | highest
       status (a workspace status mapped to one of the project's columns) + its category: to_do | in_progress | done
       ("done" means category done, wherever its column sits), assignee (member), reporter, labels[], story_points, due_date (YYYY-MM-DD)
       group → the Team: the name (or handle) of a group on the project (`get_project` lists them), or null; changing it notifies nobody
-      epic → a level 1 issue (an Epic) in the same project; only level 0 issues have an epic
-      parent → a level 0 issue in the same project; only level −1 issues (Sub-task) have a parent
+      parent → an issue exactly one level up (Initiative 2 > Epic 1 > Story/Task/Bug 0 > Sub-task −1), in the same project,
+               except an Initiative, which may be in another project of the workspace; level −1 needs one; null detaches.
+               A key you can't see reads "Issue "OPS-3" was not found." A type change must keep the parent and any children one level apart
+      epic → deprecated alias: input `epic: KEY` is `parent: KEY` for a level 1 key only (not with `parent`); output is the
+             nearest Epic above, in the same project
       sprint → a planned or active sprint, or null = backlog
       rank (board/backlog order), comments[] (Markdown), activity[] (who changed what, via web | api | mcp)
 ```
@@ -63,12 +66,12 @@ Permissions: **Admins** manage settings, members, columns and the project itself
 | `create_project` | People only: agents get "Only people can change project settings. Do this in the web app." | key, name | description |
 | `update_project` | People only (as above) | project | name, description |
 | `delete_project` | People only (as above) | project, confirm | |
-| `create_issue` | Create an issue, sub-task (`parent`) or epic | project, title | description, type, priority, status, resolution, duplicate_of, assignee, group, labels, fix_versions, affects_versions, story_points, due_date, start_date, epic, parent, sprint |
-| `get_issue` | Issue with sub-tasks, epic issues, comments, `attachments` (`[{id, name, mime, size, by, agent, comment_id, created_at}]`, deleted ones left out), `pending_approvals`, `links` (grouped by type as read from this issue, e.g. `"is blocked by": [{key, title, status, category…}]`; only issues you can see), `blocked` and `dev_links` (`{branches, pull_requests, commits, commits_total}` from connected GitHub repos: each `{type, repo, title, state, check_status, url, updated_at}`; `commits` is the latest 10; PR `state` is `open`, `draft`, `merged` or `closed`, `check_status` `passing`, `failing`, `pending` or null); its `version` (and each comment's) is what edits send | issue | fields |
+| `create_issue` | Create an issue under a `parent` one level up (a sub-task under a story, a story under an epic, an epic under an initiative) or on its own | project, title | description, type, priority, status, resolution, duplicate_of, assignee, group, labels, fix_versions, affects_versions, story_points, due_date, start_date, epic, parent, sprint |
+| `get_issue` | Issue with its child issues you can see (`subtasks`; `epic_issues` is the same list), comments, `attachments` (`[{id, name, mime, size, by, agent, comment_id, created_at}]`, deleted ones left out), `pending_approvals`, `links` (grouped by type as read from this issue, e.g. `"is blocked by": [{key, title, status, category…}]`; only issues you can see), `blocked` and `dev_links` (`{branches, pull_requests, commits, commits_total}` from connected GitHub repos: each `{type, repo, title, state, check_status, url, updated_at}`; `commits` is the latest 10; PR `state` is `open`, `draft`, `merged` or `closed`, `check_status` `passing`, `failing`, `pending` or null); its `version` (and each comment's) is what edits send | issue | fields |
 | `update_issue` | Change only the fields you send; `null` clears. Send the `version` you read: if it changed since, nothing is saved and the error lists what changed. A Done-category status waits for a person's approval. `resolution` (and `duplicate_of`) go with a Done status, or change an issue that is already Done; Duplicate also makes a `duplicates` link. Moving into an In Progress-category status while the issue is blocked, or before an issue it follows is resolved, is refused with the reason until you resend with `confirm: true`. Moving `due_date` later can leave successors starting before it: see **Dates** below | issue, version | title, description, type, priority, status, resolution, duplicate_of, assignee, group, labels, fix_versions, affects_versions, story_points, due_date, start_date, epic, parent, sprint, reason, confirm, shift_successors |
-| `delete_issue` | Delete an issue and its sub-tasks. Soft: they disappear from every tool and response; a person can restore them in the web app for 30 days | issue, confirm | |
+| `delete_issue` | Delete an issue and its sub-tasks (level −1 children; other children stay, showing no parent while it is deleted). Soft: they disappear from every tool and response; a person can restore them in the web app for 30 days | issue, confirm | |
 | `get_issue_activity` | Change history, newest first | issue | page, per_page, cursor |
-| `clone_issue` | Clone an issue in the same project (REST `POST /api/v1/issues/{key}/clone`): copies title, description, type, labels and story points into a new To Do issue (unassigned, no sprint, epic or dates), linked `clone clones original`. `subtasks: true` clones its sub-tasks; `links: true` copies its blocks, precedes and relates to links to issues you can see. `attachments: true` copies its files (and each cloned sub-task's) as new files with the references in the description rewritten; they count toward storage (over the plan: `plan_limit`, nothing saved). Each option copies at most 100 (server setting): over that it's a 422 and nothing is saved, so clone without that option. Comments and history are never copied. Write level | issue | key, subtasks, links, attachments |
+| `clone_issue` | Clone an issue in the same project (REST `POST /api/v1/issues/{key}/clone`): copies title, description, type, labels and story points into a new To Do issue (unassigned, no sprint, parent or dates; a sub-task cloned alone stays under its parent), linked `clone clones original`. `subtasks: true` clones its direct children in the same project; `links: true` copies its blocks, precedes and relates to links to issues you can see. `attachments: true` copies its files (and each cloned sub-task's) as new files with the references in the description rewritten; they count toward storage (over the plan: `plan_limit`, nothing saved). Each option copies at most 100 (server setting): over that it's a 422 and nothing is saved, so clone without that option. Comments and history are never copied. Write level | issue | key, subtasks, links, attachments |
 | `link_issues` | Link two issues: `{"from":"WEB-12","type":"blocks","to":"WEB-15"}`. Types: blocks, precedes, relates to, duplicates, clones; reverse names (is blocked by, follows, is duplicated by, is cloned by) work too. Across projects in the workspace; blocks and precedes can't loop. Write level | from, type, to | |
 | `unlink_issues` | Remove a link; the same arguments. Write level | from, type, to | |
 | `watch_issue` | Watch an issue: it adds your owner (an agent watching counts as its owner watching). Returns `watchers_count`, `watching`, `watchers`. REST `POST /api/v1/issues/{key}/watchers`. Write level | issue | user (people only: a member's email) |
@@ -117,7 +120,7 @@ Permissions: **Admins** manage settings, members, columns and the project itself
 | `created`, `updated`, `resolved`, `due`, `start` | `{from, to}`, each `YYYY-MM-DD` or relative `today`, `-7d`, `+3d`, `-2w` (UTC days, inclusive) |
 | `overdue` | true: open and due before today |
 | `sprint` | `current` (active), `open` (planned or active), `backlog`, or a name |
-| `parent`, `epic` | issue keys |
+| `parent`, `epic` | issue keys: direct children of those you can see (`epic` is the same as `parent`) |
 | `estimate` | `{min, max}` story points |
 | `blocked`, `predecessors_open` | true/false: an unresolved blocker / predecessor you can see |
 | `blocked_by`, `linked_to` | issue keys: issues they block / linked either way, any type |
@@ -165,7 +168,7 @@ Example: `search_issues {filter: {assignee: ["me", "unassigned"], category: ["to
 
 **Done needs a person.** An agent's move into a Done-category status (from any other status, another Done one included) doesn't happen at once: it opens an approval request and answers `pending_approval` ("WEB-12 needs a person's approval to move to Done (request 41, expires …)"; REST answers 202). Asking again returns the same request. Your owner or a project admin approves or rejects it in the web app; `get_issue` lists the requests still waiting. `get_updates` (REST `GET /api/v1/me/updates`) tells you how they ended, and what happened to issues your owner watches (items with `kind` `approval.*` or `notification.*`): call it now and then and keep the last `next_cursor`. Requests expire after 7 days; then ask again. Agents can't create issues directly in a Done-category status. Project settings, columns, members and invitations are people-only.
 
-**Break down a story:** `create_issue` once per sub-task with `parent: "WEB-7"`. Don't nest deeper, since sub-tasks can't have sub-tasks. For many at once, use `bulk_create_issues`.
+**Break down a story:** `create_issue` once per sub-task with `parent: "WEB-7"` (the type defaults to Sub-task). Each level holds the one below: an epic's stories take `parent: "WEB-3"`; sub-tasks can't have children. For many at once, use `bulk_create_issues`.
 
 **Plan a sprint**
 1. `get_backlog {project: "WEB"}` to see what's unscheduled, in rank order.

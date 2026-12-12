@@ -147,7 +147,7 @@ test('a link to an issue that is gone, or a child the issue can\'t take, is a co
 
     expect(changeOf($run, 'link')->only(['status', 'message']))->toEqual(['status' => AgentRunChangeStatus::Conflict, 'message' => 'Issue WEB-2 was not found. Search the project\'s issues to find the right key.'])
         ->and(changeOf($run, 'child_issue')->status)->toBe(AgentRunChangeStatus::Applied)
-        ->and(Issue::where('epic_id', $this->issue->id)->value('title'))->toBe('Add a login test')
+        ->and(Issue::where('parent_id', $this->issue->id)->sole())->title->toBe('Add a login test')->issueType->name->toBe('Task')
         ->and(collect($result['conflicts'])->pluck('id')->all())->toBe([changeOf($run, 'link')->id]);
 });
 

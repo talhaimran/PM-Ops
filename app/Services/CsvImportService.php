@@ -36,6 +36,7 @@ class CsvImportService
         'story_points' => ['estimate', 'storypoints', 'points'],
         'due_date' => ['due', 'duedate'],
         'start_date' => ['start', 'startdate'],
+        // 9-D2: read as Parent (a level 1 key only).
         'epic' => ['epic'],
         'parent' => ['parent'],
     ];
@@ -88,11 +89,11 @@ class CsvImportService
      */
     public function preview(Project $project, User $user, array $mapping): array
     {
-        return $this->check($project, $this->upload($project, $user), $mapping);
+        return $this->check($project, $user, $this->upload($project, $user), $mapping);
     }
 
     /** preview() for an upload already read, so import() reads the cache once. */
-    private function check(Project $project, array $upload, array $mapping): array
+    private function check(Project $project, User $user, array $upload, array $mapping): array
     {
         [$headers, $rows, $numbers] = $this->parse($upload['csv'], $upload['delimiter']);
         foreach ($mapping as $field => $column) {
@@ -109,7 +110,7 @@ class CsvImportService
             $isNew = fn ($l) => ! $known->has(Str::lower($l));
             try {
                 Validator::make($item, $rules->rules(), $rules->messages())->validate();
-                $this->issues->check($project, isset($item['labels']) ? [...$item, 'labels' => array_values(array_filter($item['labels'], fn ($l) => ! $isNew($l)))] : $item);
+                $this->issues->check($project, $user, isset($item['labels']) ? [...$item, 'labels' => array_values(array_filter($item['labels'], fn ($l) => ! $isNew($l)))] : $item);
                 foreach (array_filter($item['labels'] ?? [], $isNew) as $label) {
                     $new[Str::lower($label)] ??= $label;
                 }
@@ -138,7 +139,7 @@ class CsvImportService
             throw ValidationException::withMessages(['file' => 'The file changed since the preview. Preview it again.']);
         }
         $name = $upload['name'];
-        $preview = $this->check($project, $upload, $mapping);
+        $preview = $this->check($project, $actor, $upload, $mapping);
         if ($errors = $preview['errors']) {
             throw $this->refused(count(array_unique(array_column($errors, 'row'))), $errors[0]['row'], $errors[0]['message']);
         }

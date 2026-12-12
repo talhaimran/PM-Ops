@@ -504,7 +504,7 @@ test('child issues and links are proposed, never made', function () {
             ['child_issue', null, ['title' => 'Fix the button', 'story_points' => 3]],
             ['link', 'WEB-2', ['type' => 'is blocked by', 'issue' => 'WEB-2']],
         ])
-        ->and($this->issue->fresh()->subtasks()->count())->toBe(0)
+        ->and($this->issue->fresh()->children()->count())->toBe(0)
         ->and($two->fresh()->blockers()->count() + $this->issue->fresh()->blockers()->count())->toBe(0);
 });
 

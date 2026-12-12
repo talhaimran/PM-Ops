@@ -210,12 +210,14 @@ test('parent and epic naming an issue in a project the viewer can\'t see match n
     makeIssue($this->ops, $this->admin, ['title' => 'Hidden epic', 'type' => 'epic']);
     makeIssue($this->ops, $this->admin, ['title' => 'Hidden parent']);
     makeIssue($this->web, $this->admin, ['title' => 'Child']);
-    // The services keep epics and parents in the issue's own project; set them directly to prove the filter checks visibility itself.
-    ($this->issue)('WEB-1')->forceFill(['epic_id' => ($this->issue)('OPS-1')->id, 'parent_id' => ($this->issue)('OPS-2')->id])->saveQuietly();
+    // The services keep an epic's children in its own project; set them directly to prove the filter checks visibility itself.
+    // 9-R13: epic is read as parent.
+    ($this->issue)('WEB-1')->forceFill(['parent_id' => ($this->issue)('OPS-1')->id])->saveQuietly();
 
     expect(($this->find)(['epic' => 'OPS-1']))->toBe([])
-        ->and(($this->find)(['parent' => ['OPS-2']]))->toBe([])
-        ->and(app(IssueService::class)->list($this->admin, null, ['epic' => 'OPS-1', 'parent' => 'OPS-2'])->total())->toBe(1);
+        ->and(($this->find)(['parent' => ['OPS-1']]))->toBe([])
+        ->and(app(IssueService::class)->list($this->admin, null, ['epic' => 'OPS-1'])->total())->toBe(1)
+        ->and(app(IssueService::class)->list($this->admin, null, ['parent' => 'OPS-1'])->total())->toBe(1);
 });
 
 test('Review Focus 3: bad filters are a 422 naming the field and the accepted forms', function () {
