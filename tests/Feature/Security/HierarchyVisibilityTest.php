@@ -4,9 +4,12 @@ use App\Enums\AgentLevel;
 use App\Enums\ProjectRole;
 use App\Mcp\Servers\PmServer;
 use App\Mcp\Tools\GetIssueTree;
+use App\Mcp\Tools\SearchIssues;
 use App\Models\User;
 use App\Services\IssueService;
 use App\Services\IssueTreeService;
+use App\Services\ProjectExportService;
+use Illuminate\Support\Facades\DB;
 
 /* Step 9 PR 3, Review Focus 1: rollups, breadcrumbs, children and the tree never show, count or hint at an issue the reader can't see. A failing test is a finding. */
 
@@ -74,4 +77,44 @@ test('the parent filter reaches children in every project the reader can see, an
     app('auth')->forgetGuards();
     apiAs($this->bob, AgentLevel::Read);
     $this->getJson('/api/v1/issues?parent=OPS-3')->assertOk()->assertJsonCount(0, 'data');
+});
+
+test('a list of WEB epics under Initiatives in another project costs the same queries for 2 or 6 (REST, MCP, export), and never names a hidden parent', function () {
+    $count = function (Closure $read): int {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $read();
+        $n = count(DB::getQueryLog());
+        DB::disableQueryLog();
+
+        return $n;
+    };
+    $add = function (int $n) {
+        foreach (range(1, $n) as $i) {
+            $initiative = makeIssue($this->ops, $this->ann, ['title' => "OPS-SECRET init {$i}", 'type' => 'initiative']);
+            makeIssue($this->web, $this->ann, ['title' => "Web epic {$i}", 'parent' => $initiative->key]);
+        }
+    };
+    $rest = fn () => $this->getJson('/api/v1/projects/WEB/issues?per_page=50')->assertOk();
+    $mcp = fn () => PmServer::tool(SearchIssues::class, ['project' => 'WEB', 'per_page' => 50])->assertOk();
+
+    apiAs($this->ann);
+    $add(2);
+    // Warm up: the first call also records the token's use.
+    [$rest(), $mcp()];
+    [$restSmall, $mcpSmall] = [$count($rest), $count($mcp)];
+    $export = fn () => iterator_to_array(app(ProjectExportService::class)->stream($this->web, $this->ann), false);
+    $export();
+    $exportSmall = $count($export);
+    $add(4);
+    expect([$count($rest), $count($mcp), $count($export)])->toBe([$restSmall, $mcpSmall, $exportSmall]);
+    $this->getJson('/api/v1/projects/WEB/issues?per_page=50')->assertOk()->assertSee('OPS-');
+
+    $this->flushHeaders();
+    app('auth')->forgetGuards();
+    apiAs($this->bob, AgentLevel::Read);
+    $this->getJson('/api/v1/projects/WEB/issues?per_page=50')->assertOk()->assertDontSee('OPS-');
+    PmServer::tool(SearchIssues::class, ['project' => 'WEB', 'per_page' => 50])->assertOk()->assertDontSee('OPS-');
+    $this->actingAs($this->bob);
+    expect(implode('', iterator_to_array(app(ProjectExportService::class)->stream($this->web, $this->bob), false)))->not->toContain('OPS-');
 });
