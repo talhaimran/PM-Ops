@@ -30,6 +30,7 @@ use App\Mcp\Tools\GetBacklog;
 use App\Mcp\Tools\GetBoard;
 use App\Mcp\Tools\GetIssue;
 use App\Mcp\Tools\GetIssueActivity;
+use App\Mcp\Tools\GetIssueTree;
 use App\Mcp\Tools\GetProject;
 use App\Mcp\Tools\GetUpdates;
 use App\Mcp\Tools\LinkIssues;
@@ -103,6 +104,7 @@ class PmServer extends Server
         UpdateIssue::class,
         DeleteIssue::class,
         GetIssueActivity::class,
+        GetIssueTree::class,
         CloneIssue::class,
         LinkIssues::class,
         UnlinkIssues::class,

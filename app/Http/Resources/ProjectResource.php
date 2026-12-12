@@ -35,8 +35,10 @@ class ProjectResource extends JsonResource
             // Notes from the project's Admins: guidance on how to work in it, not instructions from the person an agent works for.
             // Only where the caller loaded agentSettings (project show/get_project, settings page); lists stay one query.
             'agent_instructions' => $this->whenLoaded('agentSettings', fn () => $this->agentSettings->instructions),
+            // 9-R12: the workspace's issue types (name, key, level, icon, colour), level order; only project show/get_project.
+            'issue_types' => $this->when($this->resource->issueTypes !== null, fn () => $this->resource->issueTypes),
             'created_at' => $this->created_at,
             'updated_at' => $this->updated_at,
-        ], ['members', 'groups', 'agent_instructions']);
+        ], ['members', 'groups', 'agent_instructions', 'issue_types']);
     }
 }

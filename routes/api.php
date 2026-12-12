@@ -75,6 +75,7 @@ Route::prefix('v1')->middleware(['auth:sanctum', ResolveTokenWorkspace::class, '
     Route::patch('issues/{key}', [IssueController::class, 'update']);
     Route::delete('issues/{key}', [IssueController::class, 'destroy']);
     Route::get('issues/{key}/activity', [IssueController::class, 'activity']);
+    Route::get('issues/{key}/tree', [IssueController::class, 'tree']);
     Route::post('issues/{key}/move', [BoardController::class, 'move']);
     Route::post('issues/{key}/rank', [BacklogController::class, 'rank']);
     Route::post('issues/{key}/clone', [IssueController::class, 'clone']);

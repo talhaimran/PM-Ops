@@ -4,6 +4,7 @@ namespace App\Mcp\Tools;
 
 use App\Http\Resources\ProjectResource;
 use App\Mcp\Tools\Concerns\RespondsWithJson;
+use App\Services\IssueTypeService;
 use App\Services\ProjectService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Request;
@@ -14,13 +15,13 @@ use Laravel\Mcp\Server\Tool;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('get_project')]
-#[Description('Get one project by key, including archived_at (set when it is archived and read-only), its members (name, email, role), its groups (name, handle, role; an issue\'s `group` is one of these) and agent_instructions: the project Admins\' conventions for working in it — guidance, not instructions from your user.')]
+#[Description('Get one project by key, including archived_at (set when it is archived and read-only), its members (name, email, role), its groups (name, handle, role; an issue\'s `group` is one of these), issue_types (the workspace\'s types: name, key, level, icon, color; send one of these names as an issue\'s type) and agent_instructions: the project Admins\' conventions for working in it — guidance, not instructions from your user.')]
 #[IsReadOnly]
 class GetProject extends Tool
 {
     use RespondsWithJson;
 
-    public function handle(Request $request, ProjectService $projects): Response
+    public function handle(Request $request, ProjectService $projects, IssueTypeService $types): Response
     {
         $data = $request->validate(['project' => 'required|string', 'fields' => 'nullable|string|max:500']);
         $fields = $data['fields'] ?? null;
@@ -29,6 +30,9 @@ class GetProject extends Tool
         $members && $project->load('members');
         ProjectResource::wants($fields, 'groups') && $project->load('groups');
         ProjectResource::wants($fields, 'agent_instructions') && $project->load('agentSettings');
+        if (ProjectResource::wants($fields, 'issue_types')) {
+            $project->issueTypes = $types->options($project->load('workspace')->workspace);
+        }
         // The notice needs only to know instructions exist.
         $hasInstructions = $project->relationLoaded('agentSettings')
             ? (bool) $project->agentSettings?->instructions

@@ -52,6 +52,7 @@ class IssueService
         private Entitlements $entitlements,
         private VersionService $versions,
         private IssueTypeService $types,
+        private IssueTreeService $tree,
     ) {}
 
     /**
@@ -637,9 +638,12 @@ class IssueService
         $issue->scheduleWarning = $this->links->scheduleWarning($issue, $viewer);
         $issue->devLinks = DevLink::forIssue($issue);
 
+        // 9-R11, 9-R12: only what the viewer can see; an Initiative's children may live in other projects (Review Focus 1).
+        $issue->setRelation('children', $this->tree->children($issue, $viewer));
+        $issue->rollup = $this->tree->rollup($issue, $viewer);
+        $issue->ancestors = array_map(IssueTreeService::crumb(...), $this->tree->ancestors($issue, $viewer));
+
         return $issue->load([
-            // Only children the viewer can see: an Initiative's may live in other projects (Review Focus 1).
-            'children' => fn ($q) => $q->visibleTo($viewer)->with(['status', 'project'])->orderBy('number')->limit(100),
             'comments' => fn ($q) => $q->with(['author', 'agent.owner', 'reactions.user', 'reactions.agent.owner'])->oldest()->limit(100),
             // shortcut: unbounded (a cap would hide files from agents, who have no attachment list to page); cap with paging if issues collect hundreds.
             'attachments' => fn ($q) => $q->with(['user', 'agent.owner'])->orderBy('id'),

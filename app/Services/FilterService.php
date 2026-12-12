@@ -267,8 +267,8 @@ class FilterService
                 'start' => $range('Starts between.'),
                 'overdue' => $bool('true: open and due before today; false: the rest.'),
                 'sprint' => $list('"current" (the active sprint), "open" (planned or active), "backlog", or a sprint name.'),
-                'parent' => $list('Parent issue key: its child issues.'),
-                'epic' => $list('Same as parent (kept for old filters).'),
+                'parent' => $list('Parent issue key: its direct child issues, in any project you can see.'),
+                'epic' => $list('Epic key: its issues and their sub-tasks (kept for old filters).'),
                 'estimate' => [
                     'type' => 'object', 'additionalProperties' => false, 'description' => 'Story points {min, max}, inclusive.',
                     'properties' => ['min' => ['type' => 'number', 'minimum' => 0], 'max' => ['type' => 'number', 'minimum' => 0]],
