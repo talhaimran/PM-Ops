@@ -174,7 +174,9 @@ class FilterService
                 ->when(in_array('backlog', $v, true), fn ($w) => $w->orWhereNull('issues.sprint_id'))
                 ->when(array_diff($v, ['current', 'open', 'backlog']), fn ($w, $names) => $w->orWhereIn('issues.sprint_id', Sprint::whereIn('name', $names)->select('id')))))
             ->when($f['parent'] ?? null, fn ($q, $v) => $q->whereIn('issues.parent_id', $this->keyed($v, $viewer)))
-            ->when($f['epic'] ?? null, fn ($q, $v) => $q->whereIn('issues.parent_id', $this->keyed($v, $viewer)))
+            // 9-D2 (PR 90): epic keeps its old reach, the epic's issues and their sub-tasks.
+            ->when($f['epic'] ?? null, fn ($q, $v) => $q->where(fn ($q) => $q->whereIn('issues.parent_id', $this->keyed($v, $viewer))
+                ->orWhereIn('issues.parent_id', Issue::whereIn('parent_id', $this->keyed($v, $viewer))->select('id'))))
             ->when(isset($f['estimate']['min']), fn ($q) => $q->where('issues.story_points', '>=', $f['estimate']['min']))
             ->when(isset($f['estimate']['max']), fn ($q) => $q->where('issues.story_points', '<=', $f['estimate']['max']))
             ->when(isset($f['blocked']), fn ($q) => $f['blocked']

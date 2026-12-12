@@ -183,3 +183,11 @@ test('9-R14: clone with subtasks copies the direct children in the same project;
     $story = $issues->clone($this->story->fresh(), $this->ann);
     expect($story->parent_id)->toBeNull()->and($story->issueType->name)->toBe('Story');
 });
+
+test('9-R13 (PR 90): the epic filter keeps matching the epic\'s sub-tasks too; parent stays direct', function () {
+    apiAs($this->ann);
+    $keys = fn (string $query) => collect($this->getJson("/api/v1/projects/WEB/issues?{$query}&sort=key")->assertOk()->json('data'))->pluck('key')->all();
+
+    expect($keys('epic=WEB-2'))->toBe(['WEB-3', 'WEB-4'])
+        ->and($keys('parent=WEB-2'))->toBe(['WEB-3']);
+});

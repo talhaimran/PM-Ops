@@ -264,18 +264,18 @@ class IssueService
     {
         $due = fn (Issue $current) => array_key_exists('due_date', $data) ? $data['due_date'] : $current->due_date?->format('Y-m-d');
         $reach = $may ? $this->links->shiftable($issue, $actor, $due($issue)) : [];
-        // 9-R8: the new parent, found before the transaction so it is locked with this issue in id order.
-        $parentId = $this->namedParentId($actor, $data);
+        // 9-R8: the rows this save checks the level against, found before the transaction so they are locked with this issue in id order.
+        $related = $this->hierarchyLockIds($issue, $actor, $data);
 
-        return DB::transaction(function () use ($issue, $actor, $data, $action, $reach, $may, $due, $parentId) {
+        return DB::transaction(function () use ($issue, $actor, $data, $action, $reach, $may, $due, $related) {
             // The project row first (as moves and column changes do), so the status read can't race a column delete.
             $reparent = array_key_exists('parent', $data) || array_key_exists('epic', $data);
             $projects = [...(isset($data['status']) || isset($data['resolution']) || array_key_exists('fix_versions', $data) || array_key_exists('affects_versions', $data) || $reparent ? [$issue->project_id] : []), ...array_values($reach)];
             if ($projects) {
                 Project::whereIn('id', array_unique($projects))->orderBy('id')->lockForUpdate()->get();
             }
-            if ($reach || $parentId) {
-                Issue::withTrashed()->whereIn('id', [$issue->id, ...array_keys($reach), ...($parentId ? [$parentId] : [])])->orderBy('id')->lockForUpdate()->get(['id']);
+            if ($reach || $related) {
+                Issue::withTrashed()->whereIn('id', [$issue->id, ...array_keys($reach), ...$related])->orderBy('id')->lockForUpdate()->get(['id']);
             }
             // Then the issue row, and the issue as it is now: a copy loaded earlier may be stale, and the version check
             // and the bump below can't interleave with another save (Review Focus 3).
@@ -472,8 +472,8 @@ class IssueService
             return $issue;
         });
 
-        // 9-R8: the parents named join the up-front lock below.
-        $parents = $items->map(fn ($data) => $this->namedParentId($actor, $data))->filter();
+        // 9-R8: the parents named, and a retyped issue's parent and children, join the up-front lock below.
+        $parents = $issues->flatMap(fn ($issue, $i) => $this->hierarchyLockIds($issue, $actor, $items[$i]));
 
         return DB::transaction(function () use ($actor, $items, $issues, $parents) {
             // Every project row first, in id order, before any issue row: the order move and approve use, so no deadlock.
@@ -906,7 +906,10 @@ class IssueService
         } catch (ValidationException) {
             throw ValidationException::withMessages([$field => "Issue \"{$data[$field]}\" was not found."]);
         }
-        $parent->issue_type_id = Issue::whereKey($parent->id)->lockForUpdate()->value('issue_type_id');
+        // Deleted since the lookup: the same not-found (PR 90).
+        $locked = Issue::whereKey($parent->id)->lockForUpdate()->first(['issue_type_id'])
+            ?? throw ValidationException::withMessages([$field => "Issue \"{$data[$field]}\" was not found."]);
+        $parent->issue_type_id = $locked->issue_type_id;
         $parent->load('issueType');
         if ($field === 'epic' && $parent->issueType->level !== 1) {
             throw ValidationException::withMessages(['epic' => "{$parent->key} is ".self::a($parent->issueType->name).', not an epic.']);
@@ -915,15 +918,29 @@ class IssueService
         return [true, $parent, $field];
     }
 
-    /** 9-R8: the id of the parent $data names, for an up-front lock; null when none or not found (resolveInput then refuses). */
-    private function namedParentId(User $actor, array $data): ?int
+    /**
+     * 9-R8 (PR 90): the issues a save of $issue with $data checks levels against, for the up-front id-ordered lock: the parent
+     * the input names, and on a retype to another level its current parent and children (deleted ones too). Locking them
+     * there, rather than after the issue row, keeps one order with a child's save naming this issue (child and parent by id).
+     * An input that doesn't resolve adds nothing (resolveInput then refuses).
+     *
+     * @return list<int>
+     */
+    private function hierarchyLockIds(Issue $issue, User $actor, array $data): array
     {
+        $ids = [];
         $key = $data['parent'] ?? $data['epic'] ?? null;
         try {
-            return is_string($key) ? $this->resolve($actor, $key)->id : null;
+            is_string($key) && $ids[] = $this->resolve($actor, $key)->id;
+            $type = isset($data['type']) ? $this->types->resolve($issue->loadMissing('project.workspace')->project->workspace, (string) $data['type']) : null;
         } catch (ValidationException) {
-            return null;
+            $type = null;
         }
+        if ($type && $type->level !== $issue->issueType->level) {
+            array_push($ids, ...array_filter([$issue->parent_id]), ...Issue::withTrashed()->where('parent_id', $issue->id)->pluck('id'));
+        }
+
+        return $ids;
     }
 
     /**

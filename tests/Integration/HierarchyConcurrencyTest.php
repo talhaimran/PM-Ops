@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Services\IssueService;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Process;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -105,4 +106,70 @@ test('a bulk re-parent locks the named parents with its issues, in id order, bef
 
     $bulk();
     expect($locks[0])->toBe([$epic->id, $task->id])->and($task->fresh()->parent_id)->toBe($epic->id);
+});
+
+test('PR 90: a parent deleted between its lookup and the locking re-read is the usual not-found, not a 500', function () {
+    $done = false;
+    DB::listen(function ($query) use (&$done) {
+        if (! $done && $query->connectionName !== 'locker' && str_contains($query->sql, 'from `issues`') && str_contains($query->sql, '`number` = ?')) {
+            $done = true;
+            hierarchyLocker()->table('issues')->where('id', $this->story->id)->update(['deleted_at' => now()]);
+        }
+    });
+
+    expect(fn () => $this->issues->create($this->web, $this->ann, ['title' => 'Sub', 'type' => 'subtask', 'parent' => 'web-1']))
+        ->toThrow(ValidationException::class, 'Issue "web-1" was not found.');
+    expect($done)->toBeTrue()->and(Issue::count())->toBe(0);
+});
+
+test('PR 90: a retype of P racing an update of its child C (C.id < P.id) naming P never deadlocks', function () {
+    // C is a sub-task made first (under another story), then moved under P, so C.id < P.id.
+    $other = makeIssue($this->web, $this->ann, ['type' => 'story']);
+    $child = makeIssue($this->web, $this->ann, ['title' => 'C', 'parent' => $other->key]);
+    $parent = makeIssue($this->web, $this->ann, ['title' => 'P', 'type' => 'story']);
+    $this->issues->update($child->fresh(), $this->ann, ['parent' => $parent->key]);
+    expect($child->id)->toBeLessThan($parent->id);
+
+    // The child update, as save() makes it: C then P in id order. It holds C first.
+    $locker = hierarchyLocker();
+    $locker->beginTransaction();
+    $locker->table('issues')->where('id', $child->id)->lockForUpdate()->first();
+
+    $code = <<<'PHP'
+        app(App\Services\CurrentWorkspace::class)->set(App\Models\Workspace::findOrFail((int) getenv('PM_WS')));
+        try {
+            app(App\Services\IssueService::class)->update(App\Models\Issue::findOrFail((int) getenv('PM_ISSUE')), App\Models\User::findOrFail((int) getenv('PM_USER')), ['type' => 'epic']);
+            echo 'saved';
+        } catch (Illuminate\Validation\ValidationException $e) {
+            echo 'refused:'.collect($e->errors())->flatten()->first();
+        } catch (Throwable $e) {
+            echo 'error:'.$e->getMessage();
+        }
+        PHP;
+    $process = Process::path(base_path())->env([
+        'APP_ENV' => 'testing', 'DB_CONNECTION' => 'mysql', 'DB_DATABASE' => config('database.connections.mysql.database'),
+        'CACHE_STORE' => 'array', 'SESSION_DRIVER' => 'array', 'BROADCAST_CONNECTION' => 'null', 'QUEUE_CONNECTION' => 'sync', 'MAIL_MAILER' => 'array',
+        'PM_WS' => (string) $this->ws->id, 'PM_ISSUE' => (string) $parent->id, 'PM_USER' => (string) $this->ann->id,
+    ])->timeout(120)->start([PHP_BINARY, 'artisan', 'tinker', '--execute='.$code]);
+
+    try {
+        // Until the retype waits on a row lock.
+        $waiting = false;
+        for ($i = 0; $i < 300 && ! $waiting && $process->running(); $i++) {
+            $waiting = DB::table('information_schema.processlist')->whereRaw('id <> connection_id()')->where('db', config('database.connections.mysql.database'))
+                ->where('info', 'like', '%`issues`%for update%')->exists();
+            $waiting || usleep(100_000);
+        }
+        expect($waiting)->toBeTrue();
+        // Then the child update takes P, and commits.
+        $locker->table('issues')->where('id', $parent->id)->lockForUpdate()->first();
+        $locker->table('issues')->where('id', $child->id)->update(['updated_at' => now()]);
+        $locker->commit();
+    } finally {
+        $locker->transactionLevel() && $locker->rollBack();
+    }
+
+    $result = $process->wait();
+    expect(trim($result->output()))->toBe('refused:WEB-4 has child issues at level −1, so it must stay at level 0.')
+        ->and($parent->fresh()->issueType->name)->toBe('Story');
 });

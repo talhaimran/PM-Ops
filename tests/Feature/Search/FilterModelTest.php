@@ -125,7 +125,8 @@ test('parent, epic and estimate', function () {
     makeIssue($this->web, $this->admin, ['parent' => 'WEB-2', 'story_points' => 8]);
     makeIssue($this->web, $this->admin, ['story_points' => 1]);
 
-    expect(($this->find)(['epic' => 'WEB-1']))->toBe(['WEB-2'])
+    // PR 90: epic reaches the epic's issues and their sub-tasks; parent is direct.
+    expect(($this->find)(['epic' => 'WEB-1']))->toBe(['WEB-2', 'WEB-3'])
         ->and(($this->find)(['parent' => ['web-2', 'WEB-99']]))->toBe(['WEB-3'])
         ->and(($this->find)(['estimate' => ['min' => 2, 'max' => 5]]))->toBe(['WEB-2'])
         ->and(($this->find)(['estimate' => ['min' => '3']]))->toBe(['WEB-2', 'WEB-3']);
