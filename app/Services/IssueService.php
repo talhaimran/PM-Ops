@@ -785,7 +785,7 @@ class IssueService
             $attributes['issue_type_id'] = $type->id;
         }
         if (! $issue || $sent || isset($data['type'])) {
-            $this->validateParent($issue, $type ?? $issue->issueType, $parent, $project, $sent, $field);
+            $this->validateParent($actor, $issue, $type ?? $issue->issueType, $parent, $project, $sent, $field);
         }
 
         return [$attributes, $labelIds, $status, $versionIds];
@@ -930,9 +930,9 @@ class IssueService
      * 9-R6, 9-R7: the one level rule. A parent sits exactly one level up, in the same project unless it is at level 2 or
      * above; level −1 needs one. A retype keeps the parent and every child fitting, read with locks (9-R8). $sent: the input
      * named the parent (or null) under $field (`epic` for the alias); otherwise $issue keeps its own. Checked on create, on a retype or when the parent is sent,
-     * so an old orphan stays editable.
+     * so an old orphan stays editable. A refusal names only issues $actor can see (an Initiative's other projects may be hidden).
      */
-    private function validateParent(?Issue $issue, IssueType $type, ?Issue $parent, Project $project, bool $sent, string $field = 'parent'): void
+    private function validateParent(User $actor, ?Issue $issue, IssueType $type, ?Issue $parent, Project $project, bool $sent, string $field = 'parent'): void
     {
         $retyped = $issue && $type->level !== $issue->issueType->level;
         if ($issue && ! $sent) {
@@ -943,8 +943,11 @@ class IssueService
         $names = fn (int $level) => $project->workspace->issueTypes()->level($level)->orderBy('id')->pluck('name');
 
         // Soft-deleted children count too: a restore brings them back under it.
-        if ($retyped && $child = $issue->children()->withTrashed()->lockForUpdate()->first()) {
-            $fail('type', "{$issue->key} has child issues at level ".self::level($child->issueType->level).', so it must stay at level '.self::level($child->issueType->level + 1).'.');
+        // Locking reads, so a child committed after this transaction's snapshot is seen (9-R8).
+        if ($retyped && (($seen = $issue->children()->withTrashed()->visibleTo($actor)->lockForUpdate()->first()) || $issue->children()->withTrashed()->lockForUpdate()->exists())) {
+            $fail('type', $seen
+                ? "{$issue->key} has child issues at level ".self::level($seen->issueType->level).', so it must stay at level '.self::level($seen->issueType->level + 1).'.'
+                : "{$issue->key} must stay at level ".self::level($issue->issueType->level).', so its child issues stay one level below it.');
         }
 
         if ($parent && $sent) {
@@ -958,8 +961,10 @@ class IssueService
         if ($parent && $parent->issueType->level !== $type->level + 1) {
             $is = "{$parent->key} is ".self::a($parent->issueType->name).' (level '.self::level($parent->issueType->level).')';
             match (true) {
-                ! $sent => $fail($field, "{$issue->key} is under {$parent->key} (".self::a($parent->issueType->name).', level '.self::level($parent->issueType->level)
-                    .'), so its type must be at level '.self::level($parent->issueType->level - 1).': '.$names($parent->issueType->level - 1)->implode(', ').'. Send parent with the type to move it.'),
+                ! $sent => $fail($field, (Issue::withTrashed()->visibleTo($actor)->whereKey($parent->id)->exists()
+                    ? "{$issue->key} is under {$parent->key} (".self::a($parent->issueType->name).', level '.self::level($parent->issueType->level).'), so its type'
+                    : "{$issue->key} keeps its parent, so its type")
+                    .' must be at level '.self::level($parent->issueType->level - 1).': '.$names($parent->issueType->level - 1)->implode(', ').'. Send parent with the type to move it.'),
                 ($above = $names($type->level + 1))->isEmpty() => $fail($field, Str::plural($type->name)." can't have a parent."),
                 $names($parent->issueType->level - 1)->isEmpty() => $fail($field, "{$is}. ".Str::plural($parent->issueType->name)." can't have child issues."),
                 default => $fail($field, "{$is}. ".ucfirst(self::a($type->name))."'s parent must be at level ".self::level($type->level + 1).': '.$above->implode(', ').'.'),

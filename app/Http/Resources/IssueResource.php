@@ -18,7 +18,8 @@ class IssueResource extends JsonResource
     public function toArray(Request $request): array
     {
         $projectKey = $this->project->key;
-        $link = fn (?Issue $i) => $i ? ['key' => $i->key, 'title' => $i->title] : null;
+        // This project's key for its own issues; only a parent or child elsewhere (an Initiative's) needs its project loaded.
+        $link = fn (?Issue $i) => $i ? ['key' => ($i->project_id === $this->project_id ? $projectKey : $i->project->key)."-{$i->number}", 'title' => $i->title] : null;
         $child = fn (Issue $i) => [...$link($i), 'type' => $i->issueType->name, 'status' => $i->status->name, 'category' => $i->status->category->value, 'status_color' => $i->status->color];
         // 9-R7: an Initiative may sit in another project; it is shown only to a reader who can see that project (Review Focus 1).
         // shortcut: one query per issue whose parent is in another project; Task 3's tree service batches it.

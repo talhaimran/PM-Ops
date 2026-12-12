@@ -100,3 +100,14 @@ test('a webhook payload names a parent in another project only as hidden', funct
     expect($payload['issue']['parent'])->toBe(WebhookPayload::HIDDEN)->and($payload['issue']['epic'])->toBeNull()
         ->and(json_encode($payload))->not->toContain('OPS-');
 });
+
+test('a retype refused for children in a project the writer can\'t see neither names nor counts them', function () {
+    $webInitiative = makeIssue($this->web, $this->ann, ['title' => 'Web initiative', 'type' => 'initiative']);
+    makeIssue($this->ops, $this->ann, ['title' => 'OPS-SECRET epic', 'parent' => $webInitiative->key]);
+    apiAs($this->bob);
+    $before = hierarchyState();
+
+    $this->patchJson("/api/v1/issues/{$webInitiative->key}", ['type' => 'epic', 'version' => 1])->assertUnprocessable()
+        ->assertExactJson(['message' => 'WEB-3 must stay at level 2, so its child issues stay one level below it.', 'errors' => ['type' => ['WEB-3 must stay at level 2, so its child issues stay one level below it.']]]);
+    expect(hierarchyState())->toEqual($before);
+});
