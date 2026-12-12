@@ -110,3 +110,33 @@ test('project show and get_project list the workspace\'s issue types, highest le
     $this->getJson('/api/v1/projects')->assertOk()->assertJsonMissingPath('data.0.issue_types');
     PmServer::tool(GetProject::class, ['project' => 'WEB', 'fields' => 'issue_types'])->assertOk()->assertSee(['"issue_types"', 'Sub-task']);
 });
+
+test('an Initiative\'s children are grouped by project, then by rank in each, on the issue and the tree; stable after a re-rank', function () {
+    $ops = makeProject($this->ann, 'OPS');
+    makeIssue($ops, $this->ann, ['title' => 'Ops A', 'parent' => 'WEB-1']);
+    makeIssue($ops, $this->ann, ['title' => 'Ops B', 'parent' => 'WEB-1']);
+    makeIssue($this->web, $this->ann, ['title' => 'Web two', 'parent' => 'WEB-1']);
+    // Ranks only compare inside one project: interleave them across projects.
+    $rank = fn (string $key, int $rank) => treeIssue($key)->forceFill(['rank' => $rank])->saveQuietly();
+    $rank('OPS-1', 10);
+    $rank('WEB-2', 20);
+    $rank('OPS-2', 30);
+    $rank('WEB-6', 5);
+    $keys = fn () => [
+        $this->tree->children(treeIssue('WEB-1'), $this->ann)->map->key->all(),
+        collect($this->tree->tree(treeIssue('WEB-1'), $this->ann)['root']['children'])->pluck('key')->all(),
+    ];
+
+    expect($keys())->toBe([['WEB-6', 'WEB-2', 'OPS-1', 'OPS-2'], ['WEB-6', 'WEB-2', 'OPS-1', 'OPS-2']]);
+    $rank('OPS-2', 1);
+    expect($keys())->toBe([['WEB-6', 'WEB-2', 'OPS-2', 'OPS-1'], ['WEB-6', 'WEB-2', 'OPS-2', 'OPS-1']]);
+});
+
+test('get_issue_tree\'s summary counts the nodes the reader gets', function () {
+    apiAs($this->ann);
+    $text = fn (string $key) => (fn () => json_encode($this->content()))->call(PmServer::tool(GetIssueTree::class, ['issue' => $key]));
+
+    expect($text('WEB-1'))->toContain('5 issues in this branch')
+        ->and($text('WEB-3'))->toContain('2 issues in this branch')
+        ->and($text('WEB-4'))->toContain('1 issues in this branch');
+});

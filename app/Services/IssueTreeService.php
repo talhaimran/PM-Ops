@@ -29,7 +29,7 @@ class IssueTreeService
         return $up;
     }
 
-    /** Direct children $viewer can see, by rank. @return Collection<int, Issue> */
+    /** Direct children $viewer can see, by project, then rank. @return Collection<int, Issue> */
     public function children(Issue $issue, User $viewer, int $limit = 100): Collection
     {
         return $this->childrenOf([$issue->id], $viewer, $limit);
@@ -98,6 +98,12 @@ class IssueTreeService
         ];
     }
 
+    /** How many issues a tree() node holds, itself included. */
+    public static function count(array $node): int
+    {
+        return 1 + array_sum(array_map(self::count(...), $node['children']));
+    }
+
     /** {key, title, type, level}: what a breadcrumb shows. */
     public static function crumb(Issue $issue): array
     {
@@ -108,7 +114,8 @@ class IssueTreeService
     private function childrenOf(array $parentIds, User $viewer, int $limit): Collection
     {
         return Issue::visibleTo($viewer)->whereIn('parent_id', $parentIds)->with(['project', 'status', 'assignee'])
-            ->orderBy('rank')->orderBy('id')->limit($limit)->get();
+            // Rank compares only inside one project (an Initiative's children can span several), so group by project first.
+            ->orderBy('project_id')->orderBy('rank')->orderBy('id')->limit($limit)->get();
     }
 
     /**

@@ -198,7 +198,7 @@ class IssueController extends Controller
 
     /**
      * The issue's branch (spec 7.1): `ancestors` (top-down, {key, title, type, level}), `root` (key, title, type, level, status, assignee,
-     * story_points, `rollup` over its direct children, `children` the same nodes, by rank) and `truncated` (true past 500 descendants).
+     * story_points, `rollup` over its direct children, `children` the same nodes, by project, then rank) and `truncated` (true past 500 descendants).
      * Only issues you can see: a hidden ancestor ends `ancestors`, hidden children are not listed or counted.
      */
     public function tree(Request $request, string $key, IssueTreeService $tree): JsonResponse

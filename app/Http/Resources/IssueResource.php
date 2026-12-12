@@ -82,7 +82,7 @@ class IssueResource extends JsonResource
             // 9-D2: both old names are the children the reader can see (IssueService::loadFull).
             'subtasks' => $this->whenLoaded('children', fn () => $this->children->map($child)->all()),
             'epic_issues' => $this->whenLoaded('children', fn () => $this->children->map($child)->all()),
-            // 9-R12: the hierarchy's own names, only on the single issue (IssueService::loadFull): visible children by rank,
+            // 9-R12: the hierarchy's own names, only on the single issue (IssueService::loadFull): visible children by project, then rank,
             // visible ancestors top-down (a hidden one ends the list) and the rollup over the visible children (9-R11).
             'children' => $this->whenLoaded('children', fn () => $this->children->map($child)->all()),
             'ancestors' => $this->when($this->resource->ancestors !== null, fn () => $this->resource->ancestors),
