@@ -166,6 +166,7 @@ class ProjectExportService
     private function issues(Project $project, User $viewer, Collection $issues, Collection $statuses, Collection $sprints, ?Closure $onFile): array
     {
         $issues->each->setRelation('project', $project);
+        IssueResource::seeParents($issues);
         $ids = $issues->pluck('id')->all();
 
         $comments = Comment::with('reactions')->whereIn('issue_id', $ids)->orderBy('id')->get();

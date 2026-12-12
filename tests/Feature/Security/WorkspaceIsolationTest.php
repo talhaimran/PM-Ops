@@ -84,6 +84,7 @@ function isolationRouteCases(): array
         'PATCH api/v1/issues/{key}' => ['api/v1/issues/{I}', ['title' => 'x']],
         'DELETE api/v1/issues/{key}' => ['api/v1/issues/{I}', $confirm],
         'GET api/v1/issues/{key}/activity' => ['api/v1/issues/{I}/activity', []],
+        'GET api/v1/issues/{key}/tree' => ['api/v1/issues/{I}/tree', []],
         'POST api/v1/issues/{key}/comments' => ['api/v1/issues/{I}/comments', ['body' => 'x']],
         // Spec 7.8 (6-R15): B's attachment by id. The upload needs a file, so it has its own case below (with the web's).
         'GET api/v1/attachments/{attachment}' => ['api/v1/attachments/{AT}', []],
@@ -394,6 +395,7 @@ function isolationToolCases(): array
         Tools\UpdateIssue::class => ['issue' => '{I}', 'title' => 'x'],
         Tools\DeleteIssue::class => ['issue' => '{I}', ...$confirm],
         Tools\GetIssueActivity::class => ['issue' => '{I}'],
+        Tools\GetIssueTree::class => ['issue' => '{I}'],
         Tools\CloneIssue::class => ['key' => '{I}', 'links' => true],
         Tools\LinkIssues::class => ['from' => 'WEB-1', 'type' => 'blocks', 'to' => '{I}'],
         Tools\UnlinkIssues::class => ['from' => '{I}', 'type' => 'blocks', 'to' => 'WEB-1'],

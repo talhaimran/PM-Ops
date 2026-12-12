@@ -8,7 +8,10 @@ use App\Models\Issue;
 use App\Models\User;
 use App\Services\LinkService;
 use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Pagination\AbstractPaginator;
+use Illuminate\Support\Collection;
 
 /** @mixin Issue */
 class IssueResource extends JsonResource
@@ -22,9 +25,9 @@ class IssueResource extends JsonResource
         $link = fn (?Issue $i) => $i ? ['key' => ($i->project_id === $this->project_id ? $projectKey : $i->project->key)."-{$i->number}", 'title' => $i->title] : null;
         $child = fn (Issue $i) => [...$link($i), 'type' => $i->issueType->name, 'status' => $i->status->name, 'category' => $i->status->category->value, 'status_color' => $i->status->color];
         // 9-R7: an Initiative may sit in another project; it is shown only to a reader who can see that project (Review Focus 1).
-        // shortcut: one query per issue whose parent is in another project; Task 3's tree service batches it.
-        $parent = $this->parent && ($this->parent->project_id === $this->project_id || ($reader = auth()->user())
-            && $reader->accessibleProjects()->whereKey($this->parent->project_id)->exists()) ? $this->parent : null;
+        // Lists decide it for the whole page in collection(); a single issue asks here.
+        $parent = $this->parent && ($this->parent->project_id === $this->project_id
+            || ($this->resource->parentVisible ?? self::visibleProjectIds([$this->parent->project_id])->isNotEmpty())) ? $this->parent : null;
 
         // Nested collections are resolved to plain arrays: Inertia would wrap nested resources in {data: …}.
         return $this->selected([
@@ -79,6 +82,13 @@ class IssueResource extends JsonResource
             // 9-D2: both old names are the children the reader can see (IssueService::loadFull).
             'subtasks' => $this->whenLoaded('children', fn () => $this->children->map($child)->all()),
             'epic_issues' => $this->whenLoaded('children', fn () => $this->children->map($child)->all()),
+            // 9-R12: the hierarchy's own names, only on the single issue (IssueService::loadFull): visible children by project, then rank,
+            // visible ancestors top-down (a hidden one ends the list) and the rollup over the visible children (9-R11).
+            'children' => $this->whenLoaded('children', fn () => $this->children->map($child)->all()),
+            // At most 100 children are listed; true when more exist (get_issue_tree reads them all).
+            'children_truncated' => $this->whenLoaded('children', fn () => $this->resource->childrenTruncated),
+            'ancestors' => $this->when($this->resource->ancestors !== null, fn () => $this->resource->ancestors),
+            'rollup' => $this->when($this->resource->rollup !== null, fn () => $this->resource->rollup),
             'comments' => $this->whenLoaded('comments', fn () => CommentResource::collection($this->comments)->resolve()),
             // Spec 7.8 (6-R15): non-deleted files, oldest first; only on the single issue (IssueService::loadFull).
             'attachments' => $this->whenLoaded('attachments', fn () => AttachmentResource::collection($this->attachments)->resolve()),
@@ -88,6 +98,28 @@ class IssueResource extends JsonResource
             'created_at' => $this->created_at,
             'updated_at' => $this->updated_at,
         ]);
+    }
+
+    /** A page of issues: their parents in other projects are checked in one query (seeParents), not one per issue. */
+    public static function collection($resource): AnonymousResourceCollection
+    {
+        self::seeParents($resource instanceof AbstractPaginator ? $resource->items() : $resource);
+
+        return parent::collection($resource);
+    }
+
+    /** Sets parentVisible on each of $issues whose loaded parent is in another project, in one query. */
+    public static function seeParents(iterable $issues): void
+    {
+        $issues = collect($issues)->filter(fn ($i) => $i instanceof Issue && $i->relationLoaded('parent') && $i->parent && $i->parent->project_id !== $i->project_id);
+        $visible = $issues->isEmpty() ? collect() : self::visibleProjectIds($issues->map(fn ($i) => $i->parent->project_id)->unique()->values()->all())->flip();
+        $issues->each(fn (Issue $i) => $i->parentVisible = $visible->has($i->parent->project_id));
+    }
+
+    /** Which of $projectIds the reader (auth()->user(): MCP has no HTTP request user) can see, through accessibleProjects(). */
+    private static function visibleProjectIds(array $projectIds): Collection
+    {
+        return ($reader = auth()->user()) ? $reader->accessibleProjects()->whereIn('projects.id', $projectIds)->pluck('projects.id') : collect();
     }
 
     /** @return array{id: int, name: string, email: string}|null */

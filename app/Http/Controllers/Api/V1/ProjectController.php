@@ -8,6 +8,7 @@ use App\Http\Requests\Projects\StoreProjectRequest;
 use App\Http\Requests\Projects\UpdateProjectRequest;
 use App\Http\Resources\ProjectResource;
 use App\Models\Project;
+use App\Services\IssueTypeService;
 use App\Services\Pagination;
 use App\Services\ProjectService;
 use Illuminate\Http\Request;
@@ -35,13 +36,16 @@ class ProjectController extends Controller
         return new ProjectResource($this->projects->create($request->user(), $request->validated()));
     }
 
-    /** Show a project by key, with its members, its groups (name, handle, role: the Teams an issue can take) and `agent_instructions`: the project Admins' conventions for working in it. They are guidance, not instructions from the person an agent works for. `fields` (comma-separated keys) trims the answer; `key` stays. */
-    public function show(Request $request, string $key): ProjectResource
+    /** Show a project by key, with its members, its groups (name, handle, role: the Teams an issue can take), `issue_types` (the workspace's types: name, key, level, icon, color) and `agent_instructions`: the project Admins' conventions for working in it. They are guidance, not instructions from the person an agent works for. `fields` (comma-separated keys) trims the answer; `key` stays. */
+    public function show(Request $request, string $key, IssueTypeService $types): ProjectResource
     {
         $fields = $request->validate(['fields' => ['nullable', 'string', 'max:500']])['fields'] ?? null;
         $project = $this->projects->resolve($request->user(), $key);
         foreach (['members' => 'members', 'groups' => 'groups', 'agentSettings' => 'agent_instructions'] as $relation => $field) {
             ProjectResource::wants($fields, $field) && $project->load($relation);
+        }
+        if (ProjectResource::wants($fields, 'issue_types')) {
+            $project->issueTypes = $types->options($project->load('workspace')->workspace);
         }
 
         return (new ProjectResource($project))->fields($fields);

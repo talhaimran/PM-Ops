@@ -16,6 +16,9 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 #[Fillable(['key', 'name', 'description'])]
 class Project extends Model
 {
+    /** Set by project show and get_project: IssueTypeService::options for the project's workspace (9-R12); never stored. */
+    public ?array $issueTypes = null;
+
     /** Route keys ({project:key}) resolve only inside the current workspace: another workspace's key is a plain 404. */
     public function resolveRouteBinding($value, $field = null): ?self
     {

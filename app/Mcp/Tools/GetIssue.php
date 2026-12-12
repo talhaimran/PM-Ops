@@ -14,7 +14,7 @@ use Laravel\Mcp\Server\Tool;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('get_issue')]
-#[Description('Get an issue by key with its sub-tasks, epic issues, comments (with comment ids) and attachments (ids for get_attachment and attachment:ID references) and dev_links (GitHub branches, pull requests and the latest commits). Its version (and each comment\'s) is what update_issue and update_comment need.')]
+#[Description('Get an issue by key with its child issues (children lists at most 100; children_truncated says when more exist; use get_issue_tree for the whole branch), comments (with comment ids) and attachments (ids for get_attachment and attachment:ID references) and dev_links (GitHub branches, pull requests and the latest commits). Its version (and each comment\'s) is what update_issue and update_comment need.')]
 #[IsReadOnly]
 class GetIssue extends Tool
 {

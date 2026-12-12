@@ -42,6 +42,18 @@ class Issue extends Model
     /** Set by IssueService::loadFull: DevLink::forIssue for get_issue and REST; never stored. */
     public ?array $devLinks = null;
 
+    /** Set by IssueResource::collection: whether the reader can see this issue's parent in another project (one query per page); never stored. */
+    public ?bool $parentVisible = null;
+
+    /** Set by IssueTreeService::children: more visible children exist than it returned; never stored. */
+    public bool $childrenTruncated = false;
+
+    /** Set by IssueService::loadFull: IssueTreeService::rollup over the children the viewer can see (9-R11); never stored. */
+    public ?array $rollup = null;
+
+    /** Set by IssueService::loadFull: the visible ancestors as IssueTreeService::crumb rows, top-down (9-R12); never stored. */
+    public ?array $ancestors = null;
+
     /** 9-R1: the type is shown wherever an issue is, so it always comes along (one query per load). */
     protected $with = ['issueType'];
 
