@@ -3,7 +3,6 @@
 use App\Enums\AgentLevel;
 use App\Enums\AgentRunChangeStatus;
 use App\Enums\AgentRunStatus;
-use App\Enums\IssueType;
 use App\Enums\Resolution;
 use App\Enums\SprintState;
 use App\Enums\WorkspaceRole;
@@ -64,7 +63,7 @@ test('demo seed builds a usable project and prints a working token', function ()
         ->and($project->category()->value('name'))->toBe('Marketing')
         ->and($project->workspace_id)->toBe($workspace->id)
         ->and(Issue::count())->toBeGreaterThanOrEqual(28)->toBeLessThanOrEqual(35)
-        ->and(Issue::where('type', IssueType::Epic)->count())->toBe(3)
+        ->and(Issue::whereRelation('issueType', 'key', 'epic')->count())->toBe(3)
         ->and(Issue::whereNotNull('parent_id')->count())->toBeGreaterThan(0)
         ->and($active->issues()->count())->toBeGreaterThanOrEqual(8)
         ->and($project->sprints()->where('state', SprintState::Planned)->count())->toBe(1)

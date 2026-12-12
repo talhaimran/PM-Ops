@@ -85,7 +85,7 @@ test('project summary has status counts and active sprint progress', function ()
             ['name' => 'In Review', 'count' => 0],
             ['name' => 'Done', 'count' => 1],
         ])
-        ->assertJsonPath('data.types.bug', 1)
+        ->assertJsonPath('data.types.Bug', 1)
         ->assertJsonPath('data.open', 2)
         ->assertJsonPath('data.overdue', 1)
         ->assertJsonPath('data.active_sprint.name', 'WEB Sprint 1')

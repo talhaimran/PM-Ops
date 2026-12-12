@@ -48,7 +48,7 @@ test('a name is required and at most 60 characters, and an empty filter cannot b
     saveFilter($this->member, ['name' => '   '])->assertSessionHasErrors('name');
     saveFilter($this->member, ['name' => str_repeat('x', 61)])->assertSessionHasErrors('name');
     saveFilter($this->member, ['filter' => []])->assertSessionHasErrors('filter');
-    saveFilter($this->member, ['filter' => ['type' => ['nonsense']]])->assertSessionHasErrors('type');
+    saveFilter($this->member, ['filter' => ['priority' => ['nonsense']]])->assertSessionHasErrors('priority');
     saveFilter($this->member, ['name' => '  Padded  '])->assertSessionHasNoErrors();
 
     expect(SavedFilter::pluck('name')->all())->toBe(['Padded']);

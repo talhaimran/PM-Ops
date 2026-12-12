@@ -83,7 +83,7 @@ test('the export has every part of the project and of an issue (5-R18)', functio
     $data = exportJson(exportAs($this, $this->pat));
 
     // PR 70 review: not a snapshot, so the file says when it was started.
-    expect(array_keys($data))->toBe(['exported_at', 'project', 'columns', 'labels', 'groups', 'members', 'sprints', 'versions', 'issues'])
+    expect(array_keys($data))->toBe(['exported_at', 'project', 'columns', 'labels', 'issue_types', 'groups', 'members', 'sprints', 'versions', 'issues'])
         ->and($data['exported_at'])->toBe(now()->toIso8601String())
         ->and($data['project'])->toMatchArray(['key' => 'WEB', 'name' => 'Website', 'description' => 'The site', 'agent_instructions' => 'Be brief', 'category' => null, 'archived_at' => null])
         ->and($data['columns'][0]['name'])->toBe('To Do')

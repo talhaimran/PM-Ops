@@ -196,7 +196,7 @@ class LinkService
             $grouped[$outgoing ? $link->type->value : $link->type->reverse()][] = [
                 'key' => $linked->key,
                 'title' => $linked->title,
-                'type' => $linked->type->value,
+                'type' => $linked->issueType->name,
                 'status' => $linked->status->name,
                 'category' => $linked->status->category->value,
                 'status_color' => $linked->status->color,

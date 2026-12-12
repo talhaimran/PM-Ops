@@ -23,7 +23,7 @@ test('issues are numbered per project with sensible defaults', function () {
     $this->postJson('/api/v1/projects/WEB/issues', ['title' => 'First'])
         ->assertCreated()
         ->assertJsonPath('data.key', 'WEB-1')
-        ->assertJsonPath('data.type', 'task')
+        ->assertJsonPath('data.type', 'Task')
         ->assertJsonPath('data.priority', 'medium')
         ->assertJsonPath('data.status', 'To Do')
         ->assertJsonPath('data.reporter.email', 'admin@example.com');
@@ -84,7 +84,7 @@ test('unknown names produce errors that list the valid options', function () {
 
     $this->postJson('/api/v1/projects/WEB/issues', ['title' => 'X', 'type' => 'saga'])
         ->assertUnprocessable()
-        ->assertJsonPath('errors.type.0', fn ($m) => str_contains($m, 'task, bug, story, epic'));
+        ->assertJsonPath('errors.type.0', fn ($m) => str_contains($m, 'Initiative, Epic, Story, Task, Bug, Sub-task'));
 });
 
 test('issues are addressable by key, case-insensitively', function () {

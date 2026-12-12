@@ -58,7 +58,7 @@ test('a set_filter reply becomes a normalized filter', function () {
     $ai = scriptAi([toolReply('set_filter', ['type' => 'Bug', 'assignee' => 'me', 'label' => ['Frontend'], 'sprint' => 'active', 'created' => ['from' => '-7d'], 'blocked' => true], 120, 30)]);
 
     plainSearch($this, 'bugs assigned to me in frontend this sprint, made this week, blocked')->assertOk()->assertExactJson([
-        'filter' => ['type' => ['bug'], 'label' => ['frontend'], 'assignee' => ['me'], 'created' => ['from' => '-7d'], 'sprint' => ['current'], 'blocked' => true],
+        'filter' => ['type' => ['Bug'], 'label' => ['frontend'], 'assignee' => ['me'], 'created' => ['from' => '-7d'], 'sprint' => ['current'], 'blocked' => true],
         'dropped' => [],
     ]);
 

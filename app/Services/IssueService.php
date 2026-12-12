@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Enums\DateShift;
 use App\Enums\IssuePriority;
-use App\Enums\IssueType;
 use App\Enums\LinkType;
 use App\Enums\Resolution;
 use App\Enums\SprintState;
@@ -18,6 +17,7 @@ use App\Models\DevLink;
 use App\Models\Group;
 use App\Models\Issue;
 use App\Models\IssueLink;
+use App\Models\IssueType;
 use App\Models\Project;
 use App\Models\Status;
 use App\Models\User;
@@ -35,7 +35,7 @@ use Throwable;
 class IssueService
 {
     /** Relations needed to render an issue (IssueResource) and its activity diff. */
-    public const DISPLAY = ['project', 'status', 'assignee', 'group', 'reporter', 'epic', 'parent', 'labels', 'sprint', 'fixVersions', 'affectsVersions'];
+    public const DISPLAY = ['project', 'status', 'assignee', 'group', 'reporter', 'epic', 'parent', 'labels', 'sprint', 'fixVersions', 'affectsVersions', 'issueType'];
 
     public function __construct(
         private ProjectService $projects,
@@ -51,6 +51,7 @@ class IssueService
         private AttachmentService $attachments,
         private Entitlements $entitlements,
         private VersionService $versions,
+        private IssueTypeService $types,
     ) {}
 
     /**
@@ -76,7 +77,6 @@ class IssueService
 
             [$resolution, $original] = $this->resolution($project, null, $status, $data, $actor);
             $issue = Issue::create([
-                'type' => IssueType::Task,
                 'priority' => IssuePriority::Medium,
                 'status_id' => $status->id,
                 ...$attributes,
@@ -116,8 +116,8 @@ class IssueService
      * through LinkService::link so its checks and activity apply. $attachments copies the live files of the issue (and of each
      * cloned sub-task) as new files and rows (6-R16). All in one transaction: a failure leaves nothing behind (the copied
      * files are deleted).
-     * shortcut: a sub-task's own links and sub-tasks are not copied, and a sub-task cloned alone becomes a top-level issue;
-     * add them when asked.
+     * shortcut: a sub-task's own links and sub-tasks are not copied; add them when asked. A sub-task cloned alone stays
+     * under its parent (9-R14).
      */
     public function clone(Issue $issue, User $actor, bool $subtasks = false, bool $links = false, bool $attachments = false): Issue
     {
@@ -167,7 +167,9 @@ class IssueService
                 && throw ValidationException::withMessages(['attachments' => "Attachments on {$issue->key} changed while cloning. Try again."])->status(409);
             $byIssue = $rows->groupBy('issue_id');
 
-            $made = [$this->copy($issue, $actor, null, $byIssue->get($issue->id, collect()))];
+            // 9-R14: a level −1 issue cloned alone stays under the same parent (it needs one).
+            $parent = $issue->issueType->level < 0 && $issue->parent ? "{$issue->project->key}-{$issue->parent->number}" : null;
+            $made = [$this->copy($issue, $actor, $parent, $byIssue->get($issue->id, collect()))];
             $clone = $made[0][1];
             foreach ($subs as $sub) {
                 $made[] = $this->copy($sub->setRelation('project', $issue->project), $actor, $clone->key, $byIssue->get($sub->id, collect()));
@@ -215,7 +217,7 @@ class IssueService
     {
         $todo = $from->project->statuses()->get()->first(fn (Status $s) => $s->category === StatusCategory::ToDo);
         $copy = $this->create($from->project, $actor, [
-            'title' => $from->title, 'description' => $from->description, 'type' => $from->type->value, 'story_points' => $from->story_points,
+            'title' => $from->title, 'description' => $from->description, 'type' => $from->issueType->name, 'story_points' => $from->story_points,
             'labels' => $from->labels->pluck('name')->all(),
             'fix_versions' => $from->fixVersions->pluck('name')->all(), 'affects_versions' => $from->affectsVersions->pluck('name')->all(),
             ...($todo ? ['status' => $todo->name] : []), ...($parent ? ['parent' => $parent] : []),
@@ -691,7 +693,9 @@ class IssueService
         match ($field) {
             'key' => $query->orderBy('issues.project_id', $direction)->orderBy('issues.number', $direction),
             'priority' => $query->orderByRaw('FIELD(issues.priority, '.$this->quoted(IssuePriority::values()).') '.$direction),
-            'type' => $query->orderByRaw('FIELD(issues.type, '.$this->quoted(IssueType::values()).') '.$direction),
+            // 9-R13: higher levels first, then by name.
+            'type' => $query->orderBy(IssueType::select('level')->whereColumn('issue_types.id', 'issues.issue_type_id'), $direction === 'asc' ? 'desc' : 'asc')
+                ->orderBy(IssueType::select('name')->whereColumn('issue_types.id', 'issues.issue_type_id'), $direction),
             // Board order: the mapped column's position, then the status's place in that column.
             'status' => $query->orderBy($this->mappedColumn('columns.position'), $direction)->orderBy($this->mappedColumn('column_statuses.position'), $direction),
             'assignee' => $query->orderBy(User::select('name')->whereColumn('users.id', 'issues.assignee_id'), $direction),
@@ -735,9 +739,8 @@ class IssueService
         $labelIds = $status = null;
         $versionIds = [];
 
-        if (isset($data['type'])) {
-            $attributes['type'] = IssueType::from($data['type']);
-        }
+        $workspace = $project->loadMissing('workspace')->workspace;
+        $type = isset($data['type']) ? $this->types->resolve($workspace, $data['type']) : null;
         if (isset($data['priority'])) {
             $attributes['priority'] = IssuePriority::from($data['priority']);
         }
@@ -773,8 +776,13 @@ class IssueService
             $attributes['parent_id'] = $parent?->id;
         }
 
+        // 9-R3: a new issue without a type gets the default for where it sits.
+        $type ??= $issue ? null : $this->types->defaultFor($workspace, $parent?->issueType->level);
+        if ($type) {
+            $attributes['issue_type_id'] = $type->id;
+        }
         if (array_intersect(['type', 'epic', 'parent'], array_keys($data))) {
-            $this->validateLinks($project, $issue, $attributes, $epic, $parent);
+            $this->validateLinks($project, $issue, $type ?? $issue->issueType, $attributes, $epic, $parent);
         }
 
         return [$attributes, $labelIds, $status, $versionIds];
@@ -869,45 +877,56 @@ class IssueService
         }
     }
 
-    private function validateLinks(Project $project, ?Issue $issue, array $attributes, ?Issue $epic, ?Issue $parent): void
+    /**
+     * The epic and parent rules by level (Task 1 of step 9; the full level rule replaces it): an epic link joins a level 0
+     * issue to a level 1 one, a parent joins a level −1 issue to a level 0 one.
+     */
+    private function validateLinks(Project $project, ?Issue $issue, IssueType $type, array $attributes, ?Issue $epic, ?Issue $parent): void
     {
-        $type = $attributes['type'] ?? $issue?->type ?? IssueType::Task;
         $epic ??= array_key_exists('epic_id', $attributes) ? null : $issue?->epic;
         $parent ??= array_key_exists('parent_id', $attributes) ? null : $issue?->parent;
+        $retyped = $issue && $type->level !== $issue->issueType->level;
         $key = fn (Issue $i) => "{$project->key}-{$i->number}";
+        $a = fn (string $name) => (preg_match('/^[aeiou]/i', $name) ? 'an ' : 'a ').$name;
         $fail = fn (string $field, string $message) => throw ValidationException::withMessages([$field => $message]);
 
-        if ($epic) {
-            if ($type === IssueType::Epic) {
-                $fail('epic', 'Epics cannot belong to another epic.');
+        // An epic kept from before is checked again only when the type moves to another level.
+        if ($epic && (! $issue || $retyped || array_key_exists('epic_id', $attributes))) {
+            if ($type->level !== 0) {
+                $fail('epic', Str::plural($type->name).' cannot belong to an epic.');
             }
-            if ($epic->type !== IssueType::Epic) {
-                $fail('epic', "{$key($epic)} is a {$epic->type->value}, not an epic. Use the parent field to make a sub-task.");
+            if ($epic->issueType->level !== 1) {
+                $fail('epic', "{$key($epic)} is {$a($epic->issueType->name)}, not an epic. Use the parent field to make a sub-task.");
             }
         }
 
         if ($parent) {
-            if ($type === IssueType::Epic) {
-                $fail('parent', 'Epics cannot be sub-tasks.');
-            }
             if ($issue && $parent->is($issue)) {
                 $fail('parent', 'An issue cannot be its own parent.');
             }
-            if ($parent->type === IssueType::Epic) {
-                $fail('parent', "{$key($parent)} is an epic. Use the epic field to link to an epic.");
-            }
-            if ($parent->parent_id) {
-                $fail('parent', "{$key($parent)} is already a sub-task; sub-tasks are only one level deep.");
+            match (true) {
+                $parent->issueType->level === 1 => $fail('parent', "{$key($parent)} is {$a($parent->issueType->name)}. Use the epic field to link to an epic."),
+                $parent->issueType->level < 0 => $fail('parent', "{$key($parent)} is already a sub-task; sub-tasks are only one level deep."),
+                $parent->issueType->level > 1 => $fail('parent', "{$key($parent)} is {$a($parent->issueType->name)}, so it can't have sub-tasks."),
+                default => null,
+            };
+            if ($type->level !== -1) {
+                $fail('parent', Str::plural($type->name).' cannot be sub-tasks. Use the type '.$this->types->defaultFor($project->workspace, 0)->name.'.');
             }
             if ($issue?->subtasks()->exists()) {
                 $fail('parent', "{$key($issue)} has sub-tasks, so it cannot become a sub-task.");
             }
         }
 
-        if ($issue && $type === IssueType::Epic && $issue->type !== IssueType::Epic && $issue->subtasks()->exists()) {
-            $fail('type', "{$key($issue)} has sub-tasks, so it cannot become an epic.");
+        // 9-R6: level −1 needs a parent; checked when created, retyped or the parent is sent, so an old orphan stays editable.
+        if ($type->level === -1 && ! $parent && (! $issue || $retyped || array_key_exists('parent_id', $attributes))) {
+            $fail('parent', Str::plural($type->name).' need a parent. Send parent, or pick another type.');
         }
-        if ($issue && $type !== IssueType::Epic && $issue->type === IssueType::Epic && $issue->epicIssues()->exists()) {
+
+        if ($retyped && $type->level !== 0 && $issue->subtasks()->exists()) {
+            $fail('type', "{$key($issue)} has sub-tasks, so it cannot become {$a($type->name)}.");
+        }
+        if ($retyped && $issue->issueType->level === 1 && $issue->epicIssues()->exists()) {
             $fail('type', "{$key($issue)} has issues linked to it as an epic; unlink them before changing its type.");
         }
     }
@@ -1023,7 +1042,7 @@ class IssueService
         return [
             'title' => $issue->title,
             'description' => $issue->description,
-            'type' => $issue->type->value,
+            'type' => $issue->issueType->name,
             'priority' => $issue->priority->value,
             'status' => $issue->status->name,
             'resolution' => $issue->resolution?->value,

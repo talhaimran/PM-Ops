@@ -116,7 +116,7 @@ class ProjectExportService
 
     private function head(Project $project): array
     {
-        $project->loadMissing(['category', 'agentSettings']);
+        $project->loadMissing(['category', 'agentSettings', 'workspace']);
         $deactivated = DB::table('workspace_user')->where('workspace_id', $project->workspace_id)->whereNotNull('deactivated_at')->pluck('user_id')->flip();
 
         return [
@@ -133,6 +133,8 @@ class ProjectExportService
                 'statuses' => $c->statuses->map(fn ($s) => ['name' => $s->name, 'category' => $s->category->value, 'color' => $s->color])->all(),
             ])->all(),
             'labels' => $project->labels()->get()->map(fn ($l) => ['name' => $l->name, 'color' => $l->color])->all(),
+            // 9-R14: the workspace's types; each issue names its own.
+            'issue_types' => app(IssueTypeService::class)->options($project->workspace),
             'groups' => $project->groups()->orderBy('name')->get()->map(fn ($g) => ['name' => $g->name, 'handle' => $g->handle, 'role' => $g->pivot->role])->all(),
             // Everyone with a role here: direct_role is null when only a group gives it. Deactivated people stay, marked (5-D1).
             'members' => $project->members()->withPivot('direct_role')->orderBy('name')->get()->map(fn ($u) => [

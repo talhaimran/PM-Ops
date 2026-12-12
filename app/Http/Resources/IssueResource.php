@@ -19,7 +19,7 @@ class IssueResource extends JsonResource
     {
         $projectKey = $this->project->key;
         $link = fn (?Issue $i) => $i ? ['key' => "{$projectKey}-{$i->number}", 'title' => $i->title] : null;
-        $child = fn (Issue $i) => [...$link($i), 'type' => $i->type->value, 'status' => $i->status->name, 'category' => $i->status->category->value, 'status_color' => $i->status->color];
+        $child = fn (Issue $i) => [...$link($i), 'type' => $i->issueType->name, 'status' => $i->status->name, 'category' => $i->status->category->value, 'status_color' => $i->status->color];
 
         // Nested collections are resolved to plain arrays: Inertia would wrap nested resources in {data: …}.
         return $this->selected([
@@ -30,7 +30,8 @@ class IssueResource extends JsonResource
             'project' => $projectKey,
             'title' => $this->title,
             'description' => $this->description,
-            'type' => $this->type->value,
+            // 9-D2: the type's name (renamed and custom types have no lowercase key).
+            'type' => $this->issueType->name,
             'priority' => $this->priority->value,
             'status' => $this->status->name,
             'category' => $this->status->category->value,

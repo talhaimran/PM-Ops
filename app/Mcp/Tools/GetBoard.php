@@ -20,7 +20,7 @@ use Laravel\Mcp\Server\Tool;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('get_board')]
-#[Description('Show a project board: columns in order with issue cards sorted by rank (epics hidden), optionally filtered with a JSON filter (or the flat params).')]
+#[Description('Show a project board: columns in order with issue cards sorted by rank (epics and initiatives hidden), optionally filtered with a JSON filter (or the flat params).')]
 #[IsReadOnly]
 class GetBoard extends Tool
 {
@@ -49,7 +49,7 @@ class GetBoard extends Tool
             'project' => $schema->string()->description('Project key, e.g. WEB.')->required(),
             'filter' => JsonSchema::fromArray(FilterService::schema())->description('The filter model (preferred): one key per field, a value or a list of up to 20 (any of them); fields are AND. E.g. {"assignee":["me","unassigned"],"created":{"from":"-7d"},"blocked":false}. Wins over the flat params below.'),
             'assignee' => $schema->string()->description('Member email, or "unassigned".'),
-            'type' => $schema->string()->enum(['task', 'bug', 'story']),
+            'type' => $schema->string()->description('Issue type name or built-in key, e.g. Bug.'),
             'priority' => $schema->string()->enum(['lowest', 'low', 'medium', 'high', 'highest']),
             'label' => $schema->string()->description('Label name.'),
             'category' => $schema->string()->enum(StatusCategory::class)->description('Status category: to_do, in_progress or done.'),

@@ -59,6 +59,8 @@ export default function IssueView({
     heading: Heading = 'h1',
 }: IssueViewData & { activity?: ActivityEntry[]; full?: boolean; heading?: ElementType }) {
     const page = usePage();
+    const issueTypes = page.props.issue_types;
+    const level = issueTypes.find((t) => t.name === issue.type)?.level ?? 0;
     const errors = page.props.errors as Record<string, string>;
     const me = page.props.auth.user;
     const [editingTitle, setEditingTitle] = useState(false);
@@ -128,7 +130,7 @@ export default function IssueView({
         save({ ...(issue.category !== 'done' && done ? { status: done.name } : {}), ...data }, onSuccess);
     };
 
-    const linkList = (heading: string, items: IssueLink[] | undefined, subtasks = false) =>
+    const linkList = (heading: string, items: IssueLink[] | undefined) =>
         items && items.length > 0 ? (
             <section>
                 <h2 className="mb-2 font-semibold">{heading}</h2>
@@ -136,7 +138,7 @@ export default function IssueView({
                     {items.map((s) => (
                         <li key={s.key}>
                             <Link href={issueUrl(s.key)} className="flex items-center gap-2 px-3 py-2 hover:bg-card-2">
-                                <IssueTypeIcon type={s.type ?? 'task'} subtask={subtasks} />
+                                <IssueTypeIcon type={s.type ?? 'Task'} />
                                 <span className="shrink-0 text-muted">{s.key}</span>
                                 <span className="min-w-0 flex-1 truncate">{s.title}</span>
                                 {s.status && s.category && <StatusLozenge status={s.status} category={s.category} color={s.status_color} />}
@@ -210,7 +212,7 @@ export default function IssueView({
                             </Heading>
                         )}
                         <InputError message={errors.title} />
-                        {can.contribute && issue.type !== 'epic' && !issue.parent && (
+                        {can.contribute && level === 0 && !issue.parent && (
                             <SecondaryButton className="mt-3" onClick={() => setAddingSubtask(true)}>
                                 + Add sub-task
                             </SecondaryButton>
@@ -409,7 +411,7 @@ export default function IssueView({
                                 />,
                                 errors.due_date,
                             )}
-                            {issue.type !== 'epic' &&
+                            {level < 1 &&
                                 field(
                                     issue.parent ? 'Parent' : 'Epic',
                                     issue.parent ? (
@@ -435,8 +437,9 @@ export default function IssueView({
                             {field(
                                 'Type',
                                 <div className="flex items-center gap-1">
-                                    <IssueTypeIcon type={issue.type} subtask={!!issue.parent} className="ms-1" />
-                                    {picker('type', issue.type, plain(issue.parent ? options.types.filter((t) => t !== 'epic') : options.types))}
+                                    <IssueTypeIcon type={issue.type} className="ms-1" />
+                                    {/* A sub-task takes level −1 types; any other issue level 0 and up. */}
+                                    {picker('type', issue.type, plain(issueTypes.filter((t) => (t.level < 0) === !!issue.parent).map((t) => t.name)))}
                                 </div>,
                                 errors.type,
                             )}
@@ -502,7 +505,7 @@ export default function IssueView({
                 {full && issue.dev_links && <DevelopmentPanel issueKey={issue.key} links={issue.dev_links} canConnect={can.manage} />}
 
                 {full && linkList('Issues in this epic', issue.epic_issues)}
-                {full && linkList('Sub-tasks', issue.subtasks, true)}
+                {full && linkList('Sub-tasks', issue.subtasks)}
 
                 {full && (
                     <section>

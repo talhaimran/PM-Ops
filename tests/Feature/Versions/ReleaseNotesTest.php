@@ -71,7 +71,7 @@ test('the draft sends only the version\'s visible resolution Done issues, return
     [[$request]] = Http::recorded()->all();
     $body = $request['messages'][0]['content'];
     expect($body)->toContain('DONE-story checkout')->toContain('DONE-bug crash')->toContain('DONE-task tidy')->toContain('DONE-epic payments')
-        ->toContain('WEB-1')->toContain('"type":"story"')
+        ->toContain('WEB-1')->toContain('"type":"Story"')
         ->not->toContain('WONTDO')->not->toContain('OPEN-')->not->toContain('OTHER-version')->not->toContain('DELETED-')->not->toContain('FOREIGN-')
         // Descriptions are cut at 300 characters.
         ->toContain(str_repeat('d', 299).'X')->not->toContain('XY-OVER-300')

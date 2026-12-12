@@ -3,7 +3,6 @@
 namespace App\Http\Requests\Issues;
 
 use App\Enums\IssuePriority;
-use App\Enums\IssueType;
 use App\Enums\Resolution;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -15,7 +14,8 @@ class StoreIssueRequest extends FormRequest
         return [
             'title' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string', 'max:65535'],
-            'type' => [Rule::enum(IssueType::class)],
+            // 9-R3: a type name or built-in key of the issue's workspace (IssueTypeService::resolve).
+            'type' => ['string', 'max:40'],
             'priority' => [Rule::enum(IssuePriority::class)],
             'status' => ['string', 'max:100'],
             // Spec 7.4: only with a Done status; Duplicate needs the original's key.
@@ -44,7 +44,6 @@ class StoreIssueRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'type.enum' => 'The type must be one of: '.implode(', ', IssueType::values()).'.',
             'priority.enum' => 'The priority must be one of: '.implode(', ', IssuePriority::values()).'.',
             'resolution.enum' => 'The resolution must be one of: '.implode(', ', Resolution::values()).'.',
             'due_date.date_format' => 'The due date must be a date like 2026-12-31.',

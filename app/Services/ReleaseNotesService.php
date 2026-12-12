@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Enums\IssueType;
 use App\Models\AiRequest;
 use App\Models\Issue;
 use App\Models\Project;
@@ -47,12 +46,13 @@ class ReleaseNotesService
         $groups = ['features' => [], 'fixes' => [], 'improvements' => []];
         $done = $this->done($version, $viewer);
         foreach ($done->take(self::MAX_ISSUES) as $issue) {
-            $group = match ($issue->type) {
-                IssueType::Story, IssueType::Epic => 'features',
-                IssueType::Bug => 'fixes',
+            // 9-R14: by built-in key, so a renamed type keeps its group; custom types are improvements.
+            $group = match ($issue->issueType->key) {
+                'story', 'epic', 'initiative' => 'features',
+                'bug' => 'fixes',
                 default => 'improvements',
             };
-            $groups[$group][] = ['key' => $issue->key, 'title' => $issue->title, 'type' => $issue->type->value, 'resolved_at' => $issue->resolved_at?->toIso8601String()];
+            $groups[$group][] = ['key' => $issue->key, 'title' => $issue->title, 'type' => $issue->issueType->name, 'resolved_at' => $issue->resolved_at?->toIso8601String()];
         }
 
         return [...$groups, 'truncated' => $done->count() > self::MAX_ISSUES];
@@ -76,7 +76,7 @@ class ReleaseNotesService
             throw ValidationException::withMessages(['notes' => $stop]);
         }
         $issues = $this->done($version, $user)->take(self::MAX_ISSUES)->map(fn (Issue $i) => [
-            'key' => $i->key, 'type' => $i->type->value, 'title' => $i->title, 'description' => mb_substr((string) $i->description, 0, self::DESCRIPTION),
+            'key' => $i->key, 'type' => $i->issueType->name, 'title' => $i->title, 'description' => mb_substr((string) $i->description, 0, self::DESCRIPTION),
         ])->all();
         if (! $issues) {
             throw ValidationException::withMessages(['notes' => "No issue in {$version->name} is resolved Done yet, so there is nothing to draft from."]);

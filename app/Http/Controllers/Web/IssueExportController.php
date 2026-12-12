@@ -29,7 +29,7 @@ class IssueExportController extends Controller
                 $issues = (clone $query)->with(['project', 'status', 'assignee', 'group'])->offset($page * self::CHUNK)->limit(min(self::CHUNK, $cap - $sent))->get();
                 foreach ($issues as $issue) {
                     fputcsv($out, array_map(Csv::cell(...), [
-                        $issue->key, $issue->title, $issue->type->value, $issue->status->name, $issue->priority->value,
+                        $issue->key, $issue->title, $issue->issueType->name, $issue->status->name, $issue->priority->value,
                         $issue->assignee?->name, $issue->group?->name, $issue->story_points, $issue->due_date?->toDateString(),
                         $issue->created_at->toIso8601String(), $issue->updated_at->toIso8601String(),
                     ]), escape: '');

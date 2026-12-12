@@ -82,7 +82,7 @@ class VersionController extends Controller
 
     /**
      * The version's resolution Done issues you can see (at most 200, newest resolved first), grouped as release notes
-     * are: `features` (stories, epics), `fixes` (bugs), `improvements` (the rest), each {key, title, type, resolved_at}.
+     * are: `features` (stories, epics, initiatives), `fixes` (bugs), `improvements` (the rest), each {key, title, type, resolved_at}.
      * `meta.truncated` is true when there were more than 200 and the oldest resolved were left out.
      * Write the notes yourself; a person publishes them in PmOps.
      */

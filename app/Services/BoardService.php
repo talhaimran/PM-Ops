@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Enums\IssueType;
 use App\Events\ProjectChanged;
 use App\Models\Column;
 use App\Models\Issue;
@@ -20,14 +19,14 @@ class BoardService
     public function __construct(private IssueService $issues, private RankService $ranks) {}
 
     /**
-     * Columns in order, each with its non-epic issues sorted by rank; each card knows whether $viewer sees it blocked.
+     * Columns in order, each with its level 0 and −1 issues (9-D1) sorted by rank; each card knows whether $viewer sees it blocked.
      *
      * @return array{columns: Collection, truncated: bool}
      */
     public function board(Project $project, array $filters, User $viewer): array
     {
         $issues = $this->issues
-            ->filter($project->issues()->where('type', '!=', IssueType::Epic->value)->getQuery(), $filters, $viewer)
+            ->filter($project->issues()->onBoard()->getQuery(), $filters, $viewer)
             ->withBlocked($viewer)
             ->withPr()
             ->with(['assignee', 'labels', 'parent', 'status'])
@@ -69,7 +68,7 @@ class BoardService
             $siblings = Issue::where('project_id', $issue->project_id)
                 ->whereIn('status_id', $column->statuses->modelKeys())
                 ->whereKeyNot($issue->id)
-                ->where('type', '!=', IssueType::Epic->value);
+                ->onBoard();
 
             $position = match (true) {
                 isset($input['after']) => $this->ranks->positionAfter($issue, $siblings, $input['after'], $column->name),

@@ -227,7 +227,7 @@ test('Review Focus 3: bad filters are a 422 naming the field and the accepted fo
         ->and($error(str_repeat('assignee[]=&', 50), 'assignee'))->toBe('The assignee filter takes an email, me or unassigned, or a list of up to 20 of them.')
         ->and($error(http_build_query(['label' => array_fill(0, 21, 'x')]), 'label'))->toContain('up to 20')
         ->and($error('estimate[min]=x', 'estimate'))->toBe('The estimate filter takes {min, max} with numbers of 0 or more.')
-        ->and($error('type[]=bug&type[]=nope', 'type'))->toBe('The type filter must be one of: task, bug, story, epic.')
+        ->and($error('priority[]=high&priority[]=nope', 'priority'))->toBe('The priority filter must be one of: lowest, low, medium, high, highest.')
         ->and($error('via=email', 'via'))->toBe('The via filter must be one of: web, api, mcp, agent_run.')
         ->and($error('overdue=maybe', 'overdue'))->toBe('The overdue filter must be true or false.')
         ->and($error('created[from]=2026-02-30', 'created'))->toContain('YYYY-MM-DD');

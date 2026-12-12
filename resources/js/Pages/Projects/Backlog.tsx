@@ -297,7 +297,7 @@ function Row({ card, dragging = false }: { card: Card; dragging?: boolean }) {
         <div
             className={`flex h-11 items-center gap-2.5 rounded-ctl border px-3 ${dragging ? 'border-line-2 bg-card shadow-lift' : 'border-transparent bg-card-2 hover:border-line-2'}`}
         >
-            <IssueTypeIcon type={card.type} subtask={!!card.parent} />
+            <IssueTypeIcon type={card.type} />
             <Link href={issueUrl(card.key)} className="shrink-0 text-2xs text-muted hover:underline">
                 {card.key}
             </Link>

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\WorkspaceRole;
+use App\Services\IssueTypeService;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -25,6 +26,12 @@ class Workspace extends Model
         'two-factor-challenge', 'auth', 'profile', 'dashboard', 'projects', 'issues', 'comments', 'search',
         'settings', 'invitations', 'workspaces', 'api', 'mcp', 'docs', 'internal', 'up', 'build', 'storage', 'admin', 'new', 'support',
     ];
+
+    /** 9-R2: every new workspace (sign-up, admin API, seeder, tests) starts with the built-in issue types. */
+    protected static function booted(): void
+    {
+        static::created(fn (Workspace $workspace) => app(IssueTypeService::class)->seed($workspace));
+    }
 
     /** 6-D4: the logo's signed link (members of this workspace only, checked again on use), or null without one. */
     public function logoUrl(): ?string
@@ -73,6 +80,11 @@ class Workspace extends Model
     public function statuses(): HasMany
     {
         return $this->hasMany(Status::class);
+    }
+
+    public function issueTypes(): HasMany
+    {
+        return $this->hasMany(IssueType::class);
     }
 
     public function entitlements(): HasMany

@@ -3,10 +3,10 @@
 namespace App\Services\Ai;
 
 use App\Enums\IssuePriority;
-use App\Enums\IssueType;
 use App\Models\AgentRun;
 use App\Models\Comment;
 use App\Models\Issue;
+use App\Models\IssueType;
 use App\Models\ProjectAgentSettings;
 use App\Models\User;
 use App\Services\ActivityLogger;
@@ -56,7 +56,7 @@ class RunPrompt
             'children' => Issue::visibleTo($run->user)->where(fn ($q) => $q->where('parent_id', $issue->id)->orWhere('epic_id', $issue->id))
                 ->with(['project', 'status'])->orderBy('number')->limit(self::CHILDREN)->get()
                 ->map(fn (Issue $child) => ['key' => $child->key, 'title' => $child->title, 'status' => $child->status->name])->all(),
-            'field_options' => ['type' => IssueType::values(), 'priority' => IssuePriority::values()],
+            'field_options' => ['type' => IssueType::where('workspace_id', $issue->project->workspace_id)->orderByDesc('level')->orderBy('id')->pluck('name')->all(), 'priority' => IssuePriority::values()],
         ];
         $ask = $run->instruction !== null ? "The person who started this run asks:\n{$run->instruction}\n\n" : '';
 
@@ -73,7 +73,7 @@ class RunPrompt
         return [
             'key' => $issue->key,
             'title' => $issue->title,
-            'type' => $issue->type->value,
+            'type' => $issue->issueType->name,
             'priority' => $issue->priority->value,
             'status' => $issue->status->name,
             'resolution' => $issue->resolution?->value,

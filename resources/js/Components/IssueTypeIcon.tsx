@@ -1,20 +1,48 @@
-import { Bookmark, Bug, CornerDownRight, LucideIcon, SquareCheck, Zap } from 'lucide-react';
+import { PageProps } from '@/types';
+import { usePage } from '@inertiajs/react';
+import {
+    Bookmark,
+    Bug,
+    CornerDownRight,
+    FileText,
+    Flag,
+    FlaskConical,
+    Layers,
+    Lightbulb,
+    LucideIcon,
+    Rocket,
+    Shield,
+    Siren,
+    SquareCheck,
+    Star,
+    Target,
+    Wrench,
+    Zap,
+} from 'lucide-react';
 
-// Design system type chips: a Lucide icon on the type's tint. The label makes sure colour is never the only signal.
-const icons: Record<string, { tint: string; label: string; Icon: LucideIcon }> = {
-    task: { tint: 'tint-slate', label: 'Task', Icon: SquareCheck },
-    story: { tint: 'tint-cobalt', label: 'Story', Icon: Bookmark },
-    bug: { tint: 'tint-coral', label: 'Bug', Icon: Bug },
-    epic: { tint: 'tint-amber', label: 'Epic', Icon: Zap },
-    subtask: { tint: 'tint-sky', label: 'Sub-task', Icon: CornerDownRight },
+// 9-R4: IssueTypeService::ICONS and COLORS. Literal class names, so Tailwind keeps them.
+const icons: Record<string, LucideIcon> = { SquareCheck, Bookmark, Bug, Zap, CornerDownRight, Flag, FlaskConical, Siren, Target, Layers, Rocket, Lightbulb, Wrench, FileText, Shield, Star };
+const tints: Record<string, string> = {
+    slate: 'tint-slate',
+    sky: 'tint-sky',
+    amber: 'tint-amber',
+    cobalt: 'tint-cobalt',
+    coral: 'tint-coral',
+    teal: 'tint-teal',
+    sand: 'tint-sand',
+    good: 'tint-good',
+    bad: 'tint-bad',
 };
 
-/** `subtask` wins over `type`: a sub-task has its own icon. */
-export default function IssueTypeIcon({ type, subtask = false, className = '' }: { type: string; subtask?: boolean; className?: string }) {
-    const { tint, label, Icon } = icons[subtask ? 'subtask' : type] ?? icons.task;
+/** Design system type chip: the workspace type's icon on its tint (shared `issue_types`). The label makes sure colour is never the only signal. */
+export default function IssueTypeIcon({ type, className = '' }: { type: string; className?: string }) {
+    const known = usePage<PageProps>().props.issue_types?.find((t) => t.name === type);
+    // An unknown name gets Task's look with its own label.
+    const Icon = icons[known?.icon ?? 'SquareCheck'] ?? SquareCheck;
+    const tint = tints[known?.color ?? 'slate'] ?? tints.slate;
 
     return (
-        <span role="img" aria-label={label} title={label} className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-xs ${tint} ${className}`}>
+        <span role="img" aria-label={type} title={type} className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-xs ${tint} ${className}`}>
             <Icon className="h-3.5 w-3.5" aria-hidden="true" />
         </span>
     );
