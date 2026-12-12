@@ -4,6 +4,7 @@ use App\Models\Issue;
 use App\Models\IssueType;
 use App\Models\User;
 use App\Services\IssueService;
+use App\Services\IssueTypeService;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Process;
@@ -172,4 +173,48 @@ test('PR 90: a retype of P racing an update of its child C (C.id < P.id) naming 
     $result = $process->wait();
     expect(trim($result->output()))->toBe('refused:WEB-4 has child issues at level −1, so it must stay at level 0.')
         ->and($parent->fresh()->issueType->name)->toBe('Story');
+});
+
+test('PR 4: a type delete waits for an issue being created with it, then is refused as used', function () {
+    $spike = app(IssueTypeService::class)->create($this->ws, $this->ann, ['name' => 'Spike', 'icon' => 'FlaskConical', 'color' => 'teal', 'level' => 0]);
+    $locker = hierarchyLocker();
+    $locker->beginTransaction();
+    // An issue created with the type, not yet committed: its insert holds the FK's share lock on the type row.
+    $locker->table('issues')->insert([
+        'project_id' => $this->web->id, 'number' => 2, 'title' => 'Spike it', 'issue_type_id' => $spike->id, 'priority' => 'medium',
+        'status_id' => $this->story->status_id, 'rank' => 1, 'version' => 1, 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    DB::statement('SET SESSION innodb_lock_wait_timeout = 1');
+    $delete = fn () => app(IssueTypeService::class)->delete($spike, $this->ann);
+
+    try {
+        expect($delete)->toThrow(QueryException::class, 'Lock wait timeout');
+        $locker->commit();
+    } finally {
+        $locker->transactionLevel() && $locker->rollBack();
+    }
+
+    expect($delete)->toThrow(ValidationException::class, 'Spike is used by 1 issue.');
+    expect(IssueType::find($spike->id))->not->toBeNull()->and(Issue::where('issue_type_id', $spike->id)->count())->toBe(1);
+});
+
+test('PR 4: an issue created with a type an Admin is deleting waits, then finds no type and saves nothing', function () {
+    $spike = app(IssueTypeService::class)->create($this->ws, $this->ann, ['name' => 'Spike', 'icon' => 'FlaskConical', 'color' => 'teal', 'level' => 0]);
+    $locker = hierarchyLocker();
+    $locker->beginTransaction();
+    // The delete, as the service makes it: lock the row, find no issue, delete; not yet committed.
+    $locker->table('issue_types')->where('id', $spike->id)->lockForUpdate()->first();
+    $locker->table('issue_types')->where('id', $spike->id)->delete();
+    DB::statement('SET SESSION innodb_lock_wait_timeout = 1');
+    $create = fn () => $this->issues->create($this->web, $this->ann, ['title' => 'Spike it', 'type' => 'Spike']);
+
+    try {
+        expect($create)->toThrow(QueryException::class, 'Lock wait timeout');
+        $locker->commit();
+    } finally {
+        $locker->transactionLevel() && $locker->rollBack();
+    }
+
+    expect($create)->toThrow(ValidationException::class, 'Unknown type "Spike".');
+    expect(Issue::count())->toBe(1);
 });

@@ -58,6 +58,12 @@ class WorkspacePolicy
         return $this->admin($user, $workspace);
     }
 
+    /** Settings → Issue types (spec 7.6, 9-R5): web only for Owners and Admins. */
+    public function manageIssueTypes(User $user, Workspace $workspace): Response
+    {
+        return $this->admin($user, $workspace);
+    }
+
     /** Settings → Projects (spec 7.15): categories, web only. */
     public function manageCategories(User $user, Workspace $workspace): Response
     {
