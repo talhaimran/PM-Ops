@@ -2,9 +2,11 @@
 
 use App\Enums\ProjectRole;
 use App\Models\AuditLog;
+use App\Models\Issue;
 use App\Models\IssueType;
 use App\Models\User;
 use App\Services\IssueService;
+use App\Services\IssueTypeService;
 
 /*
  * Step 9 PR 4, review attack tests: what IssueTypeSettingsAttackTest does not reach. Each asserts the safe behaviour.
@@ -43,7 +45,7 @@ test('another workspace\'s type id is a plain 404 on update and delete and never
 });
 
 test('id in the body is ignored on edit', function () {
-    $spike = app(App\Services\IssueTypeService::class)->create($this->ws, $this->owner, $this->spike);
+    $spike = app(IssueTypeService::class)->create($this->ws, $this->owner, $this->spike);
     $bug = ($this->type)('Bug');
     $this->actingAs($this->owner)->patch(w("/settings/issue-types/{$spike->id}"), ['id' => $bug->id, 'name' => 'Probe'])->assertSessionHasNoErrors();
     expect($spike->fresh()->name)->toBe('Probe')->and($bug->fresh()->name)->toBe('Bug');
@@ -100,7 +102,7 @@ test('a level change is refused while only a soft-deleted issue uses the type', 
     $bug = ($this->type)('Bug');
     $issue = makeIssue($this->web, $this->owner, ['type' => 'Bug']);
     app(IssueService::class)->delete($issue, $this->owner);
-    expect(App\Models\Issue::find($issue->id))->toBeNull()->and(App\Models\Issue::withTrashed()->find($issue->id))->not->toBeNull();
+    expect(Issue::find($issue->id))->toBeNull()->and(Issue::withTrashed()->find($issue->id))->not->toBeNull();
 
     $this->actingAs($this->owner)->from(w('/settings/issue-types'));
     $this->patch(w("/settings/issue-types/{$bug->id}"), ['level' => 1])->assertSessionHasErrors('type');

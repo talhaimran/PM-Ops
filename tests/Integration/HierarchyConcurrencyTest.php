@@ -218,3 +218,66 @@ test('PR 4: an issue created with a type an Admin is deleting waits, then finds 
     expect($create)->toThrow(ValidationException::class, 'Unknown type "Spike".');
     expect(Issue::count())->toBe(1);
 });
+
+test('PR 4 fix: an Admin\'s level change or delete of a type waits for a creator holding it, then gets the clean "used by" refusal', function (string $op) {
+    $spike = app(IssueTypeService::class)->create($this->ws, $this->ann, ['name' => 'Spike', 'icon' => 'FlaskConical', 'color' => 'teal', 'level' => 0]);
+    // The creator, held open: it read the type with a share lock (as resolve does in a transaction) and inserted its issue.
+    $locker = hierarchyLocker();
+    $locker->beginTransaction();
+    $locker->select('select id from issue_types where id = ? lock in share mode', [$spike->id]);
+    $locker->table('issues')->insert([
+        'project_id' => $this->web->id, 'number' => 2, 'title' => 'Spike it', 'issue_type_id' => $spike->id, 'priority' => 'medium',
+        'status_id' => $this->story->status_id, 'rank' => 1, 'version' => 1, 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    $code = <<<'PHP'
+        app(App\Services\CurrentWorkspace::class)->set(App\Models\Workspace::findOrFail((int) getenv('PM_WS')));
+        $type = App\Models\IssueType::findOrFail((int) getenv('PM_TYPE'));
+        $user = App\Models\User::findOrFail((int) getenv('PM_USER'));
+        try {
+            getenv('PM_OP') === 'delete' ? app(App\Services\IssueTypeService::class)->delete($type, $user) : app(App\Services\IssueTypeService::class)->update($type, $user, ['level' => 1]);
+            echo 'saved';
+        } catch (Illuminate\Validation\ValidationException $e) {
+            echo 'refused:'.collect($e->errors())->flatten()->first();
+        } catch (Throwable $e) {
+            echo 'error:'.$e->getMessage();
+        }
+        PHP;
+    $process = Process::path(base_path())->env([
+        'APP_ENV' => 'testing', 'DB_CONNECTION' => 'mysql', 'DB_DATABASE' => config('database.connections.mysql.database'),
+        'CACHE_STORE' => 'array', 'SESSION_DRIVER' => 'array', 'BROADCAST_CONNECTION' => 'null', 'QUEUE_CONNECTION' => 'sync', 'MAIL_MAILER' => 'array',
+        'PM_WS' => (string) $this->ws->id, 'PM_TYPE' => (string) $spike->id, 'PM_USER' => (string) $this->ann->id, 'PM_OP' => $op,
+    ])->timeout(120)->start([PHP_BINARY, 'artisan', 'tinker', '--execute='.$code]);
+
+    try {
+        $waiting = false;
+        for ($i = 0; $i < 300 && ! $waiting && $process->running(); $i++) {
+            $waiting = DB::table('information_schema.processlist')->whereRaw('id <> connection_id()')->where('db', config('database.connections.mysql.database'))
+                ->where('info', 'like', '%issue_types%for update%')->exists();
+            $waiting || usleep(100_000);
+        }
+        expect($waiting)->toBeTrue();
+        $locker->commit();
+    } finally {
+        $locker->transactionLevel() && $locker->rollBack();
+    }
+
+    expect(trim($process->wait()->output()))->toBe('refused:Spike is used by 1 issue. Rename it instead, or move those issues to another type first.')
+        ->and(IssueType::find($spike->id)->level)->toBe(0);
+})->with(['delete', 'level change' => 'level']);
+
+test('PR 4 fix: a create that resolved a type first makes a delete wait; one starting after the delete is a plain 422', function () {
+    $spike = app(IssueTypeService::class)->create($this->ws, $this->ann, ['name' => 'Spike', 'icon' => 'FlaskConical', 'color' => 'teal', 'level' => 0]);
+    // In a transaction, resolve takes the type row with a share lock, so a delete's FOR UPDATE can't slip in before the insert.
+    $locker = hierarchyLocker();
+    $locker->beginTransaction();
+    DB::beginTransaction();
+    app(IssueTypeService::class)->resolve($this->ws, 'Spike');
+    DB::statement('SET SESSION innodb_lock_wait_timeout = 1');
+    try {
+        expect(fn () => $locker->table('issue_types')->where('id', $spike->id)->lockForUpdate()->first())->toThrow(QueryException::class, 'Lock wait timeout');
+    } finally {
+        DB::rollBack();
+        $locker->rollBack();
+    }
+});

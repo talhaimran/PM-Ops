@@ -6,7 +6,6 @@ use App\Models\IssueType;
 use App\Models\User;
 use App\Models\Workspace;
 use Illuminate\Database\UniqueConstraintViolationException;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -43,7 +42,10 @@ class IssueTypeService
     {
         $ref = trim($ref);
         // The columns' collation compares in any case.
-        $type = $workspace->issueTypes()->where(fn ($q) => $q->where('name', $ref)->orWhere('key', $ref))->orderByRaw('name = ? desc', [$ref])->first();
+        // In a transaction the row is share-locked until commit, so a delete of it (FOR UPDATE) waits for this write, then counts it.
+        // Lock order: project and issue rows first, the type row last; a type delete takes only type rows.
+        $type = $workspace->issueTypes()->where(fn ($q) => $q->where('name', $ref)->orWhere('key', $ref))->orderByRaw('name = ? desc', [$ref])
+            ->when(DB::transactionLevel() > 0, fn ($q) => $q->sharedLock())->first();
 
         return $type ?? throw ValidationException::withMessages([
             $field => "Unknown type \"{$ref}\". Types in this workspace: ".collect($this->options($workspace))->pluck('name')->implode(', ').'.',
@@ -168,16 +170,20 @@ class IssueTypeService
         }
     }
 
-    /** Locks every type at this one's level (id order) and returns this one, fresh; a type gone by now is the usual 404. */
+    /**
+     * Locks the workspace's types in id order (FOR UPDATE: waits for any creator holding one with a share lock, see
+     * `resolve`) and returns this one, fresh. It must be the transaction's first read: the snapshot then starts after
+     * the locks are granted, so the usage count below sees what a creator committed meanwhile. No issue row is locked
+     * here, so a deleter takes only type rows and cannot close a cycle with a save that holds an issue and wants a type.
+     * shortcut: one transaction that resolves several types (bulk create, import) can still deadlock with this, MySQL
+     * aborts one of them; upgrade if it shows up.
+     */
     private function lockSiblings(IssueType $type): IssueType
     {
-        $level = IssueType::whereKey($type->id)->value('level')
-            ?? throw ValidationException::withMessages(['type' => "{$type->name} no longer exists."])->status(404);
-        /** @var Collection<int, IssueType> $siblings */
-        $siblings = IssueType::where('workspace_id', $type->workspace_id)->where('level', $level)->orderBy('id')->lockForUpdate()->get();
+        $all = IssueType::where('workspace_id', $type->workspace_id)->orderBy('id')->lockForUpdate()->get();
 
-        return $siblings->firstWhere('id', $type->id)
-            ?? throw ValidationException::withMessages(['type' => "{$type->name} was just changed. Reload and try again."])->status(409);
+        return $all->firstWhere('id', $type->id)
+            ?? throw ValidationException::withMessages(['type' => "{$type->name} no longer exists."])->status(404);
     }
 
     private function ensureUnused(IssueType $type): void
