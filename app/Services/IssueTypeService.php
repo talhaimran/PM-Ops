@@ -55,10 +55,12 @@ class IssueTypeService
     /**
      * 9-R3: the type a new issue gets without one: Task (else the first level 0 type) with no parent, else the first
      * type a level below the parent. A parent with no level below it gets the no-parent default; the level rule refuses it.
+     * In a transaction the row is share-locked until commit (as `resolve` does), so a delete or level change of it waits for the create.
      */
     public function defaultFor(Workspace $workspace, ?int $parentLevel): IssueType
     {
-        $at = fn (int $level) => $workspace->issueTypes()->level($level)->orderByRaw("`key` = 'task' desc")->orderBy('id')->first();
+        $at = fn (int $level) => $workspace->issueTypes()->level($level)->orderByRaw("`key` = 'task' desc")->orderBy('id')
+            ->when(DB::transactionLevel() > 0, fn ($q) => $q->sharedLock())->first();
 
         return ($parentLevel === null ? null : $at($parentLevel - 1)) ?? $at(0);
     }
@@ -85,7 +87,8 @@ class IssueTypeService
 
     /**
      * Rename, re-icon and recolour freely; a level change only while no issue (soft-deleted included) uses the type.
-     * The types at the old level are locked in id order, so two changes can't both leave a level empty.
+     * All the workspace's types are locked in id order (`lockSiblings`), so two changes can't both leave a level empty.
+     * The transaction retries (3 attempts) when it is the deadlock victim; its closure writes only inside it (rows and audit row), so a re-run is safe.
      */
     public function update(IssueType $type, User $actor, array $data): IssueType
     {
@@ -109,7 +112,7 @@ class IssueTypeService
             $this->audit->log('issue_type.updated', $fresh, ['before' => $before, 'after' => $changes], $workspace, $actor);
 
             return $fresh;
-        });
+        }, 3);
     }
 
     /** Only while no issue (soft-deleted included) uses it and its level keeps another type; `issue_type_id`'s FK is the backstop. */
@@ -122,7 +125,7 @@ class IssueTypeService
             $this->ensureLevelKept($fresh);
             $fresh->delete();
             $this->audit->log('issue_type.deleted', $fresh, $fresh->only(['name', 'level', 'icon', 'color']), $workspace, $actor);
-        });
+        }, 3);
     }
 
     /** A type of $workspace by id; another workspace's id is the same 404 as a missing one and lists this workspace's names only. */

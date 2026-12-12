@@ -22,6 +22,30 @@ function hierarchyLocker()
     return DB::connection('locker');
 }
 
+/** An Admin's delete or level change of a type in its own process (started, not awaited). */
+function typeAdminProcess(int $workspace, int $type, int $user, string $op)
+{
+    $code = <<<'PHP'
+        app(App\Services\CurrentWorkspace::class)->set(App\Models\Workspace::findOrFail((int) getenv('PM_WS')));
+        $type = App\Models\IssueType::findOrFail((int) getenv('PM_TYPE'));
+        $user = App\Models\User::findOrFail((int) getenv('PM_USER'));
+        try {
+            getenv('PM_OP') === 'delete' ? app(App\Services\IssueTypeService::class)->delete($type, $user) : app(App\Services\IssueTypeService::class)->update($type, $user, ['level' => 1]);
+            echo 'saved';
+        } catch (Illuminate\Validation\ValidationException $e) {
+            echo 'refused:'.collect($e->errors())->flatten()->first();
+        } catch (Throwable $e) {
+            echo 'error:'.$e->getMessage();
+        }
+        PHP;
+
+    return Process::path(base_path())->env([
+        'APP_ENV' => 'testing', 'DB_CONNECTION' => 'mysql', 'DB_DATABASE' => config('database.connections.mysql.database'),
+        'CACHE_STORE' => 'array', 'SESSION_DRIVER' => 'array', 'BROADCAST_CONNECTION' => 'null', 'QUEUE_CONNECTION' => 'sync', 'MAIL_MAILER' => 'array',
+        'PM_WS' => (string) $workspace, 'PM_TYPE' => (string) $type, 'PM_USER' => (string) $user, 'PM_OP' => $op,
+    ])->timeout(120)->start([PHP_BINARY, 'artisan', 'tinker', '--execute='.$code]);
+}
+
 beforeEach(function () {
     $this->ann = User::factory()->create();
     $this->ws = makeWorkspace($this->ann, 'acme');
@@ -230,24 +254,7 @@ test('PR 4 fix: an Admin\'s level change or delete of a type waits for a creator
         'status_id' => $this->story->status_id, 'rank' => 1, 'version' => 1, 'created_at' => now(), 'updated_at' => now(),
     ]);
 
-    $code = <<<'PHP'
-        app(App\Services\CurrentWorkspace::class)->set(App\Models\Workspace::findOrFail((int) getenv('PM_WS')));
-        $type = App\Models\IssueType::findOrFail((int) getenv('PM_TYPE'));
-        $user = App\Models\User::findOrFail((int) getenv('PM_USER'));
-        try {
-            getenv('PM_OP') === 'delete' ? app(App\Services\IssueTypeService::class)->delete($type, $user) : app(App\Services\IssueTypeService::class)->update($type, $user, ['level' => 1]);
-            echo 'saved';
-        } catch (Illuminate\Validation\ValidationException $e) {
-            echo 'refused:'.collect($e->errors())->flatten()->first();
-        } catch (Throwable $e) {
-            echo 'error:'.$e->getMessage();
-        }
-        PHP;
-    $process = Process::path(base_path())->env([
-        'APP_ENV' => 'testing', 'DB_CONNECTION' => 'mysql', 'DB_DATABASE' => config('database.connections.mysql.database'),
-        'CACHE_STORE' => 'array', 'SESSION_DRIVER' => 'array', 'BROADCAST_CONNECTION' => 'null', 'QUEUE_CONNECTION' => 'sync', 'MAIL_MAILER' => 'array',
-        'PM_WS' => (string) $this->ws->id, 'PM_TYPE' => (string) $spike->id, 'PM_USER' => (string) $this->ann->id, 'PM_OP' => $op,
-    ])->timeout(120)->start([PHP_BINARY, 'artisan', 'tinker', '--execute='.$code]);
+    $process = typeAdminProcess($this->ws->id, $spike->id, $this->ann->id, $op);
 
     try {
         $waiting = false;
@@ -281,3 +288,30 @@ test('PR 4 fix: a create that resolved a type first makes a delete wait; one sta
         $locker->rollBack();
     }
 });
+
+test('PR 4 fix 2: a create without a type share-locks the default it picked, so an Admin\'s delete or level change waits, then is refused as used', function (string $op) {
+    $task = $this->ws->issueTypes()->where('key', 'task')->sole();
+    // The create, held open after it picked its default type (inside the transaction, as IssueService::create does).
+    DB::beginTransaction();
+    try {
+        expect(app(IssueTypeService::class)->defaultFor($this->ws, null)->id)->toBe($task->id);
+        $process = typeAdminProcess($this->ws->id, $task->id, $this->ann->id, $op);
+        $waiting = false;
+        for ($i = 0; $i < 300 && ! $waiting && $process->running(); $i++) {
+            $waiting = DB::table('information_schema.processlist')->whereRaw('id <> connection_id()')->where('db', config('database.connections.mysql.database'))
+                ->where('info', 'like', '%issue_types%for update%')->exists();
+            $waiting || usleep(100_000);
+        }
+        expect($waiting)->toBeTrue();
+        DB::table('issues')->insert([
+            'project_id' => $this->web->id, 'number' => 2, 'title' => 'Default', 'issue_type_id' => $task->id, 'priority' => 'medium',
+            'status_id' => $this->story->status_id, 'rank' => 1, 'version' => 1, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::commit();
+    } finally {
+        DB::transactionLevel() && DB::rollBack();
+    }
+
+    expect(trim($process->wait()->output()))->toBe('refused:Task is used by 1 issue. Rename it instead, or move those issues to another type first.')
+        ->and(IssueType::find($task->id)->level)->toBe(0);
+})->with(['delete', 'level change' => 'level']);
