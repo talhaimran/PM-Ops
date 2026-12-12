@@ -85,6 +85,8 @@ class IssueResource extends JsonResource
             // 9-R12: the hierarchy's own names, only on the single issue (IssueService::loadFull): visible children by project, then rank,
             // visible ancestors top-down (a hidden one ends the list) and the rollup over the visible children (9-R11).
             'children' => $this->whenLoaded('children', fn () => $this->children->map($child)->all()),
+            // At most 100 children are listed; true when more exist (get_issue_tree reads them all).
+            'children_truncated' => $this->whenLoaded('children', fn () => $this->resource->childrenTruncated),
             'ancestors' => $this->when($this->resource->ancestors !== null, fn () => $this->resource->ancestors),
             'rollup' => $this->when($this->resource->rollup !== null, fn () => $this->resource->rollup),
             'comments' => $this->whenLoaded('comments', fn () => CommentResource::collection($this->comments)->resolve()),

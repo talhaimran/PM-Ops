@@ -140,3 +140,40 @@ test('get_issue_tree\'s summary counts the nodes the reader gets', function () {
         ->and($text('WEB-3'))->toContain('2 issues in this branch')
         ->and($text('WEB-4'))->toContain('1 issues in this branch');
 });
+
+test('a single issue lists at most 100 children and says when more exist; hidden children never turn it on', function () {
+    $ops = makeProject($this->ann, 'OPS');
+    $epic = treeIssue('WEB-2');
+    // Copies of WEB-5 (a Task under the epic) with new numbers: 1 + $n children of WEB-2 besides WEB-3.
+    $copy = function (Issue $from, int $n) {
+        $next = Issue::withTrashed()->where('project_id', $from->project_id)->max('number');
+        foreach (range(1, $n) as $i) {
+            $from->replicate()->forceFill(['number' => $next + $i, 'rank' => ($next + $i) * 1024])->saveQuietly();
+        }
+    };
+    $read = fn () => [$this->getJson('/api/v1/issues/WEB-2')->assertOk()->json('data'), mcpJson($this->token, 'get_issue', ['issue' => 'WEB-2'])];
+    [, $this->token] = makeAgent($this->ann);
+    apiAs($this->ann);
+
+    // Exactly 100: WEB-3, WEB-5 and 98 copies.
+    $copy(treeIssue('WEB-5'), 98);
+    foreach ($read() as $data) {
+        expect([count($data['children']), $data['children_truncated'], $data['rollup']['children']])->toBe([100, false, 100]);
+    }
+    // Hidden ones (in OPS, for an agent limited to WEB) never count.
+    $hiddenChild = makeIssue($ops, $this->ann, ['title' => 'Hidden', 'type' => 'epic']);
+    $hiddenChild->forceFill(['parent_id' => $epic->id])->saveQuietly();
+    [, $scoped] = makeAgent($this->ann, projects: ['WEB']);
+    $scopedData = mcpJson($scoped, 'get_issue', ['issue' => 'WEB-2']);
+    expect([count($scopedData['children']), $scopedData['children_truncated'], $scopedData['rollup']['children']])->toBe([100, false, 100]);
+
+    // 101 visible: the reader with OPS.
+    $this->flushHeaders();
+    app('auth')->forgetGuards();
+    apiAs($this->ann);
+    foreach ($read() as $data) {
+        expect([count($data['children']), $data['children_truncated'], $data['rollup']['children']])->toBe([100, true, 101]);
+    }
+    // Lists don't carry it.
+    $this->getJson('/api/v1/projects/WEB/issues')->assertOk()->assertJsonMissingPath('data.0.children_truncated');
+});

@@ -29,10 +29,18 @@ class IssueTreeService
         return $up;
     }
 
-    /** Direct children $viewer can see, by project, then rank. @return Collection<int, Issue> */
+    /**
+     * Direct children $viewer can see, by project, then rank: at most $limit. Sets $issue->childrenTruncated when more exist
+     * (one extra row tells, no extra query); get_issue_tree reads the whole branch.
+     *
+     * @return Collection<int, Issue>
+     */
     public function children(Issue $issue, User $viewer, int $limit = 100): Collection
     {
-        return $this->childrenOf([$issue->id], $viewer, $limit);
+        $children = $this->childrenOf([$issue->id], $viewer, $limit + 1);
+        $issue->childrenTruncated = $children->count() > $limit;
+
+        return $children->take($limit);
     }
 
     /** @return array{children: int, done: int, percent: int, points: array{total: float, done: float}, due: array{earliest: ?string, latest: ?string}} */
