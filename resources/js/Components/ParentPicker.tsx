@@ -29,6 +29,7 @@ export default function ParentPicker({
     const [query, setQuery] = useState('');
     const [options, setOptions] = useState<Option[] | null>(null);
     const [open, setOpen] = useState(false);
+    const [failed, setFailed] = useState(false);
 
     // Loaded when the list opens and on each pause in typing; a slower, older answer never replaces a newer one.
     useEffect(() => {
@@ -37,10 +38,14 @@ export default function ParentPicker({
         const timer = setTimeout(async () => {
             try {
                 const response = await fetch(`${route('issues.parent-options', issueKey)}?q=${encodeURIComponent(query)}`, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
-                const body = response.ok ? ((await response.json()) as { data: Option[] }) : { data: [] };
-                if (current) setOptions(body.data);
+                if (!response.ok) throw new Error('load failed');
+                const body = (await response.json()) as { data: Option[] };
+                if (current) {
+                    setFailed(false);
+                    setOptions(body.data);
+                }
             } catch {
-                if (current) setOptions([]);
+                if (current) setFailed(true);
             }
         }, query === '' ? 0 : 200);
         return () => {
@@ -74,8 +79,11 @@ export default function ParentPicker({
                     autoComplete="off"
                 />
                 <ComboboxOptions anchor="bottom start" className="z-30 mt-1 max-h-60 w-[var(--input-width)] overflow-auto rounded-ctl border border-line bg-card py-1 shadow-pop [--anchor-gap:4px]">
-                    {options?.length === 0 && <p className="px-3 py-2 text-sm text-muted">No issue can be the parent.</p>}
-                    {options?.map((o) => (
+                    {failed && <p className="px-3 py-2 text-sm text-muted">Could not load. Try again.</p>}
+                    {!failed && options?.length === 0 && (
+                        <p className="px-3 py-2 text-sm text-muted">{query.trim() === '' ? 'No issue can be the parent.' : 'No match. Type a key like WEB-2 or part of a title.'}</p>
+                    )}
+                    {!failed && options?.map((o) => (
                         <ComboboxOption key={o.key} value={o} className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm data-[focus]:bg-card-2">
                             <IssueTypeIcon type={o.type} />
                             <span className="shrink-0 font-medium">{o.key}</span>

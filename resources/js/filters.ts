@@ -47,6 +47,8 @@ export interface FieldDef {
     plural: string;
     kind: Kind;
     choices?: (o: FilterOptions) => Choice[];
+    /** An old name the server still reads (9-D2): its chip shows when set, but Add filter doesn't offer it. */
+    legacy?: boolean;
 }
 
 const human = (value: string) => (value === 'wont_do' ? 'Won’t do' : value.charAt(0).toUpperCase() + value.slice(1).replace(/_/g, ' '));
@@ -82,6 +84,7 @@ export const FIELD_DEFS: FieldDef[] = [
     bool('overdue', 'Overdue'),
     list('sprint', 'Sprint', 'sprints', (o) => [{ value: 'current', label: 'Current sprint' }, { value: 'open', label: 'Open sprints' }, { value: 'backlog', label: 'Backlog' }, ...raw(o.sprints)]),
     keys('parent', 'Parent'),
+    { ...keys('epic', 'Epic (old name for Parent)'), legacy: true },
     { name: 'estimate', label: 'Estimate', plural: '', kind: 'estimate' },
     bool('blocked', 'Blocked'),
     keys('blocked_by', 'Blocked by'),
@@ -109,7 +112,7 @@ export const activeFields = (filter: Filter) => FIELD_DEFS.filter((d) => !isEmpt
  * can't use (and `q`, the search box, and `me`, a value, which the bar also reads from it).
  */
 export const addable = (filter: Filter, options: FilterOptions, exclude: string[] = []) =>
-    FIELD_DEFS.filter((d) => isEmpty(filter[d.name]) && !exclude.includes(d.name) && (d.name !== 'project' || options.projects.length > 0));
+    FIELD_DEFS.filter((d) => !d.legacy && isEmpty(filter[d.name]) && !exclude.includes(d.name) && (d.name !== 'project' || options.projects.length > 0));
 
 /** The filter with one field set, or dropped when the value is empty (false is a value). */
 export function withField(filter: Filter, name: string, value: FilterValue | undefined): Filter {
