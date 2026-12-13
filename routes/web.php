@@ -177,6 +177,7 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
     // Before /issues/{key}, which would take "export.csv" for a key.
     Route::get('/issues/export.csv', IssueExportController::class)->name('issues.export')->middleware('throttle:10,1');
     Route::get('/issues/{key}', [IssueController::class, 'show'])->name('issues.show');
+    Route::get('/issues/{key}/parent-options', [IssueController::class, 'parentOptions'])->name('issues.parent-options')->middleware('throttle:60,1');
     Route::patch('/issues/{key}', [IssueController::class, 'update'])->name('issues.update');
     Route::delete('/issues/{key}', [IssueController::class, 'destroy'])->name('issues.destroy');
     Route::post('/issues/{key}/restore', [IssueController::class, 'restore'])->name('issues.restore');

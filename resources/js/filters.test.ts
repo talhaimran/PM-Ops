@@ -93,3 +93,10 @@ test('the export query writes arrays and ranges like the page URL', () => {
 
     assert.equal(decodeURIComponent(query), 'type[]=bug&type[]=story&created[from]=-7d&overdue=false&q=a+b&sort=-updated');
 });
+
+test('the old Epic filter shows as a chip when present but is not offered in Add filter', () => {
+    const options = { projects: [] } as unknown as FilterOptions;
+    assert.deepEqual(activeFields({ epic: ['WEB-2'] }), ['epic']);
+    assert.equal(def('epic')?.label, 'Epic (old name for Parent)');
+    assert.equal(addable({}, options).some((d) => d.name === 'epic'), false);
+});

@@ -5,6 +5,7 @@ import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
+import { defaultType } from '@/issueTypes';
 import { IssueOptions, PageProps } from '@/types';
 import { useForm, usePage } from '@inertiajs/react';
 import { FormEventHandler } from 'react';
@@ -18,19 +19,22 @@ export default function IssueFormModal({
     projectKey,
     options,
     parent,
+    parentLevel,
 }: {
     show: boolean;
     onClose: () => void;
     projectKey: string;
     options: IssueOptions;
     parent?: string;
+    /** The parent's level: a child takes the types one level below it. */
+    parentLevel?: number;
 }) {
-    // A sub-task takes level −1 types; a new issue level 0 and up, Task first picked.
-    const types = usePage<PageProps>().props.issue_types.filter((t) => (t.level < 0) === !!parent);
+    // A child takes the types one level below its parent; a new issue level 0 and up. The default is the server's (9-R3).
+    const types = usePage<PageProps>().props.issue_types.filter((t) => (parent ? t.level === (parentLevel ?? 0) - 1 : t.level >= 0));
     const form = useForm({
         title: '',
         description: '',
-        type: (types.find((t) => t.key === 'task') ?? types.find((t) => t.level <= 0))?.name ?? '',
+        type: defaultType(types)?.name ?? '',
         priority: 'medium',
         status: options.statuses[0]?.name ?? '',
         assignee: '',
@@ -81,7 +85,7 @@ export default function IssueFormModal({
         <Modal show={show} onClose={onClose} maxWidth="2xl">
             <form onSubmit={submit} className="space-y-4 p-6">
                 <h2 className="text-heading-2xl text-text">
-                    {parent ?`New sub-task of ${parent}` :`New issue in ${projectKey}`}
+                    {parent ?`New child issue of ${parent}` :`New issue in ${projectKey}`}
                 </h2>
 
                 {field(

@@ -22,11 +22,13 @@ use App\Models\Project;
 use App\Services\ActivityLogger;
 use App\Services\CommentService;
 use App\Services\IssueService;
+use App\Services\IssueTreeService;
 use App\Services\LinkService;
 use App\Services\ProjectService;
 use App\Services\ReactionService;
 use App\Services\UndoService;
 use App\Services\WatcherService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -47,6 +49,7 @@ class IssueController extends Controller
         private LinkService $links,
         private WatcherService $watchers,
         private ReactionService $reactions,
+        private IssueTreeService $tree,
     ) {}
 
     public function store(StoreIssueRequest $request, Project $project): RedirectResponse
@@ -79,6 +82,15 @@ class IssueController extends Controller
             'project' => ['id' => $issue->project->id, 'key' => $issue->project->key, 'name' => $issue->project->name],
             'activity' => ActivityResource::collection(tap($issue->activities()->visibleTo($request->user())->with(['user', 'agent.owner'])->latest('id')->limit(50)->get(), fn ($rows) => ActivityLogger::hideUnseenOriginals($rows, $request->user())))->resolve(),
         ]);
+    }
+
+    /** The parent picker's candidates for this issue (people only see issues they can see; a hidden key is a 404). */
+    public function parentOptions(Request $request, string $key): JsonResponse
+    {
+        $issue = $this->issues->resolve($request->user(), $key);
+        $options = $this->tree->parentOptions($issue, $request->user(), (string) $request->query('q'));
+
+        return response()->json(['data' => $options->map(fn (Issue $i) => ['key' => $i->key, 'title' => $i->title, 'type' => $i->issueType->name])->all()]);
     }
 
     public function update(UpdateIssueRequest $request, string $key): RedirectResponse

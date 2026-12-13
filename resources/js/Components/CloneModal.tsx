@@ -22,7 +22,7 @@ export default function CloneModal({ show, issueKey, onClose }: { show: boolean;
                 <h2 className="text-heading-xl text-text">Clone {issueKey}</h2>
                 <label className="flex items-center gap-2 text-md text-text">
                     <Checkbox checked={subtasks} onChange={(e) => setSubtasks(e.target.checked)} />
-                    Include sub-tasks
+                    Also clone child issues
                 </label>
                 <label className="flex items-center gap-2 text-md text-text">
                     <Checkbox checked={links} onChange={(e) => setLinks(e.target.checked)} />
