@@ -22,7 +22,7 @@ UI follows docs/design-system (start with README.md); spec 5.1 wins on conflicts
 ## Architecture rules
 - Business logic only in `app/Services` / `app/Actions`. Inertia controllers, API controllers (`/api/v1`), and MCP tools are thin and call the same services. Never duplicate logic.
 - Form Requests for validation, Policies for authorization, API Resources for JSON.
-- PHP backed enums for issue type, priority, project role.
+- PHP backed enums for priority and project role; issue types are rows (`IssueTypeService`).
 - Agents and AI (step A): no outbound request to an AI endpoint except through an SSRF guard: resolve DNS, refuse private/loopback/link-local/reserved/CGNAT/multicast/metadata addresses (IPv4 and IPv6, incl. IPv4-mapped, and Azure's platform address 168.63.129.16; reuse `AiEndpoint`'s ranges), connect to the checked IP only (no re-resolve), and don't follow redirects (or re-check each hop). Save-time validation in `UpdateAiSettingsRequest` is not enough on its own. That guard is `AiRequestGuard`: every AI provider call is sent through `AiRequestGuard::http($endpoint)` (its `options()` give the same pin to another client). The AI key is read only through `AiSettingsService::key()`.
 - DB transactions for multi-step writes; index foreign keys and filter columns.
 - `Model::preventLazyLoading()` outside production; no N+1.
@@ -133,6 +133,14 @@ Spec section 5 lists the conventions for all new code; these are how step 0 buil
 - Three count paths must agree: `VersionService::summary` (viewer-scoped; categories, open, resolved, points, warnings) feeds the release page and preview; `withCounts` feeds `VersionResource` and the Versions page; `WebhookPayload::version` feeds the webhook. Change `open`/`resolved`/`done` in all three together. `issues.done` (resolution Done, `Issue::scopeCompleted`) drives progress bars; `resolved` is any resolution. Counts and summaries cover the version's own project and what the viewer can see.
 - Release notes only through `ReleaseNotesService`: `sources` (at most 200 resolution Done issues, `truncated` says when it cut), `draft` (web, people only, Mode C, never stored) and `publish` (people only, audited as `version.release_notes_published`, text not logged). Agents get sources only (`draft_release_notes`, `read_version`), never AI text. Rendered through `RenderedText` with no attachments.
 - Audit labels for every `version.*` action are in `AuditLog.tsx`'s `sentences`; add one when a new action is written.
+
+## Issue hierarchy and types (step 9)
+- `IssueTypeService` is the only writer and resolver of `issue_types` (name or built-in key, case-insensitive, per workspace). Every locking read of the table goes through `IssueTypeService::inLockOrder` (forced `(workspace_id, key)` index), so all type locks are taken in one order.
+- `IssueService::validateParent` is the one level rule (a parent is exactly one level up, Sub-task needs one, same project unless level 2). Hierarchy is `parent_id` only; `issues.epic_id` and `issues.type` are gone.
+- Tree reads (breadcrumb, children, rollups, tree, parent-options) only through `IssueTreeService` with the viewer; a hidden parent or child is never shown, counted or hinted.
+- Re-parent lock order: project row, then the issue and its new parent in id order (a retype adds its current parent and children).
+- Delete, restore and purge cascade to level −1 children only; `parent_id`'s FK is `nullOnDelete`, so other children keep living with no parent.
+- Old names `epic`, `subtasks`, `epic_issues` are aliases (9-D2); output `type` is the type's name.
 
 ## UI rules (step U)
 - Tokens: `tailwind.config.js` reads `docs/design-system/tokens.json`; use the token classes (`bg-card`, `text-muted`, `tint-amber`, `rounded-ctl`, `h-control-h`…). No hex colours, no default Tailwind colours, no `/40`-style opacity on token colours (they are CSS variables). `tests/Feature/Ui/DesignTokensTest.php` enforces this.
