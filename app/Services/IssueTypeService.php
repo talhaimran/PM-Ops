@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\IssueType;
 use App\Models\User;
 use App\Models\Workspace;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -42,9 +43,9 @@ class IssueTypeService
     {
         $ref = trim($ref);
         // The columns' collation compares in any case.
-        // In a transaction the row is share-locked until commit, so a delete of it (FOR UPDATE) waits for this write, then counts it.
-        // Lock order: project and issue rows first, the type row last; a type delete takes only type rows.
-        $type = $workspace->issueTypes()->where(fn ($q) => $q->where('name', $ref)->orWhere('key', $ref))->orderByRaw('name = ? desc', [$ref])
+        // In a transaction the rows read are share-locked until commit, so a delete of it (FOR UPDATE) waits for this write, then counts it.
+        // Lock order: project and issue rows first, the type rows last; a type delete takes only type rows.
+        $type = $this->inLockOrder($workspace->id)->reorder()->where(fn ($q) => $q->where('name', $ref)->orWhere('key', $ref))->orderByRaw('name = ? desc', [$ref])
             ->when(DB::transactionLevel() > 0, fn ($q) => $q->sharedLock())->first();
 
         return $type ?? throw ValidationException::withMessages([
@@ -59,7 +60,7 @@ class IssueTypeService
      */
     public function defaultFor(Workspace $workspace, ?int $parentLevel): IssueType
     {
-        $at = fn (int $level) => $workspace->issueTypes()->level($level)->orderByRaw("`key` = 'task' desc")->orderBy('id')
+        $at = fn (int $level) => $this->inLockOrder($workspace->id)->reorder()->level($level)->orderByRaw("`key` = 'task' desc")->orderBy('id')
             ->when(DB::transactionLevel() > 0, fn ($q) => $q->sharedLock())->first();
 
         return ($parentLevel === null ? null : $at($parentLevel - 1)) ?? $at(0);
@@ -174,19 +175,29 @@ class IssueTypeService
     }
 
     /**
-     * Locks the workspace's types in id order (FOR UPDATE: waits for any creator holding one with a share lock, see
+     * Locks the workspace's types in lock order (FOR UPDATE: waits for any creator holding one with a share lock, see
      * `resolve`) and returns this one, fresh. It must be the transaction's first read: the snapshot then starts after
      * the locks are granted, so the usage count below sees what a creator committed meanwhile. No issue row is locked
      * here, so a deleter takes only type rows and cannot close a cycle with a save that holds an issue and wants a type.
-     * shortcut: one transaction that resolves several types (bulk create, import) can still deadlock with this, MySQL
-     * aborts one of them; upgrade if it shows up.
      */
     private function lockSiblings(IssueType $type): IssueType
     {
-        $all = IssueType::where('workspace_id', $type->workspace_id)->orderBy('id')->lockForUpdate()->get();
+        $all = $this->inLockOrder($type->workspace_id)->lockForUpdate()->get();
 
         return $all->firstWhere('id', $type->id)
             ?? throw ValidationException::withMessages(['type' => "{$type->name} no longer exists."])->status(404);
+    }
+
+    /**
+     * Every locking read of types goes through this (PR 92 review). It reads, and so locks, all of the workspace's
+     * type rows in the order the index scan meets them, whatever the ORDER BY. MySQL picks PRIMARY or an index by its
+     * statistics, so the index is forced: (workspace_id, key) never changes order (keys are fixed, custom types have
+     * none and follow by id), and the scan stays inside the workspace. So a save resolving several types holds them all
+     * after its first lookup, in the order a type edit takes them, and the two can't deadlock.
+     */
+    private function inLockOrder(int $workspaceId): Builder
+    {
+        return IssueType::query()->forceIndex('issue_types_workspace_id_key_unique')->where('workspace_id', $workspaceId)->orderBy('key')->orderBy('id');
     }
 
     private function ensureUnused(IssueType $type): void

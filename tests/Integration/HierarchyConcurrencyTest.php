@@ -315,3 +315,52 @@ test('PR 4 fix 2: a create without a type share-locks the default it picked, so 
     expect(trim($process->wait()->output()))->toBe('refused:Task is used by 1 issue. Rename it instead, or move those issues to another type first.')
         ->and(IssueType::find($task->id)->level)->toBe(0);
 })->with(['delete', 'level change' => 'level']);
+
+test('PR 92 review: a bulk save using several types never deadlocks with a type edit (every type lock is taken in one order)', function (string $op) {
+    // Lock order is the (workspace_id, key) index: Zeta (custom, no key) first, then Bug. By id or by name Zeta comes
+    // last, so a save reading types in either order holds Bug while it waits on Zeta, and the edit then deadlocks on Bug.
+    $zeta = app(IssueTypeService::class)->create($this->ws, $this->ann, ['name' => 'Zeta', 'icon' => 'FlaskConical', 'color' => 'teal', 'level' => 0]);
+    $bug = $this->ws->issueTypes()->where('key', 'bug')->sole();
+    $other = makeIssue($this->web, $this->ann, ['type' => 'task']);
+    $code = <<<'PHP'
+        app(App\Services\CurrentWorkspace::class)->set(App\Models\Workspace::findOrFail((int) getenv('PM_WS')));
+        $user = App\Models\User::findOrFail((int) getenv('PM_USER'));
+        $issues = app(App\Services\IssueService::class);
+        try {
+            getenv('PM_OP') === 'create'
+                ? $issues->createMany(App\Models\Project::where('key', 'WEB')->sole(), $user, [['title' => 'One', 'type' => 'Story'], ['title' => 'Two', 'type' => 'Bug']])
+                : $issues->updateMany($user, [['key' => getenv('PM_A'), 'type' => 'Story'], ['key' => getenv('PM_B'), 'type' => 'Bug']]);
+            echo 'saved';
+        } catch (Throwable $e) {
+            echo 'error:'.$e->getMessage();
+        }
+        PHP;
+
+    // The type edit, part way through lockSiblings: it holds Zeta, the first type in lock order.
+    $locker = hierarchyLocker();
+    $locker->beginTransaction();
+    $locker->table('issue_types')->where('id', $zeta->id)->lockForUpdate()->first();
+
+    $process = Process::path(base_path())->env([
+        'APP_ENV' => 'testing', 'DB_CONNECTION' => 'mysql', 'DB_DATABASE' => config('database.connections.mysql.database'),
+        'CACHE_STORE' => 'array', 'SESSION_DRIVER' => 'array', 'BROADCAST_CONNECTION' => 'null', 'QUEUE_CONNECTION' => 'sync', 'MAIL_MAILER' => 'array',
+        'PM_WS' => (string) $this->ws->id, 'PM_USER' => (string) $this->ann->id, 'PM_OP' => $op, 'PM_A' => $other->key, 'PM_B' => $this->story->key,
+    ])->timeout(120)->start([PHP_BINARY, 'artisan', 'tinker', '--execute='.$code]);
+
+    try {
+        $waiting = false;
+        for ($i = 0; $i < 300 && ! $waiting && $process->running(); $i++) {
+            $waiting = DB::table('information_schema.processlist')->whereRaw('id <> connection_id()')->where('db', config('database.connections.mysql.database'))
+                ->where('info', 'like', '%issue_types%share mode%')->exists();
+            $waiting || usleep(100_000);
+        }
+        expect($waiting)->toBeTrue();
+        // The edit goes on to Bug: the save, waiting on Zeta, must hold no type row yet, so this neither waits nor deadlocks.
+        $locker->table('issue_types')->where('id', $bug->id)->lockForUpdate()->first();
+        $locker->commit();
+    } finally {
+        $locker->transactionLevel() && $locker->rollBack();
+    }
+
+    expect(trim($process->wait()->output()))->toBe('saved');
+})->with(['create', 'update']);
