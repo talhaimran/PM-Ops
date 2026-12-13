@@ -5,6 +5,7 @@ import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
+import { defaultType } from '@/issueTypes';
 import { IssueOptions, PageProps } from '@/types';
 import { useForm, usePage } from '@inertiajs/react';
 import { FormEventHandler } from 'react';
@@ -28,12 +29,12 @@ export default function IssueFormModal({
     /** The parent's level: a child takes the types one level below it. */
     parentLevel?: number;
 }) {
-    // A child takes the types one level below its parent; a new issue level 0 and up. Task is picked first when offered (9-R3).
+    // A child takes the types one level below its parent; a new issue level 0 and up. The default is the server's (9-R3).
     const types = usePage<PageProps>().props.issue_types.filter((t) => (parent ? t.level === (parentLevel ?? 0) - 1 : t.level >= 0));
     const form = useForm({
         title: '',
         description: '',
-        type: (types.find((t) => t.key === 'task') ?? types[0])?.name ?? '',
+        type: defaultType(types)?.name ?? '',
         priority: 'medium',
         status: options.statuses[0]?.name ?? '',
         assignee: '',
