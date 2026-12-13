@@ -20,6 +20,7 @@ use App\Http\Controllers\Web\InvitationController;
 use App\Http\Controllers\Web\IssueController;
 use App\Http\Controllers\Web\IssueExportController;
 use App\Http\Controllers\Web\IssueListController;
+use App\Http\Controllers\Web\IssueTypeController;
 use App\Http\Controllers\Web\LabelController;
 use App\Http\Controllers\Web\NotificationController;
 use App\Http\Controllers\Web\PlainSearchController;
@@ -118,6 +119,10 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
     Route::patch('/settings/statuses/{status}', [StatusController::class, 'update'])->name('statuses.update')->whereNumber('status');
     Route::post('/settings/statuses/{status}/merge', [StatusController::class, 'merge'])->name('statuses.merge')->whereNumber('status');
     Route::delete('/settings/statuses/{status}', [StatusController::class, 'destroy'])->name('statuses.destroy')->whereNumber('status');
+    Route::get('/settings/issue-types', [IssueTypeController::class, 'index'])->name('issue-types.index');
+    Route::post('/settings/issue-types', [IssueTypeController::class, 'store'])->name('issue-types.store');
+    Route::patch('/settings/issue-types/{type}', [IssueTypeController::class, 'update'])->name('issue-types.update')->whereNumber('type');
+    Route::delete('/settings/issue-types/{type}', [IssueTypeController::class, 'destroy'])->name('issue-types.destroy')->whereNumber('type');
     Route::get('/settings/projects', [ProjectCategoryController::class, 'index'])->name('settings.projects');
     Route::post('/settings/categories', [ProjectCategoryController::class, 'store'])->name('categories.store');
     Route::patch('/settings/categories/{category}', [ProjectCategoryController::class, 'update'])->name('categories.update')->whereNumber('category');

@@ -21,8 +21,8 @@ import {
 } from 'lucide-react';
 
 // 9-R4: IssueTypeService::ICONS and COLORS. Literal class names, so Tailwind keeps them.
-const icons: Record<string, LucideIcon> = { SquareCheck, Bookmark, Bug, Zap, CornerDownRight, Flag, FlaskConical, Siren, Target, Layers, Rocket, Lightbulb, Wrench, FileText, Shield, Star };
-const tints: Record<string, string> = {
+export const typeIcons: Record<string, LucideIcon> = { SquareCheck, Bookmark, Bug, Zap, CornerDownRight, Flag, FlaskConical, Siren, Target, Layers, Rocket, Lightbulb, Wrench, FileText, Shield, Star };
+export const typeTints: Record<string, string> = {
     slate: 'tint-slate',
     sky: 'tint-sky',
     amber: 'tint-amber',
@@ -38,8 +38,8 @@ const tints: Record<string, string> = {
 export default function IssueTypeIcon({ type, className = '' }: { type: string; className?: string }) {
     const known = usePage<PageProps>().props.issue_types?.find((t) => t.name === type);
     // An unknown name gets Task's look with its own label.
-    const Icon = icons[known?.icon ?? 'SquareCheck'] ?? SquareCheck;
-    const tint = tints[known?.color ?? 'slate'] ?? tints.slate;
+    const Icon = typeIcons[known?.icon ?? 'SquareCheck'] ?? SquareCheck;
+    const tint = typeTints[known?.color ?? 'slate'] ?? typeTints.slate;
 
     return (
         <span role="img" aria-label={type} title={type} className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-xs ${tint} ${className}`}>
