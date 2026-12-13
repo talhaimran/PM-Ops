@@ -153,7 +153,7 @@ Spec section 5 lists the conventions for all new code; these are how step 0 buil
 
 ## Commands
 - Dev servers: `composer run dev` (runs `php artisan dev`: server + queue + vite). Browser preview: `.claude/launch.json` entries `dev` (vite :5173) and `app` (artisan serve :8000).
-- Demo data: `php artisan migrate:fresh --seed` (DemoSeeder) creates workspace Demo (`/demo`) with demo@example.com / password as Owner, project WEB (~29 issues, active sprint, two starred saved filters) and prints a demo API token. Re-running without fresh skips.
+- Demo data: `php artisan migrate:fresh --seed` (DemoSeeder) creates workspace Demo (`/demo`) with demo@example.com / password as Owner, project WEB (32 issues, active sprint, two starred saved filters) and prints a demo API token. Re-running without fresh skips.
 - Tests: `php artisan test` (Pest), one file: `php artisan test tests/Feature/XTest.php`. Tests run on MySQL db `pm_monkey_test` (phpunit.xml), not SQLite, because row locks matter.
 - Lint: `vendor/bin/pint` (PHP); `npm run build` runs `tsc` as the TS check
 - Build frontend: `npm run build`

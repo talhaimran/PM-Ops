@@ -778,7 +778,7 @@ class IssueService
             }
         }
 
-        [$sent, $parent, $field] = $this->parentInput($actor, $data);
+        [$sent, $parent, $field] = $this->parentInput($actor, $data, $issue);
         if ($sent) {
             $attributes['parent_id'] = $parent?->id;
         }
@@ -885,7 +885,7 @@ class IssueService
     }
 
     /**
-     * 9-R7, 9-D2: [sent, parent] from `parent`, or `epic` naming a level 1 issue. The parent is found among what $actor can
+     * 9-R7, 9-D2: [sent, parent] from `parent`, or `epic` naming a level 1 issue (`epic: null` clears only an Epic parent, I1). The parent is found among what $actor can
      * see in this workspace, so a hidden key reads like an unknown one. Its row is read again with a lock (9-R8): a retype
      * committed after this transaction's snapshot is seen, and none can commit until this one does.
      * shortcut: the type row itself is a plain read, so a type created or re-levelled after the snapshot and given to the
@@ -893,7 +893,7 @@ class IssueService
      *
      * @return array{0: bool, 1: ?Issue, 2: string} the key the input used
      */
-    private function parentInput(User $actor, array $data): array
+    private function parentInput(User $actor, array $data, ?Issue $issue): array
     {
         $field = array_key_exists('epic', $data) ? 'epic' : 'parent';
         if (! array_key_exists($field, $data)) {
@@ -903,7 +903,10 @@ class IssueService
             throw ValidationException::withMessages(['epic' => 'Send parent only.']);
         }
         if ($data[$field] === null) {
-            return [true, null, $field];
+            // I1: the legacy `epic: null` only unlinks an Epic; any other parent (an Initiative's, a Story's) is left alone.
+            $isEpic = $issue?->loadMissing('parent.issueType')->parent?->issueType->level === 1;
+
+            return [$field === 'parent' || $isEpic, null, $field];
         }
         try {
             $parent = $this->resolve($actor, (string) $data[$field]);
