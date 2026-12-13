@@ -28,7 +28,7 @@ const FIELDS: [string, string][] = [
     ['story_points', 'Estimate'],
     ['due_date', 'Due'],
     ['start_date', 'Start'],
-    ['epic', 'Epic (key)'],
+    ['epic', 'Epic (key, the old name for Parent)'],
     ['parent', 'Parent (key)'],
 ];
 

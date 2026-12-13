@@ -82,7 +82,6 @@ export const FIELD_DEFS: FieldDef[] = [
     bool('overdue', 'Overdue'),
     list('sprint', 'Sprint', 'sprints', (o) => [{ value: 'current', label: 'Current sprint' }, { value: 'open', label: 'Open sprints' }, { value: 'backlog', label: 'Backlog' }, ...raw(o.sprints)]),
     keys('parent', 'Parent'),
-    keys('epic', 'Epic'),
     { name: 'estimate', label: 'Estimate', plural: '', kind: 'estimate' },
     bool('blocked', 'Blocked'),
     keys('blocked_by', 'Blocked by'),

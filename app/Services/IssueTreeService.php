@@ -5,6 +5,8 @@ namespace App\Services;
 use App\Enums\Resolution;
 use App\Http\Resources\IssueResource;
 use App\Models\Issue;
+use App\Models\IssueType;
+use App\Models\Project;
 use App\Models\User;
 use Illuminate\Support\Collection;
 
@@ -41,6 +43,27 @@ class IssueTreeService
         $issue->childrenTruncated = $children->count() > $limit;
 
         return $children->take($limit);
+    }
+
+    /**
+     * The parent picker's candidates (9-R6, 9-R7): visible issues exactly one level above $issue's type, in its own project unless
+     * that level is 2 or more; `$q` matches a key (WEB-12) or part of a title. At most $limit, by project, then number.
+     *
+     * @return Collection<int, Issue>
+     */
+    public function parentOptions(Issue $issue, User $viewer, string $q = '', int $limit = 20): Collection
+    {
+        $level = $issue->issueType->level + 1;
+        $q = trim($q);
+
+        return Issue::visibleTo($viewer)->with(['project', 'issueType'])
+            ->whereIn('issue_type_id', IssueType::where('workspace_id', $issue->project->workspace_id)->level($level)->select('id'))
+            ->when($level < 2, fn ($query) => $query->where('project_id', $issue->project_id))
+            ->when($q !== '', fn ($query) => $query->where(fn ($w) => $w
+                ->where('title', 'like', '%'.addcslashes($q, '%_\\').'%')
+                ->when(preg_match('/^([A-Za-z][A-Za-z0-9]*)-(\d+)$/', $q, $m), fn ($w) => $w->orWhere(fn ($k) => $k->where('number', $m[2])
+                    ->whereIn('project_id', Project::where('key', strtoupper($m[1]))->select('id'))))))
+            ->orderBy('project_id')->orderBy('number')->limit($limit)->get();
     }
 
     /** @return array{children: int, done: int, percent: int, points: array{total: float, done: float}, due: array{earliest: ?string, latest: ?string}} */

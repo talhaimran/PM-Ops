@@ -171,6 +171,22 @@ export interface AttachmentItem {
     can_delete: boolean;
 }
 
+/** 9-R11: over the direct children the reader can see. */
+export interface Rollup {
+    children: number;
+    done: number;
+    percent: number;
+    points: { total: number; done: number };
+    due: { earliest: string | null; latest: string | null };
+}
+
+export interface IssueChild extends IssueLink {
+    type: string;
+    status: string;
+    category: StatusCategory;
+    status_color: string | null;
+}
+
 export interface Issue {
     id: number;
     key: string;
@@ -205,8 +221,11 @@ export interface Issue {
     epic: IssueLink | null;
     parent: IssueLink | null;
     sprint: { id: number; name: string; state: string } | null;
-    subtasks?: IssueLink[];
-    epic_issues?: IssueLink[];
+    /** 9-R12, only on the single issue: the children, ancestors (top-down; a hidden one ends the list) and rollup the reader can see. */
+    children?: IssueChild[];
+    children_truncated?: boolean;
+    ancestors?: { key: string; title: string; type: string; level: number }[];
+    rollup?: Rollup;
     comments?: Comment[];
     attachments?: AttachmentItem[];
     dev_links?: DevLinks;

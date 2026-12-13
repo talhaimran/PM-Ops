@@ -181,6 +181,7 @@ function isolationRouteCases(): array
         'POST {workspace}/bulk-edit/apply' => ['alpha/bulk-edit/apply', ['items' => [['key' => '{I}', 'version' => 1]], 'changes' => ['delete' => true]]],
         'POST {workspace}/bulk-edit/undo' => ['alpha/bulk-edit/undo', ['token' => '{I}']],
         'GET {workspace}/issues/{key}' => ['alpha/issues/{I}', []],
+        'GET {workspace}/issues/{key}/parent-options' => ['alpha/issues/{I}/parent-options?q=secret', []],
         'PATCH {workspace}/issues/{key}' => ['alpha/issues/{I}', ['title' => 'x']],
         'DELETE {workspace}/issues/{key}' => ['alpha/issues/{I}', []],
         'POST {workspace}/issues/{key}/comments' => ['alpha/issues/{I}/comments', ['body' => 'x']],

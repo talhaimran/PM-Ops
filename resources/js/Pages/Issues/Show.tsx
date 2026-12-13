@@ -2,7 +2,7 @@ import IssueView, { IssueViewData } from '@/Components/IssueView';
 import { ProjectHeader } from '@/Components/ProjectNav';
 import { issueUrl } from '@/issueUrl';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { ActivityEntry, IssueLink } from '@/types';
+import { ActivityEntry } from '@/types';
 import { Head, router } from '@inertiajs/react';
 import { useEffect } from 'react';
 import { useLiveReload, useProjectChannel } from '@/useLiveReload';
@@ -18,10 +18,8 @@ export default function Show({ issue, project, activity, options, can }: IssueVi
         const timer = setInterval(() => router.reload({ only: ['issue'] }), LINK_REFRESH_MS);
         return () => clearInterval(timer);
     }, []);
-    // A sub-task's epic is two up; a story's epic is its parent, so it shows once.
-    const crumbs = [issue.epic, issue.parent]
-        .filter((l, i, all): l is IssueLink => !!l && all.findIndex((o) => o?.key === l.key) === i)
-        .map((l) => ({ label: l.key, href: issueUrl(l.key) }));
+    // 9-R12: the ancestors the reader can see, top-down (Initiative › Epic › Story); a hidden one ends the list.
+    const crumbs = (issue.ancestors ?? []).map((a) => ({ label: a.key, href: issueUrl(a.key) }));
 
     return (
         <AuthenticatedLayout project={project} header={<ProjectHeader project={project} crumbs={[...crumbs, { label: issue.key, href: issueUrl(issue.key) }]} />}>
