@@ -904,7 +904,8 @@ class IssueService
         }
         if ($data[$field] === null) {
             // I1: the legacy `epic: null` only unlinks an Epic; any other parent (an Initiative's, a Story's) is left alone.
-            $isEpic = $issue?->loadMissing('parent.issueType')->parent?->issueType->level === 1;
+            // withTrashed: an Epic in the trash is still the parent to clear (PR 94 review).
+            $isEpic = $issue?->parent_id && Issue::withTrashed()->find($issue->parent_id)?->issueType->level === 1;
 
             return [$field === 'parent' || $isEpic, null, $field];
         }

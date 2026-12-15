@@ -63,6 +63,16 @@ test('epic: null clears an Epic parent only; an Initiative or Story parent stays
     expect(Issue::where('number', 3)->where('project_id', $this->web->id)->first()->parent_id)->toBeNull();
 });
 
+test('epic: null still clears an Epic parent that is in the trash (PR 94 review)', function () {
+    makeIssue($this->web, $this->ann, ['title' => 'Epic', 'type' => 'epic']);                    // WEB-3
+    makeIssue($this->web, $this->ann, ['title' => 'Story', 'type' => 'story', 'parent' => 'WEB-3']); // WEB-4
+    app(IssueService::class)->delete(Issue::where('project_id', $this->web->id)->where('number', 3)->first(), $this->ann);
+
+    $this->actingAs($this->ann)->patch(w('/issues/WEB-4'), ['epic' => null, 'version' => 1])->assertSessionHasNoErrors();
+
+    expect(Issue::where('number', 4)->where('project_id', $this->web->id)->first()->parent_id)->toBeNull();
+});
+
 test('applying a proposed child at the wrong level is a conflict and saves nothing (I2)', function () {
     makeIssue($this->web, $this->ann, ['title' => 'Story', 'type' => 'story', 'parent' => 'WEB-2']);   // WEB-3
     makeIssue($this->web, $this->ann, ['title' => 'Sub', 'type' => 'sub-task', 'parent' => 'WEB-3']);  // WEB-4
