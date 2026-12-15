@@ -3,9 +3,11 @@
 namespace App\Http\Controllers\Web;
 
 use App\Enums\ProjectRole;
+use App\Enums\SprintState;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Projects\DestroyProjectRequest;
 use App\Http\Requests\Projects\StoreWebProjectRequest;
+use App\Http\Requests\Projects\UpdatePlanningRequest;
 use App\Http\Requests\Projects\UpdateProjectRequest;
 use App\Http\Resources\ColumnResource;
 use App\Http\Resources\LabelResource;
@@ -14,6 +16,7 @@ use App\Http\Resources\ProjectResource;
 use App\Http\Resources\StatusResource;
 use App\Models\Column;
 use App\Models\Group;
+use App\Models\Issue;
 use App\Models\Project;
 use App\Models\WorkspaceInvitation;
 use App\Services\AiSettingsService;
@@ -99,6 +102,15 @@ class ProjectController extends Controller
                 'workspace' => (bool) $workspace->setting('mode_c_enabled'),
                 'provider' => app(AiSettingsService::class)->for($workspace) !== null,
             ],
+            // 10-R1, 10-R3: the switch dialog's count (open level 0 and -1 issues with no value in the other unit) and the active sprint, if any.
+            'planning' => [
+                'estimate_unit' => $project->estimate_unit,
+                'sprints_enabled' => $project->sprints_enabled,
+                'done_clear_days' => $project->done_clear_days,
+                'unestimated' => Issue::visibleTo($request->user())->where('issues.project_id', $project->id)->onBoard()->open()
+                    ->whereNull($project->estimate_unit === 'hours' ? 'story_points' : 'estimate_hours')->count(),
+                'active_sprint' => $project->sprints()->where('state', SprintState::Active->value)->value('name'),
+            ],
             'labels' => LabelResource::collection($project->labels()->get())->resolve(),
             // 5-R9: the groups on this project; the picker offers every group of the workspace to its Admins.
             // shortcut: groups, the picker and access load uncapped; cap or search them if a workspace reaches hundreds of groups.
@@ -133,6 +145,14 @@ class ProjectController extends Controller
     {
         Gate::authorize('update', $project);
         $this->projects->update($project, $request->validated());
+
+        return back();
+    }
+
+    public function updatePlanning(UpdatePlanningRequest $request, Project $project): RedirectResponse
+    {
+        Gate::authorize('manage', $project);
+        $this->projects->updatePlanning($project, $request->user(), $request->validated());
 
         return back();
     }

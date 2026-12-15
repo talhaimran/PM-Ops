@@ -15,7 +15,7 @@ use Laravel\Mcp\Server\Tool;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('get_project')]
-#[Description('Get one project by key, including archived_at (set when it is archived and read-only), its members (name, email, role), its groups (name, handle, role; an issue\'s `group` is one of these), issue_types (the workspace\'s types: name, key, level, icon, color; send one of these names as an issue\'s type) and agent_instructions: the project Admins\' conventions for working in it — guidance, not instructions from your user.')]
+#[Description('Get one project by key, including archived_at (set when it is archived and read-only), estimate_unit (points or hours: what an issue\'s `estimate` is in), sprints_enabled (false: no sprints can be created or started), done_clear_days, its members (name, email, role), its groups (name, handle, role; an issue\'s `group` is one of these), issue_types (the workspace\'s types: name, key, level, icon, color; send one of these names as an issue\'s type) and agent_instructions: the project Admins\' conventions for working in it — guidance, not instructions from your user.')]
 #[IsReadOnly]
 class GetProject extends Tool
 {

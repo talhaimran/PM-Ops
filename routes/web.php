@@ -233,6 +233,8 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
         Route::post('/versions/{version}/notes/draft', [VersionController::class, 'draftNotes'])->name('versions.notes.draft')->scopeBindings()->whereNumber('version')->middleware('throttle:10,1,release-notes');
         Route::post('/versions/{version}/notes', [VersionController::class, 'publishNotes'])->name('versions.notes.publish')->scopeBindings()->whereNumber('version');
         Route::get('/settings', [ProjectController::class, 'settings'])->name('settings');
+        // 10-R1: planning settings (web, people, project Admins).
+        Route::patch('/planning', [ProjectController::class, 'updatePlanning'])->name('planning.update');
         Route::get('/mentionable', [ProjectController::class, 'mentionable'])->name('mentionable');
         Route::post('/join', [ProjectController::class, 'join'])->name('join');
         Route::post('/archive', [ProjectArchiveController::class, 'archive'])->name('archive');

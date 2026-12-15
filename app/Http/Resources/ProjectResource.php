@@ -21,6 +21,10 @@ class ProjectResource extends JsonResource
             'description' => $this->description,
             // 5-R3: set when archived (read-only, hidden from lists).
             'archived_at' => $this->archived_at,
+            // 10-R1: planning settings (changed on the web only, by project Admins).
+            'estimate_unit' => $this->estimate_unit,
+            'sprints_enabled' => $this->sprints_enabled,
+            'done_clear_days' => $this->done_clear_days,
             // The banner's Restore button (web only): Admin of an archived project, as people.
             'can_archive' => $this->when($this->archived_at && auth()->user() && ! auth()->user()->viaToken(), fn () => ($this->resource->getAttributes()['my_role'] ?? $this->roleFor(auth()->user())?->value) === 'admin'),
             // accessibleProjects() rows carry my_role (null where not joined); otherwise look it up.
