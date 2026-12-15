@@ -24,6 +24,7 @@ class SprintResource extends JsonResource
             // In the project's unit (10-R2): whole points, or hours with halves.
             'points_total' => $this->whenHas('points_total', fn () => 0 + ($this->points_total ?? 0)),
             'points_done' => $this->whenHas('points_done', fn () => 0 + ($this->points_done ?? 0)),
+            'estimate_unit' => $this->whenHas('points_total', fn () => $this->project->estimate_unit),
         ];
     }
 }

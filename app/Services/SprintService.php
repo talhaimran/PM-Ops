@@ -150,6 +150,7 @@ class SprintService
         $column = $project->estimateColumn();
 
         return $query
+            ->with('project')
             ->withCount('issues')
             ->withSum('issues as points_total', $column)
             ->withSum(['issues as points_done' => fn ($q) => $q->completed()], $column);

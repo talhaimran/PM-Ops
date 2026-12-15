@@ -80,7 +80,7 @@ export default function Issues({
                     saved={{ items: saved_filters, saveTo: save_to }}
                     actions={<ExportCsv filter={filter} sort={sort} project={project.key} />}
                 />
-                {can.contribute && <BulkEditBar selected={selected} all={all} total={issues.meta.total} filter={filter} project={project.key} options={filter_options} onClear={unselect} />}
+                {can.contribute && <BulkEditBar selected={selected} all={all} total={issues.meta.total} filter={filter} project={project.key} sprints={project.sprints_enabled !== false} options={filter_options} onClear={unselect} />}
                 {issues.data.length === 0 ? (
                     filtered ? (
                         <EmptyState icon={Inbox} title="No issues match these filters." hint="Try removing a filter." action={{ label: 'Clear filters', onClick: clear }} />

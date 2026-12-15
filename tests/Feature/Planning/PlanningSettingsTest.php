@@ -91,3 +91,14 @@ test('the settings page and nav show the planning section; the sprint field hide
     $this->actingAs($this->owner)->get(w('/projects/WEB/settings'))->assertInertia(fn (Assert $page) => $page
         ->where('project.sprints_enabled', false)->where('planning.sprints_enabled', false));
 });
+
+test('sprint lists label their totals with the project unit', function () {
+    $this->actingAs($this->owner)->patch(w('/projects/WEB/planning'), ['estimate_unit' => 'hours']);
+    $this->sprints->create($this->web, ['name' => 'S1']);
+    makeIssue($this->web->refresh(), $this->owner, ['estimate' => 2.5, 'sprint' => 'S1']);
+    [, $token] = makeAgent($this->owner, AgentLevel::Read);
+
+    asToken($token)->getJson('/api/v1/projects/WEB/sprints')->assertOk()
+        ->assertJsonPath('data.0.estimate_unit', 'hours')->assertJsonPath('data.0.points_total', 2.5);
+    expect(mcpJson($token, 'list_sprints', ['project' => 'WEB'])['data'][0]['estimate_unit'] ?? mcpJson($token, 'list_sprints', ['project' => 'WEB'])[0]['estimate_unit'] ?? null)->toBe('hours');
+});
