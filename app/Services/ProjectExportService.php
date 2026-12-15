@@ -223,14 +223,15 @@ class ProjectExportService
                 'action' => $a->action, 'changes' => $a->changes, 'via' => $a->via, ...$who($a), 'created_at' => $at($a->created_at),
             ])->all(),
             'status_history' => $status->get($issue->id, collect())->map(fn ($h) => [
-                'from' => $statuses->get($h->from_status_id), 'to' => $statuses->get($h->to_status_id), 'to_category' => $h->to_category,
+                'from' => $statuses->get($h->from_status_id), 'to' => $statuses->get($h->to_status_id), 'to_category' => $h->to_category, 'resolution' => $h->resolution,
                 ...$who($h), 'via' => $h->via, 'created_at' => $at($h->created_at),
             ])->all(),
             'sprint_scope_events' => $scope->get($issue->id, collect())->map(fn ($e) => [
-                'sprint' => $sprints->get($e->sprint_id), 'event' => $e->event, 'estimate' => $e->estimate, ...$who($e), 'via' => $e->via, 'created_at' => $at($e->created_at),
+                'sprint' => $sprints->get($e->sprint_id), 'event' => $e->event, 'estimate' => $e->estimate, 'estimate_hours' => $e->estimate_hours === null ? null : (float) $e->estimate_hours, ...$who($e), 'via' => $e->via, 'created_at' => $at($e->created_at),
             ])->all(),
             'estimate_history' => $estimates->get($issue->id, collect())->map(fn ($e) => [
-                'from' => $e->from_estimate, 'to' => $e->to_estimate, ...$who($e), 'via' => $e->via, 'created_at' => $at($e->created_at),
+                // 10-R4: the unit the value is in; decimal columns read as strings, so they go out as numbers.
+                'unit' => $e->unit, 'from' => $e->from_estimate === null ? null : (float) $e->from_estimate, 'to' => $e->to_estimate === null ? null : (float) $e->to_estimate, ...$who($e), 'via' => $e->via, 'created_at' => $at($e->created_at),
             ])->all(),
         ])->all();
     }

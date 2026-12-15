@@ -135,7 +135,7 @@ class ColumnService
             // Every moved issue gets a history row (bulk-inserted per chunk); issues leaving Done are also logged as reopened, like any other move out of it.
             // Both are written per chunk, before the bulk update, so memory stays flat for a large column.
             // shortcut: one activity insert per reopened issue inside the lock, bulk-insert when Done columns hold thousands.
-            (clone $moving)->join('statuses', 'statuses.id', '=', 'issues.status_id')->select('issues.id', 'issues.status_id', 'statuses.category')
+            (clone $moving)->join('statuses', 'statuses.id', '=', 'issues.status_id')->select('issues.id', 'issues.status_id', 'issues.resolution', 'statuses.category')
                 ->chunkById(500, function ($rows) use ($to, $actor) {
                     $this->history->statusesMoved($rows, $to, $actor);
                     $doneIds = $to->isDone() ? [] : $rows->where('category', StatusCategory::Done->value)->pluck('id')->all();
