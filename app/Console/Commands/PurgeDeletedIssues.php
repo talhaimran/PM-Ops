@@ -36,7 +36,6 @@ class PurgeDeletedIssues extends Command
                 // Other children stay, with no parent. Cleared here rather than by the keys' SET NULL, which MySQL refuses
                 // for some multi-row cascades on issues (error 6575, too many tables).
                 Issue::withTrashed()->where('parent_id', $issue->id)->whereKeyNot($subtasks)->toBase()->update(['parent_id' => null]);
-                Issue::withTrashed()->where('epic_id', $issue->id)->toBase()->update(['epic_id' => null]);
                 Issue::withTrashed()->whereKey($subtasks)->forceDelete();
                 $issues += (int) $issue->forceDelete();
             });

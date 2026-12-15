@@ -185,6 +185,12 @@ class DemoSeeder extends Seeder
         $links->link($issues->resolve($demo, 'WEB-15'), 'precedes', $issues->resolve($demo, 'WEB-17'), $demo);
         $issues->clone($issues->resolve($demo, 'WEB-12'), $demo);
 
+        // Hierarchy (9-R6): an Initiative above two epics.
+        $initiative = $issues->create($project, $demo, ['title' => 'Spring launch', 'type' => 'initiative', 'priority' => 'high', 'description' => 'Everything that ships with the spring release.']);
+        foreach (['WEB-2', 'WEB-3'] as $key) {
+            $issues->update($issues->resolve($demo, $key), $demo, ['parent' => $initiative->key]);
+        }
+
         $sprints->start($sprint1, ['start_date' => now()->subDays(4)->toDateString(), 'end_date' => now()->addDays(10)->toDateString()]);
 
         $comment = fn (string $key, User $who, string $body) => $comments->add($issues->resolve($demo, $key), $who, $body);

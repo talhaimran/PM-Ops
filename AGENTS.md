@@ -114,14 +114,14 @@ Permissions: **Admins** manage settings, members, columns and the project itself
 
 | Field | Takes |
 |---|---|
-| `project`, `type`, `status` (name), `category`, `resolution`, `priority`, `label` | values (enums as listed in the schema) |
+| `project`, `type`, `status` (name), `category`, `resolution`, `priority`, `label` | values (enums as listed in the schema); `type` is a type name or built-in key, listed by `get_project` |
 | `fix_version`, `affects_version` | version names of the issue's project, `none` (no version) or `unreleased` (any unreleased version); an archived version still matches by name |
 | `assignee`, `reporter`, `watcher`, `mentioned` | email or `me`; `assignee` also `unassigned` |
 | `group` | group name or handle (`qa` matches either; `@qa` the handle only): the issue's Team is that group, or its assignee is in it |
 | `created`, `updated`, `resolved`, `due`, `start` | `{from, to}`, each `YYYY-MM-DD` or relative `today`, `-7d`, `+3d`, `-2w` (UTC days, inclusive) |
 | `overdue` | true: open and due before today |
 | `sprint` | `current` (active), `open` (planned or active), `backlog`, or a name |
-| `parent`, `epic` | issue keys: direct children of those you can see (`epic` is the same as `parent`) |
+| `parent`, `epic` | issue keys: `parent` is the direct children of those you can see; `epic` is the Epic's children plus their sub-tasks |
 | `estimate` | `{min, max}` story points |
 | `blocked`, `predecessors_open` | true/false: an unresolved blocker / predecessor you can see |
 | `blocked_by`, `linked_to` | issue keys: issues they block / linked either way, any type |

@@ -16,6 +16,13 @@ function migrateToBeforeOneParent(): void
 }
 
 /** Two workspaces as Task 1 left them: epics with live and soft-deleted children, sub-tasks (one also in the epic), a corrupt row. */
+/** Up to and including the one-parent migration only: the drop migration after it removes the columns these tests read. */
+function oneParentPaths(): array
+{
+    return ['--path' => collect(File::files(database_path('migrations')))->map(fn ($f) => $f->getPathname())
+        ->filter(fn ($p) => basename($p) < '2026_12_21')->sort()->values()->all(), '--realpath' => true, '--force' => true];
+}
+
 function taskOneIssues(): array
 {
     $now = now();
@@ -75,7 +82,7 @@ test('9-R10: an epic becomes the parent where there is none; sub-tasks keep thei
     $before = issueRows();
     expect(parentRule())->toBe('CASCADE');
 
-    Artisan::call('migrate', ['--force' => true]);
+    Artisan::call('migrate', oneParentPaths());
 
     $parent = fn (int $id) => DB::table('issues')->where('id', $id)->value('parent_id');
     foreach (['acme', 'beta'] as $slug) {
@@ -108,7 +115,7 @@ test('9-R10: an epic becomes the parent where there is none; sub-tasks keep thei
     $story2 = $new('story', 92, $epic2);
     DB::table('issues')->where('id', $a['story'])->update(['parent_id' => $epic2]);
 
-    expect(Artisan::call('migrate:rollback', ['--force' => true]))->toBe(0)->and(parentRule())->toBe('CASCADE');
+    expect(Artisan::call('migrate:rollback', oneParentPaths()))->toBe(0)->and(parentRule())->toBe('CASCADE');
     $row = fn (int $id) => (array) DB::table('issues')->where('id', $id)->first(['epic_id', 'parent_id']);
     expect($row($story2))->toBe(['epic_id' => $epic2, 'parent_id' => null])
         ->and($row($epic2))->toBe(['epic_id' => null, 'parent_id' => null])
@@ -118,7 +125,7 @@ test('9-R10: an epic becomes the parent where there is none; sub-tasks keep thei
     DB::table('issues')->where('id', $a['story'])->update(['epic_id' => $a['epic']]);
     expect(issueRows())->toBe($before);
 
-    Artisan::call('migrate', ['--force' => true]);
+    Artisan::call('migrate', oneParentPaths());
     expect($parent($i['beta']['story']))->toBe($i['beta']['epic'])
         ->and($parent($i['beta']['sub_in_epic']))->toBe($i['beta']['story'])
         ->and(parentRule())->toBe('SET NULL');
@@ -127,15 +134,15 @@ test('9-R10: an epic becomes the parent where there is none; sub-tasks keep thei
 test('down() and up() resume after a partial run', function () {
     migrateToBeforeOneParent();
     taskOneIssues();
-    Artisan::call('migrate', ['--force' => true]);
+    Artisan::call('migrate', oneParentPaths());
     // The key already changed back, the data not yet: down() runs again from there.
     Schema::table('issues', function ($t) {
         $t->dropForeign(['parent_id']);
         $t->foreign('parent_id')->references('id')->on('issues')->cascadeOnDelete();
     });
 
-    expect(Artisan::call('migrate:rollback', ['--force' => true]))->toBe(0)
+    expect(Artisan::call('migrate:rollback', oneParentPaths()))->toBe(0)
         ->and(parentRule())->toBe('CASCADE')
         ->and(DB::table('issues')->whereColumn('parent_id', 'epic_id')->exists())->toBeFalse();
-    expect(Artisan::call('migrate', ['--force' => true]))->toBe(0)->and(parentRule())->toBe('SET NULL');
+    expect(Artisan::call('migrate', oneParentPaths()))->toBe(0)->and(parentRule())->toBe('SET NULL');
 });

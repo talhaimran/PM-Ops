@@ -39,7 +39,7 @@ test('a clone copies the content, starts in To Do and links to the original', fu
         ->assertJsonPath('data.status', 'To Do')->assertJsonPath('data.assignee', null);
 
     $clone = ($this->issue)(2);
-    expect($clone->sprint_id)->toBeNull()->and($clone->epic_id)->toBeNull()->and($clone->start_date)->toBeNull()->and($clone->due_date)->toBeNull()
+    expect($clone->sprint_id)->toBeNull()->and($clone->parent_id)->toBeNull()->and($clone->start_date)->toBeNull()->and($clone->due_date)->toBeNull()
         ->and(IssueLink::where('source_issue_id', $clone->id)->where('target_issue_id', $this->original->id)->sole()->type)->toBe(LinkType::Clones);
 });
 

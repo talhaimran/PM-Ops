@@ -102,6 +102,11 @@ class UndoService
             'sprint' => $issue->sprint?->name,
         ];
 
+        // F1: a parent in a project the viewer can't see is left out (so Undo leaves it alone), never named.
+        if ($issue->parent && $issue->parent->project_id !== $issue->project_id && ! Issue::visibleTo($viewer)->whereKey($issue->parent_id)->exists()) {
+            unset($current['parent']);
+        }
+
         // A status change takes the resolution with it: reopening clears it, so the undo must say what it was.
         $data = array_intersect_key($current, array_flip(in_array('status', $fields, true) ? [...$fields, 'resolution'] : $fields));
 

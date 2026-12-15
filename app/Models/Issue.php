@@ -55,6 +55,7 @@ class Issue extends Model
     public ?array $ancestors = null;
 
     /** 9-R1: the type is shown wherever an issue is, so it always comes along (one query per load). */
+    // shortcut: every Issue load also loads its type (one extra query per query), so the level is always at hand; scope it to the pages that need it if issue queries get heavy.
     protected $with = ['issueType'];
 
     /** Spec 7.11: the version a new issue starts at (the column default), so a created model carries it too. */
