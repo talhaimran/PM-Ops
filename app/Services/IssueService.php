@@ -101,9 +101,10 @@ class IssueService
             if ($issue->assignee) {
                 $this->watchers->autoWatch($issue, $issue->assignee);
             }
-            $this->history->statusChanged($issue, null, $issue->status, $actor);
+            $this->history->statusChanged($issue, null, $issue->status, $actor, $issue->resolution);
             $this->history->sprintChanged($issue, null, $issue->sprint, $actor, null);
-            $this->history->estimateChanged($issue, null, $issue->story_points, $actor);
+            $this->history->estimateChanged($issue, null, $issue->story_points, $actor, 'points');
+            $this->history->estimateChanged($issue, null, $issue->estimate_hours, $actor, 'hours');
             $issue->warnings = isset($data['description']) && ! $clonedFrom ? $this->mentions->sync($issue, null, null, $data['description'], $actor) : [];
 
             return $issue;
@@ -219,7 +220,7 @@ class IssueService
     {
         $todo = $from->project->statuses()->get()->first(fn (Status $s) => $s->category === StatusCategory::ToDo);
         $copy = $this->create($from->project, $actor, [
-            'title' => $from->title, 'description' => $from->description, 'type' => $from->issueType->name, 'story_points' => $from->story_points,
+            'title' => $from->title, 'description' => $from->description, 'type' => $from->issueType->name, 'story_points' => $from->story_points, 'estimate_hours' => $from->estimate_hours,
             'labels' => $from->labels->pluck('name')->all(),
             'fix_versions' => $from->fixVersions->pluck('name')->all(), 'affects_versions' => $from->affectsVersions->pluck('name')->all(),
             ...($todo ? ['status' => $todo->name] : []), ...($parent ? ['parent' => $parent] : []),
@@ -348,14 +349,16 @@ class IssueService
                 // After the bump, so the request remembers the version this change left the issue at.
                 $issue->heldApproval = $this->approvals->requestDone($issue, $actor, $agent, $status, $data['reason'] ?? null, isset($data['resolution']) ? Resolution::from($data['resolution']) : null, $data['duplicate_of'] ?? null);
             }
-            if (isset($changes['status'])) {
-                $this->history->statusChanged($issue, $fromStatus, $issue->status, $actor);
+            if (isset($changes['status']) || isset($changes['resolution'])) {
+                $this->history->statusChanged($issue, $fromStatus, $issue->status, $actor, $issue->resolution);
             }
             if (isset($changes['sprint'])) {
-                $this->history->sprintChanged($issue, $fromSprint, $issue->sprint, $actor, $before['story_points']);
+                $this->history->sprintChanged($issue, $fromSprint, $issue->sprint, $actor, ['points' => $before['story_points'], 'hours' => $before['estimate_hours']]);
             }
-            if (isset($changes['story_points'])) {
-                $this->history->estimateChanged($issue, $changes['story_points']['from'], $changes['story_points']['to'], $actor);
+            foreach (['story_points' => 'points', 'estimate_hours' => 'hours'] as $field => $unit) {
+                if (isset($changes[$field])) {
+                    $this->history->estimateChanged($issue, $changes[$field]['from'], $changes[$field]['to'], $actor, $unit);
+                }
             }
             if ($changes) {
                 // Leaving Done is a reopen (spec 7.4); an undo, an overwrite or an approval keeps its own action.
@@ -747,7 +750,7 @@ class IssueService
      */
     private function resolveInput(Project $project, User $actor, array $data, ?Issue $issue, bool $restoring = false): array
     {
-        $attributes = collect($data)->only(['title', 'description', 'story_points', 'due_date', 'start_date'])->all();
+        $attributes = [...collect($data)->only(['title', 'description', 'story_points', 'estimate_hours', 'due_date', 'start_date'])->all(), ...$this->estimateInput($project, $data)];
         $labelIds = $status = null;
         $versionIds = [];
 
@@ -793,6 +796,45 @@ class IssueService
         }
 
         return [$attributes, $labelIds, $status, $versionIds];
+    }
+
+    /**
+     * 10-R2: `estimate` is written in the project's unit: points take whole numbers, hours halves. Sent with that unit's own
+     * key it is refused; the other unit's key is written as well. Checked here, so every input path (REST, MCP, web, bulk,
+     * CSV import, change sets) gets the same rule and message.
+     *
+     * @return array<string, int|float|null> the column and its value, or nothing when `estimate` wasn't sent
+     */
+    private function estimateInput(Project $project, array $data): array
+    {
+        if (! array_key_exists('estimate', $data)) {
+            return [];
+        }
+        $column = $project->estimateColumn();
+        if (array_key_exists($column, $data)) {
+            throw ValidationException::withMessages(['estimate' => 'Send estimate only.']);
+        }
+        $value = $data['estimate'];
+        if ($value === null || $value === '') {
+            return [$column => null];
+        }
+        if (! is_numeric($value) || $value < 0) {
+            throw ValidationException::withMessages(['estimate' => 'The estimate must be a number, 0 or more.']);
+        }
+        $value = (float) $value;
+        if ($column === 'story_points') {
+            return match (true) {
+                floor($value) !== $value => throw ValidationException::withMessages(['estimate' => "{$project->key} estimates in story points: send a whole number, e.g. 3."]),
+                $value > 1000 => throw ValidationException::withMessages(['estimate' => 'Story points go up to 1000.']),
+                default => [$column => (int) $value],
+            };
+        }
+
+        return match (true) {
+            floor($value * 2) !== $value * 2 => throw ValidationException::withMessages(['estimate' => 'Hours take halves: 2 or 2.5.']),
+            $value > 999.5 => throw ValidationException::withMessages(['estimate' => 'Hours go up to 999.5.']),
+            default => [$column => $value],
+        };
     }
 
     /** @param array<string, list<int>> $ids by relation, only for the lists the input carried */
@@ -1116,6 +1158,7 @@ class IssueService
             'fix_versions' => $issue->fixVersions->pluck('name')->sort()->values()->implode(', ') ?: null,
             'affects_versions' => $issue->affectsVersions->pluck('name')->sort()->values()->implode(', ') ?: null,
             'story_points' => $issue->story_points,
+            'estimate_hours' => $issue->estimate_hours,
             'due_date' => $issue->due_date?->format('Y-m-d'),
             'start_date' => $issue->start_date?->format('Y-m-d'),
             'parent' => $issue->parent?->key,

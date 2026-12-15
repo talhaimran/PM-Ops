@@ -323,31 +323,34 @@ export default function IssueView({
                                 field('Fix versions', <VersionPicker label="Fix versions" options={options.versions} value={issue.fix_versions} disabled={!can.contribute} onChange={(next) => save({ fix_versions: next })} />, errors.fix_versions)}
                             {(options.versions.length > 0 || issue.affects_versions.length > 0) &&
                                 field('Affects versions', <VersionPicker label="Affects versions" options={options.versions} value={issue.affects_versions} disabled={!can.contribute} onChange={(next) => save({ affects_versions: next })} />, errors.affects_versions)}
+                            {/* 10-R8: with sprints off the field hides; the stored sprint stays. */}
+                            {options.sprints_enabled &&
+                                field(
+                                    'Sprint',
+                                    picker('sprint', issue.sprint?.state === 'completed' ? '' : (issue.sprint?.name ?? ''), [
+                                        { value: '', label: issue.sprint?.state === 'completed' ? `${issue.sprint.name} (completed)` : 'None' },
+                                        ...plain(options.sprints),
+                                    ]),
+                                    errors.sprint,
+                                )}
                             {field(
-                                'Sprint',
-                                picker('sprint', issue.sprint?.state === 'completed' ? '' : (issue.sprint?.name ?? ''), [
-                                    { value: '', label: issue.sprint?.state === 'completed' ? `${issue.sprint.name} (completed)` : 'None' },
-                                    ...plain(options.sprints),
-                                ]),
-                                errors.sprint,
-                            )}
-                            {field(
-                                'Story points',
+                                issue.estimate_unit === 'hours' ? 'Estimate (hours)' : 'Story points',
                                 <TextInput
                                     type="number"
                                     min={0}
-                                    aria-label="Story points"
+                                    step={issue.estimate_unit === 'hours' ? 0.5 : 1}
+                                    aria-label={issue.estimate_unit === 'hours' ? 'Estimate in hours' : 'Story points'}
                                     className={`${inlineField} py-1.5`}
                                     placeholder="None"
-                                    key={`${settled}-${issue.story_points ?? ''}`}
-                                    defaultValue={issue.story_points ?? ''}
+                                    key={`${settled}-${issue.estimate ?? ''}`}
+                                    defaultValue={issue.estimate ?? ''}
                                     disabled={!can.contribute}
                                     onBlur={(e) => {
                                         const v = e.target.value === '' ? null : Number(e.target.value);
-                                        if (v !== issue.story_points) save({ story_points: v });
+                                        if (v !== issue.estimate) save({ estimate: v });
                                     }}
                                 />,
-                                errors.story_points,
+                                errors.estimate,
                             )}
                             {field(
                                 'Priority',

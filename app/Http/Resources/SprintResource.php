@@ -21,8 +21,9 @@ class SprintResource extends JsonResource
             'started_at' => $this->started_at,
             'completed_at' => $this->completed_at,
             'issue_count' => $this->whenCounted('issues'),
-            'points_total' => $this->whenHas('points_total', fn () => (int) $this->points_total),
-            'points_done' => $this->whenHas('points_done', fn () => (int) $this->points_done),
+            // In the project's unit (10-R2): whole points, or hours with halves.
+            'points_total' => $this->whenHas('points_total', fn () => 0 + ($this->points_total ?? 0)),
+            'points_done' => $this->whenHas('points_done', fn () => 0 + ($this->points_done ?? 0)),
         ];
     }
 }

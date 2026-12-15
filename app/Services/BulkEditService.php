@@ -26,7 +26,7 @@ use Illuminate\Validation\ValidationException;
 class BulkEditService
 {
     /** Change => the issue field it writes (UndoService::forUpdate's names). */
-    private const FIELDS = ['assignee' => 'assignee', 'group' => 'group', 'status' => 'status', 'priority' => 'priority', 'labels_add' => 'labels', 'labels_remove' => 'labels', 'fix_versions_add' => 'fix_versions', 'fix_versions_remove' => 'fix_versions', 'affects_versions_add' => 'affects_versions', 'affects_versions_remove' => 'affects_versions', 'sprint' => 'sprint', 'estimate' => 'story_points'];
+    private const FIELDS = ['assignee' => 'assignee', 'group' => 'group', 'status' => 'status', 'priority' => 'priority', 'labels_add' => 'labels', 'labels_remove' => 'labels', 'fix_versions_add' => 'fix_versions', 'fix_versions_remove' => 'fix_versions', 'affects_versions_add' => 'affects_versions', 'affects_versions_remove' => 'affects_versions', 'sprint' => 'sprint', 'estimate' => 'estimate'];
 
     private const VERSIONS = ['fix_versions', 'affects_versions'];
 
@@ -205,7 +205,8 @@ class BulkEditService
     {
         $data = collect($changes)->only(['assignee', 'group', 'status', 'priority', 'sprint'])->all();
         if (array_key_exists('estimate', $changes)) {
-            $data['story_points'] = $changes['estimate'];
+            // 10-R2: in each issue's project unit; UndoService puts it back through that column.
+            $data['estimate'] = $changes['estimate'];
         }
         if (isset($changes['labels_add']) || isset($changes['labels_remove'])) {
             $data['labels'] = $this->labels($issue, $changes);
@@ -264,7 +265,7 @@ class BulkEditService
             && (! $status || $status->id === $issue->status_id)
             && (! isset($changes['priority']) || $issue->priority->value === $changes['priority'])
             && (! array_key_exists('sprint', $changes) || $same($issue->sprint?->name, $changes['sprint']))
-            && (! array_key_exists('estimate', $changes) || $issue->story_points === $changes['estimate'])
+            && (! array_key_exists('estimate', $changes) || ($changes['estimate'] === null ? $issue->estimate() === null : $issue->estimate() !== null && (float) $issue->estimate() === (float) $changes['estimate']))
             && (! isset($changes['labels_add']) && ! isset($changes['labels_remove'])
                 || $labels($this->labels($issue, $changes)) === $labels($issue->labels->pluck('name')->all()))
             && collect(self::VERSIONS)->every(fn ($field) => ! isset($changes["{$field}_add"]) && ! isset($changes["{$field}_remove"])

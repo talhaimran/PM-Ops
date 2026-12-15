@@ -24,7 +24,8 @@ import { UNDO_LIFETIME } from '@/undo';
 import { dropAnnouncement } from '@/board';
 import { useLiveReload, useProjectChannel } from '@/useLiveReload';
 import { Filter, FilterOptions, queryFor, SavedFilterItem } from '@/filters';
-import { IssueOptions, PageProps, Project, Resolution, StatusCategory } from '@/types';
+import { EstimateUnit, IssueOptions, PageProps, Project, Resolution, StatusCategory } from '@/types';
+import { unitLabel } from '@/rollup';
 import { closestCorners, DndContext, DragOverlay } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
@@ -42,7 +43,9 @@ export interface Card {
     resolution: Resolution | null;
     assignee: { name: string; email: string } | null;
     labels: string[];
-    story_points: number | null;
+    /** 10-R2: in the project's unit. */
+    estimate: number | null;
+    estimate_unit: EstimateUnit;
     due_date: string | null;
     parent: string | null;
     /** Spec 7.11: what an edit from the card (the resolution chip) sends back. */
@@ -197,7 +200,7 @@ export default function Board({
                     <DndContext sensors={sensors} collisionDetection={closestCorners} {...handlers}>
                         <div className="flex snap-x items-start gap-2.5 overflow-x-auto pb-4">
                             {board.columns.map(({ name, statuses }) => (
-                                <Lane key={name} name={name} category={statuses[0].category} color={statuses[0].color} cards={lanes[name] ?? []} draggable={can.contribute} fresh={fresh} busy={busy} onBusy={setBusy} layoutDep={layoutDep} />
+                                <Lane key={name} name={name} category={statuses[0].category} color={statuses[0].color} unit={project.estimate_unit ?? 'points'} cards={lanes[name] ?? []} draggable={can.contribute} fresh={fresh} busy={busy} onBusy={setBusy} layoutDep={layoutDep} />
                             ))}
                         </div>
                         <DragOverlay dropAnimation={css('drop')}>
@@ -243,12 +246,12 @@ const css = (moment: 'lift' | 'drop') => {
     return { duration: t.duration * 1000, easing: `cubic-bezier(${t.ease.join(',')})` };
 };
 
-/** Design system BoardColumn: status square (its first status's category), name, count; the points total; the cards; a dashed target when empty. */
-function Lane({ name, category, color, cards, draggable, fresh, busy, onBusy, layoutDep }: { name: string; category: StatusCategory; color: string | null; cards: Card[]; draggable: boolean; fresh: string | null; busy: string | null; onBusy: (key: string | null) => void; layoutDep: unknown }) {
+/** Design system BoardColumn: status square (its first status's category), name, count; the estimate total in the project's unit; the cards; a dashed target when empty. */
+function Lane({ name, category, color, unit, cards, draggable, fresh, busy, onBusy, layoutDep }: { name: string; category: StatusCategory; color: string | null; unit: EstimateUnit; cards: Card[]; draggable: boolean; fresh: string | null; busy: string | null; onBusy: (key: string | null) => void; layoutDep: unknown }) {
     const { setNodeRef, isOver } = useLaneDroppable(name);
     // shortcut: totals cover the cards on screen, so a board cut off at 500 issues (the notice above says so) or a filtered
-    // board shows partial sums; move the sum to BoardService when estimates get a unit (step 10).
-    const points = cards.reduce((sum, c) => sum + (c.story_points ?? 0), 0);
+    // board shows partial sums; PR 4 (10-R11) sums the cards shown after clearing and filters.
+    const total = cards.reduce((sum, c) => sum + (c.estimate ?? 0), 0);
 
     return (
         <section
@@ -264,7 +267,7 @@ function Lane({ name, category, color, cards, draggable, fresh, busy, onBusy, la
                 <span className="rounded-pill bg-well px-2 text-xs text-muted">{cards.length}</span>
             </h3>
             <p className="px-1.5 pb-2.5 pt-1 text-sm text-muted">
-                <span className="text-xl text-text">{points} pts</span> · {cards.length} {cards.length === 1 ? 'issue' : 'issues'}
+                <span className="text-xl text-text">{unitLabel(total, unit)}</span> · {cards.length} {cards.length === 1 ? 'issue' : 'issues'}
             </p>
             <SortableContext items={cards.map((c) => c.key)} strategy={verticalListSortingStrategy}>
                 <ul className="flex min-h-16 flex-1 flex-col gap-2">
@@ -326,7 +329,7 @@ function CardView({ card, dragging = false, chip }: { card: Card; dragging?: boo
             )}
             {card.labels.length > 0 && <p className="mt-1 truncate text-sm text-muted">{card.labels.join(' · ')}</p>}
             <div className="mt-2 flex items-center gap-2 text-sm text-muted">
-                {card.story_points !== null && <span>{card.story_points} pts</span>}
+                {card.estimate !== null && <span>{unitLabel(card.estimate, card.estimate_unit)}</span>}
                 <PriorityIcon priority={card.priority} />
                 {card.due_date && (
                     <span className={`flex items-center gap-1 ${due === 'overdue' ? 'text-t-bad' : due === 'soon' ? 'text-t-warn' : ''}`}>

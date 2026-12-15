@@ -52,7 +52,7 @@ test('a hidden child never takes room under the cap, flips truncated, or adds to
 
     expect($branch['truncated'])->toBeFalse()
         ->and(collect($branch['root']['children'])->pluck('key')->all())->toBe(['WEB-2', 'WEB-3'])
-        ->and($branch['root']['rollup'])->toEqual(['children' => 2, 'done' => 0, 'percent' => 0, 'points' => ['total' => 5.0, 'done' => 0.0], 'due' => ['earliest' => '2027-01-10', 'latest' => '2027-02-01']])
+        ->and($branch['root']['rollup'])->toEqual(['children' => 2, 'done' => 0, 'percent' => 0, 'points' => ['total' => 5.0, 'done' => 0.0], 'estimate' => ['unit' => 'points', 'total' => 5.0, 'done' => 0.0], 'due' => ['earliest' => '2027-01-10', 'latest' => '2027-02-01']])
         ->and(json_encode($branch))->not->toContain('SECRET')->not->toContain('OPS-')
         // Ann sees all four, so the same cap cuts her branch.
         ->and($tree->tree(app(IssueService::class)->resolve($this->ann, 'WEB-1'), $this->ann, 2)['truncated'])->toBeTrue();

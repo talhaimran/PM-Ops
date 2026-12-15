@@ -45,7 +45,7 @@ function proposingRun($t, ?User $starter = null, $agent = null): AgentRun
 {
     scriptAi([
         toolReply('propose_fields', ['title' => 'Sign in button does nothing', 'priority' => 'high']),
-        toolReply('propose_child_issue', ['title' => 'Add a login test', 'story_points' => 2]),
+        toolReply('propose_child_issue', ['title' => 'Add a login test', 'estimate' => 2]),
         toolReply('propose_link', ['type' => 'relates to', 'issue' => 'WEB-2']),
         new AiReply('Retitled it and raised the priority.', [], 10, 5),
     ]);

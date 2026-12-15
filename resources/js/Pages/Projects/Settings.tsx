@@ -13,7 +13,7 @@ import SecondaryButton from '@/Components/SecondaryButton';
 import StatusLozenge from '@/Components/StatusLozenge';
 import TextInput from '@/Components/TextInput';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Invitation, Label, Project, ProjectRole, StatusCategory } from '@/types';
+import { EstimateUnit, Invitation, Label, Project, ProjectRole, StatusCategory } from '@/types';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { FormEventHandler, useState } from 'react';
 
@@ -26,6 +26,7 @@ export default function Settings({
     library,
     deletedIssues,
     modeC,
+    planning,
     groups,
     workspaceGroups,
     access,
@@ -39,6 +40,8 @@ export default function Settings({
     library: { id: number; name: string; category: StatusCategory; color: string | null }[];
     deletedIssues: { key: string; title: string; deleted_at: string; deleted_by: string | null }[];
     modeC: { project: boolean; workspace: boolean; provider: boolean };
+    /** 10-R1, 10-R3: `unestimated` counts the open issues with no value in the other unit; `active_sprint` its name, if any. */
+    planning: { estimate_unit: EstimateUnit; sprints_enabled: boolean; done_clear_days: number; unestimated: number; active_sprint: string | null };
     groups: { id: number; name: string; handle: string; role: ProjectRole; members: number }[];
     workspaceGroups: { id: number; name: string; handle: string }[];
     access: Record<number, { direct: ProjectRole | null; groups: string[] }>;
@@ -55,6 +58,9 @@ export default function Settings({
     });
     const instructions = useForm({ agent_instructions: project.agent_instructions ?? '' });
     const modeCForm = useForm({ mode_c_enabled: modeC.project });
+    const planningForm = useForm({ estimate_unit: planning.estimate_unit, sprints_enabled: planning.sprints_enabled, done_clear_days: planning.done_clear_days });
+    const [confirmingUnit, setConfirmingUnit] = useState(false);
+    const unitName = (u: EstimateUnit) => (u === 'hours' ? 'hours' : 'story points');
     const invite = useForm({ email: '', role: 'member' as ProjectRole });
     const addGroup = useForm({ group: '', role: 'member' as ProjectRole });
     const addable = workspaceGroups.filter((g) => !groups.some((on) => on.id === g.id));
@@ -76,6 +82,14 @@ export default function Settings({
     const saveModeC: FormEventHandler = (e) => {
         e.preventDefault();
         modeCForm.patch(route('projects.update', project.key), { preserveScroll: true });
+    };
+
+    const sendPlanning = () => planningForm.patch(route('projects.planning.update', project.key), { preserveScroll: true, onFinish: () => setConfirmingUnit(false) });
+    // 10-R3: switching the unit asks first; nothing is converted or deleted.
+    const savePlanning: FormEventHandler = (e) => {
+        e.preventDefault();
+        if (planningForm.data.estimate_unit !== planning.estimate_unit) setConfirmingUnit(true);
+        else sendPlanning();
     };
 
     const sendInvite: FormEventHandler = (e) => {
@@ -199,6 +213,54 @@ export default function Settings({
                         {!modeC.provider && <p className="text-sm text-muted">No AI provider is set up, so Mode C can’t run yet.</p>}
                         <InputError message={modeCForm.errors.mode_c_enabled} />
                         {can.manage && <PrimaryButton disabled={modeCForm.processing || !modeCForm.isDirty}>Save</PrimaryButton>}
+                    </form>
+                </section>
+
+                <section className={card}>
+                    <h3 className={heading}>Planning</h3>
+                    <form onSubmit={savePlanning} className="mt-4 space-y-4">
+                        <div>
+                            <InputLabel htmlFor="estimate_unit" value="Estimate in" />
+                            <select
+                                id="estimate_unit"
+                                className={`${selectClass} mt-1 block w-full sm:w-64`}
+                                value={planningForm.data.estimate_unit}
+                                onChange={(e) => planningForm.setData('estimate_unit', e.target.value as EstimateUnit)}
+                                disabled={!can.manage}
+                            >
+                                <option value="points">Story points</option>
+                                <option value="hours">Hours (halves allowed)</option>
+                            </select>
+                            <p className="mt-1 text-sm text-muted">Rollups, board totals and reports use this unit. Switching keeps both values.</p>
+                            <InputError className="mt-2" message={planningForm.errors.estimate_unit} />
+                        </div>
+                        <label className="flex min-h-control-h items-center gap-3">
+                            <Checkbox checked={planningForm.data.sprints_enabled} onChange={(e) => planningForm.setData('sprints_enabled', e.target.checked)} disabled={!can.manage} />
+                            <span className="text-md text-text">Use sprints (backlog, sprints, burndown and velocity)</span>
+                        </label>
+                        {planningForm.errors.sprints_enabled && (
+                            <p className="text-xs text-t-bad">
+                                {planningForm.errors.sprints_enabled}{' '}
+                                <Link href={route('projects.backlog', project.key)} className="font-medium text-primary underline">
+                                    Complete it in the backlog
+                                </Link>
+                            </p>
+                        )}
+                        <div>
+                            <InputLabel htmlFor="done_clear_days" value="Clear Done issues from the board after (days, sprints off)" />
+                            <TextInput
+                                id="done_clear_days"
+                                type="number"
+                                min={1}
+                                max={90}
+                                className="mt-1 block w-32"
+                                value={planningForm.data.done_clear_days}
+                                onChange={(e) => planningForm.setData('done_clear_days', Number(e.target.value))}
+                                disabled={!can.manage}
+                            />
+                            <InputError className="mt-2" message={planningForm.errors.done_clear_days} />
+                        </div>
+                        {can.manage && <PrimaryButton disabled={planningForm.processing || !planningForm.isDirty}>Save</PrimaryButton>}
                     </form>
                 </section>
 
@@ -682,6 +744,21 @@ export default function Settings({
                 confirmLabel="Archive project"
                 onCancel={() => setConfirmingArchive(false)}
                 onConfirm={() => router.post(route('projects.archive', project.key))}
+            />
+            <WarningConfirm
+                open={confirmingUnit}
+                title={`Switch ${project.key} to ${unitName(planningForm.data.estimate_unit)}?`}
+                warnings={[
+                    {
+                        text: `${planning.unestimated} open ${planning.unestimated === 1 ? 'issue has' : 'issues have'} no ${planningForm.data.estimate_unit === 'hours' ? 'hour estimate' : 'story points'} and will show as unestimated.`,
+                        reason: `${planning.estimate_unit === 'hours' ? 'Hours are' : 'Story points are'} kept and come back if you switch again.`,
+                    },
+                    ...(planning.active_sprint ? [{ text: `${planning.active_sprint}'s burndown switches to ${unitName(planningForm.data.estimate_unit)} too.` }] : []),
+                ]}
+                confirmLabel={`Switch to ${unitName(planningForm.data.estimate_unit)}`}
+                processing={planningForm.processing}
+                onCancel={() => setConfirmingUnit(false)}
+                onConfirm={sendPlanning}
             />
             {confirmDialog}
         </AuthenticatedLayout>

@@ -95,14 +95,18 @@ class VersionService
      * 8-R10: the release page's counts and warnings over the live issues with $version as a fix version in its own project
      * that $viewer can see (FilterService with the viewer for blocked and open PRs). Counts only, never keys.
      *
-     * @return array{categories: array{todo: int, in_progress: int, done: int}, open: int, resolved: int, points: array{total: float, done: float}, warnings: list<array{code: string, message: string, count: int}>}
+     * @return array{categories: array{todo: int, in_progress: int, done: int}, open: int, resolved: int, points: array{total: float, done: float}, estimate: array{unit: string, total: float, done: float}, warnings: list<array{code: string, message: string, count: int}>}
      */
     public function summary(Version $version, User $viewer): array
     {
+        $project = $version->loadMissing('project')->project;
+        $column = 'issues.'.$project->estimateColumn();
         $rows = $this->issuesOf($version, $viewer)->toBase()->join('statuses', 'statuses.id', '=', 'issues.status_id')->groupBy('statuses.category')
             ->selectRaw('statuses.category, count(*) as issues, sum(issues.resolution is not null) as resolved, coalesce(sum(issues.story_points), 0) as points')
             // Done points are resolution Done only, as sprint points are.
             ->selectRaw('coalesce(sum(case when issues.resolution = ? then issues.story_points end), 0) as points_done', [Resolution::Done->value])
+            // 10-R2: the same in the project's unit.
+            ->selectRaw("coalesce(sum({$column}), 0) as unit_total, coalesce(sum(case when issues.resolution = ? then {$column} end), 0) as unit_done", [Resolution::Done->value])
             ->get()->keyBy('category');
         $count = fn (StatusCategory $c) => (int) ($rows[$c->value]->issues ?? 0);
         $open = $count(StatusCategory::ToDo) + $count(StatusCategory::InProgress);
@@ -114,6 +118,7 @@ class VersionService
             'open' => $open,
             'resolved' => (int) $rows->sum('resolved'),
             'points' => ['total' => (float) $rows->sum('points'), 'done' => (float) $rows->sum('points_done')],
+            'estimate' => ['unit' => $project->estimate_unit, 'total' => (float) $rows->sum('unit_total'), 'done' => (float) $rows->sum('unit_done')],
             'warnings' => array_values(array_filter([
                 $open ? ['code' => 'open_issues', 'message' => $open === 1 ? '1 issue is still open.' : "{$open} issues are still open.", 'count' => $open] : null,
                 $blocked ? ['code' => 'blocked', 'message' => $blocked === 1 ? '1 open issue is blocked.' : "{$blocked} open issues are blocked.", 'count' => $blocked] : null,

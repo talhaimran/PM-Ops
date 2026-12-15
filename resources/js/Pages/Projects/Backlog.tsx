@@ -28,6 +28,7 @@ import { CSS } from '@dnd-kit/utilities';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { useCallback, useMemo, useState } from 'react';
 import { Card } from './Board';
+import { unitLabel } from '@/rollup';
 
 interface SprintSection {
     id: number;
@@ -120,13 +121,13 @@ export default function Backlog({
                                         </span>
                                     )}
                                     <span>
-                                        {sprint.issue_count} {sprint.issue_count === 1 ? 'issue' : 'issues'} · {sprint.points_total} pts
+                                        {sprint.issue_count} {sprint.issue_count === 1 ? 'issue' : 'issues'} · {unitLabel(sprint.points_total, project.estimate_unit ?? 'points')}
                                     </span>
                                 </>
                             }
                             actions={
                                 <>
-                                    <span className="hidden h-pill-h items-center rounded-pill tint-good px-2.5 text-xs sm:flex">{sprint.points_done} pts done</span>
+                                    <span className="hidden h-pill-h items-center rounded-pill tint-good px-2.5 text-xs sm:flex">{unitLabel(sprint.points_done, project.estimate_unit ?? 'points')} done</span>
                                     {can.contribute && sprint.state === 'planned' && (
                                         <SecondaryButton
                                             disabled={hasActive}
@@ -307,7 +308,7 @@ function Row({ card, dragging = false }: { card: Card; dragging?: boolean }) {
             <span className="hidden max-w-32 sm:block">
                 <StatusLozenge status={card.status} category={card.category} color={card.status_color} />
             </span>
-            {card.story_points !== null && <span className="shrink-0 text-sm text-muted">{card.story_points} pts</span>}
+            {card.estimate !== null && <span className="shrink-0 text-sm text-muted">{unitLabel(card.estimate, card.estimate_unit)}</span>}
             <PriorityIcon priority={card.priority} />
             {card.assignee ? (
                 <Avatar name={card.assignee.name} email={card.assignee.email} />

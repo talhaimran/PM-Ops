@@ -28,7 +28,7 @@ class ProjectSummary extends Tool
 
         $statuses = collect($summary['statuses'])->map(fn ($s) => "{$s['name']}: {$s['count']}")->implode(', ');
         $sprint = $summary['active_sprint']
-            ? "Active sprint {$summary['active_sprint']['name']}: {$summary['active_sprint']['points_done']}/{$summary['active_sprint']['points_total']} points done."
+            ? "Active sprint {$summary['active_sprint']['name']}: {$summary['active_sprint']['points_done']} of {$project->unitLabel($summary['active_sprint']['points_total'])} done."
             : 'No active sprint.';
 
         return $this->result(

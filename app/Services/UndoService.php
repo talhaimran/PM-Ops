@@ -95,6 +95,7 @@ class UndoService
             'fix_versions' => $issue->fixVersions->pluck('name')->values()->all(),
             'affects_versions' => $issue->affectsVersions->pluck('name')->values()->all(),
             'story_points' => $issue->story_points,
+            'estimate_hours' => $issue->estimate_hours,
             'start_date' => $issue->start_date?->format('Y-m-d'),
             'due_date' => $issue->due_date?->format('Y-m-d'),
             // 9-R14: the parent by key (an Initiative may be in another project); `epic` is never sent back.
@@ -107,6 +108,8 @@ class UndoService
             unset($current['parent']);
         }
 
+        // 10-R2: an `estimate` edit is put back through the column it wrote, so a later unit switch can't send it to the other one.
+        $fields = array_map(fn ($f) => $f === 'estimate' ? $issue->project->estimateColumn() : $f, $fields);
         // A status change takes the resolution with it: reopening clears it, so the undo must say what it was.
         $data = array_intersect_key($current, array_flip(in_array('status', $fields, true) ? [...$fields, 'resolution'] : $fields));
 

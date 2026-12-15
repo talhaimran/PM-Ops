@@ -78,7 +78,7 @@ class RunTools
                 ['type' => 'object', 'properties' => Arr::only($fields, self::fieldsFor($role))]],
             'propose_child_issue' => ['Propose a new child issue under the issue you work on. '.$review, ['type' => 'object', 'properties' => [
                 ...Arr::only($fields, ['title', 'description', 'type', 'priority']),
-                'story_points' => ['type' => 'integer', 'minimum' => 0, 'description' => 'Estimate in story points.'],
+                'estimate' => ['type' => 'number', 'minimum' => 0, 'description' => 'Estimate in the project\'s unit (read_issue estimate_unit): whole story points, or hours in halves.'],
             ], 'required' => ['title']]],
             'propose_link' => ['Propose a link from the issue you work on to another issue. '.$review, ['type' => 'object', 'properties' => [
                 'type' => $string('Link type.', self::linksFor($role)),
@@ -208,7 +208,7 @@ class RunTools
 
     private function proposeChildIssue(AgentRun $run, array $args): array
     {
-        $data = $this->validated($args, ['title', 'description', 'type', 'priority', 'story_points'], new StoreIssueRequest);
+        $data = $this->validated($args, ['title', 'description', 'type', 'priority', 'estimate'], new StoreIssueRequest);
         $issue = $this->issue($run);
         $this->ensureRoom($run, 1);
         AgentRunChange::create(['run_id' => $run->id, 'kind' => 'child_issue', 'after' => $data, 'issue_version' => $issue->version, 'status' => AgentRunChangeStatus::Proposed]);

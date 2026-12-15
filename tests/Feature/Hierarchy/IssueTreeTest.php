@@ -40,22 +40,22 @@ test('a three-level branch from the epic, over REST and MCP', function () {
     $expected = [
         'ancestors' => [['key' => 'WEB-1', 'title' => 'Grow', 'type' => 'Initiative', 'level' => 2]],
         'root' => [
-            'key' => 'WEB-2', 'title' => 'Checkout', 'type' => 'Epic', 'level' => 1, 'status' => 'To Do', 'assignee' => null, 'story_points' => null,
-            'rollup' => ['children' => 2, 'done' => 0, 'percent' => 0, 'points' => ['total' => 5, 'done' => 0], 'due' => ['earliest' => null, 'latest' => null]],
+            'key' => 'WEB-2', 'title' => 'Checkout', 'type' => 'Epic', 'level' => 1, 'status' => 'To Do', 'assignee' => null, 'story_points' => null, 'estimate' => null,
+            'rollup' => ['children' => 2, 'done' => 0, 'percent' => 0, 'points' => ['total' => 5, 'done' => 0], 'estimate' => ['unit' => 'points', 'total' => 5, 'done' => 0], 'due' => ['earliest' => null, 'latest' => null]],
             'children' => [
                 [
                     'key' => 'WEB-3', 'title' => 'Pay', 'type' => 'Story', 'level' => 0, 'status' => 'To Do',
-                    'assignee' => ['id' => $this->ann->id, 'name' => $this->ann->name, 'email' => 'ann@example.com'], 'story_points' => 5,
-                    'rollup' => ['children' => 1, 'done' => 1, 'percent' => 100, 'points' => ['total' => 0, 'done' => 0], 'due' => ['earliest' => null, 'latest' => null]],
+                    'assignee' => ['id' => $this->ann->id, 'name' => $this->ann->name, 'email' => 'ann@example.com'], 'story_points' => 5, 'estimate' => 5,
+                    'rollup' => ['children' => 1, 'done' => 1, 'percent' => 100, 'points' => ['total' => 0, 'done' => 0], 'estimate' => ['unit' => 'points', 'total' => 0, 'done' => 0], 'due' => ['earliest' => null, 'latest' => null]],
                     'children' => [[
-                        'key' => 'WEB-4', 'title' => 'Button', 'type' => 'Sub-task', 'level' => -1, 'status' => 'Done', 'assignee' => null, 'story_points' => null,
-                        'rollup' => ['children' => 0, 'done' => 0, 'percent' => 0, 'points' => ['total' => 0, 'done' => 0], 'due' => ['earliest' => null, 'latest' => null]],
+                        'key' => 'WEB-4', 'title' => 'Button', 'type' => 'Sub-task', 'level' => -1, 'status' => 'Done', 'assignee' => null, 'story_points' => null, 'estimate' => null,
+                        'rollup' => ['children' => 0, 'done' => 0, 'percent' => 0, 'points' => ['total' => 0, 'done' => 0], 'estimate' => ['unit' => 'points', 'total' => 0, 'done' => 0], 'due' => ['earliest' => null, 'latest' => null]],
                         'children' => [],
                     ]],
                 ],
                 [
-                    'key' => 'WEB-5', 'title' => 'Receipt', 'type' => 'Task', 'level' => 0, 'status' => 'To Do', 'assignee' => null, 'story_points' => null,
-                    'rollup' => ['children' => 0, 'done' => 0, 'percent' => 0, 'points' => ['total' => 0, 'done' => 0], 'due' => ['earliest' => null, 'latest' => null]],
+                    'key' => 'WEB-5', 'title' => 'Receipt', 'type' => 'Task', 'level' => 0, 'status' => 'To Do', 'assignee' => null, 'story_points' => null, 'estimate' => null,
+                    'rollup' => ['children' => 0, 'done' => 0, 'percent' => 0, 'points' => ['total' => 0, 'done' => 0], 'estimate' => ['unit' => 'points', 'total' => 0, 'done' => 0], 'due' => ['earliest' => null, 'latest' => null]],
                     'children' => [],
                 ],
             ],

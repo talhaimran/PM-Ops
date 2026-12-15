@@ -1,7 +1,8 @@
 import ApprovalCard from '@/Components/ApprovalCard';
 import IssueTable from '@/Components/IssueTable';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { ApprovalRequest, Issue, ProjectRole } from '@/types';
+import { ApprovalRequest, EstimateUnit, Issue, ProjectRole } from '@/types';
+import { unitLabel } from '@/rollup';
 import EmptyState from '@/Components/EmptyState';
 import { selectClass } from '@/Components/IssueFormModal';
 import { resolutionLabels, resolutions } from '@/Components/ResolutionChip';
@@ -26,6 +27,8 @@ interface Summary {
         end_date: string | null;
         issue_count: number;
         issues_done: number;
+        /** 10-R2: the totals are in this unit. */
+        unit: EstimateUnit;
         points_total: number;
         points_done: number;
     } | null;
@@ -235,13 +238,13 @@ function ProjectCard({ project }: { project: { key: string; name: string; summar
                         <div className="flex justify-between text-text">
                             <span className="font-medium">{sprint.name}</span>
                             <span>
-                                {sprint.points_done}/{sprint.points_total} pts · {sprint.issues_done}/{sprint.issue_count} issues
+                                {sprint.points_done} of {unitLabel(sprint.points_total, sprint.unit)} · {sprint.issues_done}/{sprint.issue_count} issues
                             </span>
                         </div>
                         <div
                             className="mt-1 h-2 overflow-hidden rounded-pill bg-card-2"
                             role="progressbar"
-                            aria-label={`${sprint.name} points done`}
+                            aria-label={`${sprint.name} estimate done`}
                             aria-valuenow={pct}
                             aria-valuemin={0}
                             aria-valuemax={100}

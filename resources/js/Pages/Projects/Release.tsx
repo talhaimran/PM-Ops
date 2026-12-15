@@ -10,7 +10,8 @@ import { ProjectHeader } from '@/Components/ProjectNav';
 import ReleaseModal, { ReleasePreview } from '@/Components/ReleaseModal';
 import SecondaryButton from '@/Components/SecondaryButton';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Issue, Project } from '@/types';
+import { EstimateUnit, Issue, Project } from '@/types';
+import { unitLabel } from '@/rollup';
 import { Head, useForm } from '@inertiajs/react';
 import { Inbox, Sparkles } from 'lucide-react';
 import { FormEvent, ReactNode, useState } from 'react';
@@ -20,6 +21,8 @@ type Summary = ReleasePreview & {
     categories: { todo: number; in_progress: number; done: number };
     resolved: number;
     points: { total: number; done: number };
+    /** 10-R2: in the project's unit. */
+    estimate: { unit: EstimateUnit; total: number; done: number };
 };
 
 const tile = (label: string, value: ReactNode) => (
@@ -149,7 +152,7 @@ export default function Release({ project, version, summary, issues, notes, can 
                 <div className="grid gap-3 sm:grid-cols-3">
                     {tile('Open', summary.open)}
                     {tile('Resolved', summary.resolved)}
-                    {tile('Points', `${summary.points.done} of ${summary.points.total}`)}
+                    {tile('Estimate', `${summary.estimate.done} of ${unitLabel(summary.estimate.total, summary.estimate.unit)}`)}
                 </div>
                 <div className="rounded-card bg-card p-4 shadow-xs">
                     <Progress done={version.issues.done} total={version.issues.total} />

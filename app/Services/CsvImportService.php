@@ -33,7 +33,9 @@ class CsvImportService
         'labels' => ['labels', 'label'],
         'fix_versions' => ['fixversions', 'fixversion'],
         'affects_versions' => ['affectsversions', 'affectsversion'],
-        'story_points' => ['estimate', 'storypoints', 'points'],
+        // 10-R2: Estimate is in the project's unit; Story points still read.
+        'estimate' => ['estimate'],
+        'story_points' => ['storypoints', 'points'],
         'due_date' => ['due', 'duedate'],
         'start_date' => ['start', 'startdate'],
         // 9-D2: read as Parent (a level 1 key only).
