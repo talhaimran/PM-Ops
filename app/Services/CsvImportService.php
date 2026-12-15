@@ -79,6 +79,11 @@ class CsvImportService
         [$headers, $rows] = $this->parse($upload['csv'], $upload['delimiter']);
         $names = array_map(fn ($h) => preg_replace('/[^a-z0-9]/', '', Str::lower($h)), $headers);
         $mapping = array_map(fn ($suggest) => array_key_first(array_intersect($names, $suggest)), self::FIELDS);
+        // 10-R2: with an Estimate column (our own export has Estimate and Story points) only it is suggested, or a points project
+        // refuses every row ("Send estimate only."); a person can still map Story points by hand.
+        if ($mapping['estimate'] !== null) {
+            $mapping['story_points'] = null;
+        }
 
         return ['name' => $upload['name'], 'headers' => $headers, 'sample' => array_slice($rows, 0, 5), 'rows' => count($rows), 'delimiter' => $upload['delimiter'], 'mapping' => $mapping];
     }

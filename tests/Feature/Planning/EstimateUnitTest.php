@@ -194,3 +194,21 @@ test('rollups, release summaries and dashboard sprint progress sum the current u
     expect([$active['unit'], $active['points_total'], $active['points_done']])->toBe(['hours', 3.5, 2.5])
         ->and($sprints->active($this->web)->points_total)->toEqual(3.5);
 });
+
+test('the app\'s own issue export re-imports with the suggested mapping, in a points and an hours project', function (string $unit, string $column, int|float $value) {
+    ($this->unit)($unit);
+    $csv = "Key,Title,Type,Status,Priority,Assignee,Team,Estimate,Unit,Story points,Hours,Due,Created,Updated\n"
+        ."WEB-9,Exported,Task,To Do,medium,,,{$value},{$unit},5,2.5,,2026-12-01T00:00:00+00:00,2026-12-01T00:00:00+00:00\n";
+    $from = fn () => $this->actingAs($this->owner)->from(w('/projects/WEB/import'));
+    $from()->post(w('/projects/WEB/import/upload'), ['file' => UploadedFile::fake()->createWithContent('export.csv', $csv)])->assertSessionHasNoErrors();
+    $mapping = null;
+    $this->actingAs($this->owner)->get(w('/projects/WEB/import'))->assertInertia(function ($page) use (&$mapping) {
+        $mapping = $page->toArray()['props']['upload']['mapping'];
+    });
+    expect($mapping['estimate'])->toBe(7);
+
+    $from()->post(w('/projects/WEB/import/preview'), ['mapping' => $mapping])->assertSessionHasNoErrors();
+    expect(session('import_preview')['errors'])->toBe([]);
+    $from()->post(w('/projects/WEB/import'), ['mapping' => $mapping, 'upload' => session('import_preview')['upload']])->assertSessionHasNoErrors();
+    expect(Issue::where('title', 'Exported')->sole()->{$column})->toEqual($value);
+})->with([['points', 'story_points', 3], ['hours', 'estimate_hours', 1.5]]);

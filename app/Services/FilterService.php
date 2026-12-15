@@ -271,7 +271,7 @@ class FilterService
                 'parent' => $list('Parent issue key: its direct child issues, in any project you can see.'),
                 'epic' => $list('Epic key: its issues and their sub-tasks (kept for old filters).'),
                 'estimate' => [
-                    'type' => 'object', 'additionalProperties' => false, 'description' => 'Story points {min, max}, inclusive.',
+                    'type' => 'object', 'additionalProperties' => false, 'description' => 'Estimate {min, max}, inclusive, in each issue\'s project unit (story points or hours).',
                     'properties' => ['min' => ['type' => 'number', 'minimum' => 0], 'max' => ['type' => 'number', 'minimum' => 0]],
                 ],
                 'blocked' => $bool('true: has an unresolved blocker you can see; false: hasn\'t.'),
