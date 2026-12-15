@@ -81,8 +81,7 @@ const columns: Column[] = [
             </span>
         ),
     },
-    // shortcut: sorts by story points, whatever the project's unit; sort by each project's unit if hours projects ask for it.
-    { sort: 'story_points', label: 'Estimate', className: 'hidden lg:table-cell w-16 text-right', cell: (i) => (i.estimate === null ? '' : unitLabel(i.estimate, i.estimate_unit)) },
+    { sort: 'estimate', label: 'Estimate', className: 'hidden lg:table-cell w-16 text-right', cell: (i) => (i.estimate === null ? '' : unitLabel(i.estimate, i.estimate_unit)) },
     {
         sort: 'updated',
         label: 'Updated',

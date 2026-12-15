@@ -126,7 +126,7 @@ Permissions: **Admins** manage settings, members, columns and the project itself
 | `overdue` | true: open and due before today |
 | `sprint` | `current` (active), `open` (planned or active), `backlog`, or a name |
 | `parent`, `epic` | issue keys: `parent` is the direct children of those you can see; `epic` is the Epic's children plus their sub-tasks |
-| `estimate` | `{min, max}` story points |
+| `estimate` | `{min, max}` in each issue's project unit (story points or hours) |
 | `blocked`, `predecessors_open` | true/false: an unresolved blocker / predecessor you can see |
 | `blocked_by`, `linked_to` | issue keys: issues they block / linked either way, any type |
 | `q` | text in the title, description or comments (words of 3+ letters match as prefixes), or a key; without `sort` results rank by relevance |
@@ -138,7 +138,7 @@ REST issue lists, MCP `search_issues` results and board cards carry a `pr` field
 
 **Attachments filter:** `has_attachments: true` keeps issues with at least one file (deleted files don't count), `false` those with none; REST takes `has_attachments=true`.
 
-Example: `search_issues {filter: {assignee: ["me", "unassigned"], category: ["to_do", "in_progress"], blocked: false, predecessors_open: false}}` is "what's ready for me". Linked, parent and epic issues count only if you can see them. **Sort** (`search_issues`) takes one of `key, title, type, priority, status, assignee, story_points, due_date, created, updated`; prefix with `-` for descending (default `-key`, newest first).
+Example: `search_issues {filter: {assignee: ["me", "unassigned"], category: ["to_do", "in_progress"], blocked: false, predecessors_open: false}}` is "what's ready for me". Linked, parent and epic issues count only if you can see them. **Sort** (`search_issues`) takes one of `key, title, type, priority, status, assignee, story_points, estimate (each issue's project unit), due_date, created, updated`; prefix with `-` for descending (default `-key`, newest first).
 
 **Resolution:** every issue in a Done-category status has a `resolution`: `done`, `wont_do`, `duplicate` or `cannot_reproduce` (responses also carry `resolved_at`; both are `null` while the issue is open). Moving into a Done-category status without one resolves it as `done`. `resolution` only goes with a Done status, or on an issue that is already Done (changing it needs no approval); sent alone on an open issue it is a 422 listing the Done statuses. `duplicate` needs `duplicate_of` with the original's key (an issue you can open, else the same "not found" error). A waiting approval request carries the resolution, and the person approving applies status and resolution together. Only `done` counts as completed in sprint points. `category` (`to_do`, `in_progress`, `done`) and `resolution` filter `search_issues`, `get_board`, `my_issues` and the REST lists.
 

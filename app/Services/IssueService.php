@@ -655,7 +655,7 @@ class IssueService
     }
 
     /** Sort keys accepted by sort(); prefix with "-" for descending. */
-    public const SORTS = ['key', 'title', 'type', 'priority', 'status', 'assignee', 'story_points', 'due_date', 'created', 'updated'];
+    public const SORTS = ['key', 'title', 'type', 'priority', 'status', 'assignee', 'story_points', 'estimate', 'due_date', 'created', 'updated'];
 
     /** Apply the filter model (FilterService; old flat params too, 4-R3) to $query for $viewer. */
     public function filter(Builder $query, array $filters, User $viewer): Builder
@@ -714,6 +714,8 @@ class IssueService
             // Board order: the mapped column's position, then the status's place in that column.
             'status' => $query->orderBy($this->mappedColumn('columns.position'), $direction)->orderBy($this->mappedColumn('column_statuses.position'), $direction),
             'assignee' => $query->orderBy(User::select('name')->whereColumn('users.id', 'issues.assignee_id'), $direction),
+            // 10-R2: each issue's estimate in its own project unit.
+            'estimate' => $query->orderByRaw(Issue::ESTIMATE_SQL.' '.$direction),
             'created' => $query->orderBy('issues.created_at', $direction),
             'updated' => $query->orderBy('issues.updated_at', $direction),
             default => $query->orderBy("issues.{$field}", $direction),

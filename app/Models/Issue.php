@@ -75,6 +75,9 @@ class Issue extends Model
         ];
     }
 
+    /** 10-R2: the estimate in its project's unit, as SQL (a primary-key subquery per row, no extra query): the estimate filter and sort share it. */
+    public const ESTIMATE_SQL = "(CASE WHEN (SELECT p.estimate_unit FROM projects p WHERE p.id = issues.project_id) = 'hours' THEN issues.estimate_hours ELSE issues.story_points END)";
+
     /** 10-R2: the estimate in its project's unit (story points or hours). Needs the project relation loaded. */
     public function estimate(): int|float|null
     {
