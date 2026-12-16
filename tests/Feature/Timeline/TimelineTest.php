@@ -50,15 +50,16 @@ test('roots are the project\'s Initiatives, then Epics not under one of them; un
 
     expect(collect($t['rows'])->pluck('key')->all())->toBe(['WEB-1', 'WEB-3'])
         ->and(collect($t['unscheduled'])->pluck('key')->all())->toBe(['WEB-6'])
-        ->and($t['rows'][0])->toMatchArray(['key' => 'WEB-1', 'title' => 'Platform', 'type' => 'Initiative', 'level' => 2, 'start' => '2026-12-01', 'due' => '2027-01-31', 'derived' => false, 'parent' => null, 'has_children' => true])
+        ->and($t['rows'][0])->toMatchArray(['key' => 'WEB-1', 'title' => 'Platform', 'type' => 'Initiative', 'level' => 2, 'start' => '2026-12-01', 'due' => '2027-01-31', 'derived' => false, 'own_dates' => 'both', 'parent' => null, 'has_children' => true])
         ->and($t['today'])->toBe('2026-12-16')
+        ->and($t['limits'])->toBe(['roots' => 200, 'children' => 500])
         ->and($t['releases'])->toBe([['name' => '1.0', 'date' => '2026-12-31', 'status' => 'unreleased']]);
 });
 
 test('a bar without dates spans its visible children and shows their progress in the unit', function () {
     $billing = collect(($this->timeline)($this->bob)['rows'])->firstWhere('key', 'WEB-3');
 
-    expect($billing)->toMatchArray(['start' => '2026-12-05', 'due' => '2026-12-18', 'derived' => true, 'progress' => 75, 'has_children' => true]);
+    expect($billing)->toMatchArray(['start' => '2026-12-05', 'due' => '2026-12-18', 'derived' => true, 'own_dates' => null, 'progress' => 75, 'has_children' => true]);
 });
 
 test('expand adds visible direct children, under their parent, from any project the viewer can see', function () {

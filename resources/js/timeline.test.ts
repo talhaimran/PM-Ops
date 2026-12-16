@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { dragDates, dragGuard, nextUnit, range, spoken, ticks, unitStart, widthOf, xOf } from './timeline.ts';
+import { barBox, datesToSave, dragDates, dragGuard, nextUnit, range, spoken, ticks, unitStart, widthOf, xOf } from './timeline.ts';
 
 test('date to x at each zoom, a bar covering its due day', () => {
     assert.equal(xOf('2026-12-16', '2026-12-14', 'weeks'), 56);
@@ -68,4 +68,38 @@ test('a click ends a drag once; a later click, Enter, or a press on a bar that c
     // A press on another project's bar (not draggable) still starts clean.
     g.press();
     assert.equal(g.click(), false);
+});
+
+test('one far-off date is clamped to five years from today', () => {
+    const r = range(['2206-12-01', '2026-12-01', '0026-01-01'], '2026-12-16', 'weeks');
+    assert.ok(r.from >= '2021-11-01' && r.from <= '2021-12-31', r.from);
+    assert.ok(r.to >= '2031-12-01' && r.to <= '2032-01-31', r.to);
+    assert.ok(ticks(r.from, r.to, 'weeks').length < 600);
+});
+
+test('a bar outside the range sits clipped at the edge, still clickable', () => {
+    const lane = xOf('2027-01-01', '2026-11-01', 'months'); // 488
+    assert.deepEqual(barBox('2206-12-01', '2206-12-20', '2026-11-01', lane, 'months'), { left: lane - 24, width: 24, inner: 24, span: 2, handles: false });
+    assert.equal(barBox('2020-01-01', '2026-11-10', '2026-11-01', lane, 'months').left, 0);
+    assert.equal(barBox('2020-01-01', '2026-11-10', '2026-11-01', lane, 'months').span, 80);
+});
+
+test('a one-day bar gets a 24px button around its exact span and no handles; a wide bar gets handles', () => {
+    assert.deepEqual(barBox('2026-12-10', '2026-12-10', '2026-12-01', 400, 'months'), { left: 64, width: 24, inner: 8, span: 8, handles: false });
+    assert.deepEqual(barBox('2026-12-01', '2026-12-04', '2026-12-01', 400, 'months'), { left: 0, width: 32, inner: 0, span: 32, handles: true });
+});
+
+test('a due-only bar stays due-only, a start-only bar start-only; dragging the other edge sets that date', () => {
+    const d = { start: '2026-12-12', due: '2026-12-12' };
+    assert.deepEqual(datesToSave('due', 'move', d), { due_date: '2026-12-12' });
+    assert.deepEqual(datesToSave('due', 'end', d), { due_date: '2026-12-12' });
+    assert.deepEqual(datesToSave('due', 'start', d), { start_date: '2026-12-12', due_date: '2026-12-12' });
+    assert.deepEqual(datesToSave('start', 'move', d), { start_date: '2026-12-12' });
+    assert.deepEqual(datesToSave('start', 'start', d), { start_date: '2026-12-12' });
+    assert.deepEqual(datesToSave('start', 'end', d), { start_date: '2026-12-12', due_date: '2026-12-12' });
+    assert.deepEqual(datesToSave('both', 'end', d), { start_date: '2026-12-12', due_date: '2026-12-12' });
+    assert.deepEqual(datesToSave(null, 'move', d), { start_date: '2026-12-12', due_date: '2026-12-12' });
+    // The edge that stands in for the missing date moves the one-day bar, earlier too.
+    assert.deepEqual(dragDates('2026-12-12', '2026-12-12', -16, 'end', 'months', 'due'), { start: '2026-12-10', due: '2026-12-10' });
+    assert.deepEqual(dragDates('2026-12-12', '2026-12-12', 16, 'start', 'months', 'start'), { start: '2026-12-14', due: '2026-12-14' });
 });

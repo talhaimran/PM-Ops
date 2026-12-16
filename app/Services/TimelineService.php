@@ -19,7 +19,7 @@ class TimelineService
 
     /**
      * @param  array{expand?: list<string>}  $params  keys whose visible direct children to add (keys not on the timeline are ignored)
-     * @return array{rows: list<array>, arrows: list<array{from: string, to: string}>, releases: list<array{name: string, date: string, status: string}>, unscheduled: list<array>, today: string, unit: string, truncated: bool}
+     * @return array{rows: list<array>, arrows: list<array{from: string, to: string}>, releases: list<array{name: string, date: string, status: string}>, unscheduled: list<array>, today: string, unit: string, truncated: bool, limits: array{roots: int, children: int}}
      */
     public function timeline(Project $project, User $viewer, array $params = []): array
     {
@@ -84,6 +84,7 @@ class TimelineService
             'today' => now()->utc()->toDateString(),
             'unit' => $project->estimate_unit,
             'truncated' => $truncated,
+            'limits' => ['roots' => $rootLimit, 'children' => $childLimit],
         ];
     }
 
@@ -118,6 +119,8 @@ class TimelineService
             'start' => ($own ? ($issue->start_date ?? $issue->due_date)->format('Y-m-d') : $span[0] ?? null),
             'due' => ($own ? ($issue->due_date ?? $issue->start_date)->format('Y-m-d') : $span[1] ?? null),
             'derived' => ! $own && $span !== null,
+            // Which dates are the issue's own (both, start, due), null when the bar spans its children: a drag saves only these.
+            'own_dates' => $issue->start_date ? ($issue->due_date ? 'both' : 'start') : ($issue->due_date ? 'due' : null),
             // Done ÷ total of the visible children's estimates in the project's unit; null when nothing is estimated.
             'progress' => $total > 0 ? (int) round($rollup['estimate']['done'] * 100 / $total) : null,
             'parent' => $parent,

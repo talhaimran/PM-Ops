@@ -7,12 +7,12 @@ import { ProjectHeader } from '@/Components/ProjectNav';
 import WarningConfirm from '@/Components/WarningConfirm';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { peek } from '@/issueUrl';
-import { DAY_PX, DragMode, dragDates, dragGuard, range, spoken, ticks, widthOf, xOf, Zoom, ZOOMS } from '@/timeline';
+import { barBox, DAY_PX, datesToSave, DragMode, dragDates, dragGuard, Own, range, spoken, ticks, xOf, Zoom, ZOOMS } from '@/timeline';
 import { Issue, PageProps, Project } from '@/types';
 import { useLiveReload, useProjectChannel } from '@/useLiveReload';
 import { Head, router, usePage } from '@inertiajs/react';
 import { CalendarRange, ChevronDown, ChevronRight } from 'lucide-react';
-import { PointerEvent, useState } from 'react';
+import { PointerEvent, useLayoutEffect, useRef, useState } from 'react';
 
 interface Row {
     key: string;
@@ -22,6 +22,7 @@ interface Row {
     start: string | null;
     due: string | null;
     derived: boolean;
+    own_dates: Own;
     progress: number | null;
     parent: string | null;
     has_children: boolean;
@@ -36,6 +37,7 @@ interface TimelineData {
     today: string;
     unit: string;
     truncated: boolean;
+    limits: { roots: number; children: number };
 }
 
 interface Drag {
@@ -58,26 +60,30 @@ export default function Timeline({ project, timeline, expand, can }: { project: 
     const [zoom, setZoom] = useState<Zoom>('months');
     const [drag, setDrag] = useState<Drag | null>(null);
     const [ownDates, setOwnDates] = useState<{ row: Row; start: string; due: string } | null>(null);
+    const scroller = useRef<HTMLDivElement>(null);
+    const labels = useRef<HTMLDivElement>(null);
     const [guard] = useState(dragGuard);
     useLiveReload(useProjectChannel(project.id), ['timeline', 'peek'], { paused: () => drag !== null || ownDates !== null });
 
     const { rows, unscheduled } = timeline;
     const { from, to } = range([...rows.flatMap((r) => [r.start, r.due]), ...timeline.releases.map((r) => r.date)], timeline.today, zoom);
     const width = xOf(to, from, zoom);
+    const clip = (x: number) => Math.min(Math.max(x, 0), width);
     const units = ticks(from, to, zoom);
     const index = new Map(rows.map((r, i) => [r.key, i]));
     const byKey = new Map(rows.map((r) => [r.key, r]));
 
     // While dragging, the dragged bar shows where it would land.
-    const datesOf = (r: Row) => (drag?.row.key === r.key ? dragDates(r.start!, r.due!, drag.dx, drag.mode, zoom) : { start: r.start!, due: r.due! });
+    const datesOf = (r: Row) => (drag?.row.key === r.key ? dragDates(r.start!, r.due!, drag.dx, drag.mode, zoom, r.own_dates) : { start: r.start!, due: r.due! });
     const editable = (r: Row) => can.edit && r.key.startsWith(`${project.key}-`);
 
     const toggle = (key: string) => {
         const next = expand.includes(key) ? expand.filter((k) => k !== key) : [...expand, key];
         router.get(route('projects.timeline', project.key), { expand: next }, { preserveState: true, preserveScroll: true, only: ['timeline', 'expand'] });
     };
-    const save = (r: Row, dates: { start: string; due: string }) =>
-        router.patch(route('issues.update', r.key), { version: r.version, start_date: dates.start, due_date: dates.due }, { preserveScroll: true, preserveState: true });
+    // Only the bar's own dates and the edge that was dragged are saved (a due-only bar stays due-only).
+    const save = (r: Row, mode: DragMode, dates: { start: string; due: string }) =>
+        router.patch(route('issues.update', r.key), { version: r.version, ...datesToSave(r.own_dates, mode, dates) }, { preserveScroll: true, preserveState: true });
 
     const down = (e: PointerEvent<HTMLElement>, row: Row, mode: DragMode) => {
         // Every press starts clean, so an earlier drag never swallows a click (or Enter) that opens the drawer.
@@ -95,13 +101,13 @@ export default function Timeline({ project, timeline, expand, can }: { project: 
     };
     const up = () => {
         if (!drag) return;
-        const { row } = drag;
+        const { row, mode } = drag;
         const dates = datesOf(row);
         setDrag(null);
         if (!guard.moved() || (dates.start === row.start && dates.due === row.due)) return;
         // 10-R12: a bar spanning its children gets dates of its own only once the person says so.
         if (row.derived) setOwnDates({ row, ...dates });
-        else save(row, dates);
+        else save(row, mode, dates);
     };
 
     const tint = (type: string) => typeTints[issue_types?.find((t) => t.name === type)?.color ?? 'slate'] ?? typeTints.slate;
@@ -118,8 +124,17 @@ export default function Timeline({ project, timeline, expand, can }: { project: 
         const s = byKey.get(a.from)!;
         const t = byKey.get(a.to)!;
         const [sd, td] = [datesOf(s), datesOf(t)];
-        return [{ ...a, x1: xOf(sd.due, from, zoom) + DAY_PX[zoom], y1: HEAD + index.get(a.from)! * ROW + ROW / 2, x2: xOf(td.start, from, zoom), y2: HEAD + index.get(a.to)! * ROW + ROW / 2 }];
+        return [{ ...a, x1: clip(xOf(sd.due, from, zoom) + DAY_PX[zoom]), y1: HEAD + index.get(a.from)! * ROW + ROW / 2, x2: clip(xOf(td.start, from, zoom)), y2: HEAD + index.get(a.to)! * ROW + ROW / 2 }];
     });
+
+    // On load and on each zoom, today sits a third of the way into the visible lanes (range() always holds today).
+    useLayoutEffect(() => {
+        const el = scroller.current;
+        if (!el) return;
+        const lanes = el.clientWidth - (labels.current?.offsetWidth ?? 0);
+        el.scrollLeft = Math.max(xOf(timeline.today, from, zoom) - lanes / 3, 0);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [zoom]);
 
     return (
         <AuthenticatedLayout project={project} header={<ProjectHeader project={project} title="Timeline" crumbs={[{ label: 'Timeline', href: route('projects.timeline', project.key) }]} />}>
@@ -139,17 +154,18 @@ export default function Timeline({ project, timeline, expand, can }: { project: 
                             </button>
                         ))}
                     </div>
-                    {timeline.truncated && <p className="text-sm text-muted">Showing the first 200 epics and 500 children. Open fewer to see the rest.</p>}
+                    {timeline.truncated && <p className="text-sm text-muted">Showing the first {timeline.limits.roots} epics and {timeline.limits.children} children. Open fewer to see the rest.</p>}
                 </div>
 
                 {rows.length === 0 && unscheduled.length === 0 ? (
                     <EmptyState icon={CalendarRange} title="No epics or initiatives yet" hint="Epics and initiatives show here as bars once they have start or due dates, or children with dates." />
                 ) : (
                     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_16rem]">
-                        <div className="overflow-x-auto rounded-card border border-line bg-card">
-                            <div className="flex min-w-full">
+                        <div ref={scroller} className="overflow-x-auto rounded-card border border-line bg-card">
+                            {/* w-max: the row is as wide as its content, so the sticky labels stay put across the whole scroll. */}
+                            <div className="flex w-max min-w-full">
                                 {/* Labels stay put while the lanes scroll; on a phone they shrink to keys. */}
-                                <div className="sticky left-0 z-10 w-24 shrink-0 border-r border-line bg-card sm:w-52">
+                                <div ref={labels} className="sticky left-0 z-10 w-24 shrink-0 border-r border-line bg-card sm:w-52">
                                     <div className="flex items-center border-b border-line px-3 text-sm text-muted" style={{ height: HEAD }}>
                                         Epics
                                     </div>
@@ -181,7 +197,7 @@ export default function Timeline({ project, timeline, expand, can }: { project: 
                                                 key={v.name}
                                                 title={`Release ${v.name}, ${spoken(v.date, v.date)}${v.status === 'released' ? ' (released)' : ''}`}
                                                 className={`absolute bottom-1 h-3 w-3 -translate-x-1/2 rotate-45 rounded-xs ${v.status === 'released' ? 'bg-c-good' : 'border-2 border-c-good bg-card'}`}
-                                                style={{ left: xOf(v.date, from, zoom) + DAY_PX[zoom] / 2 }}
+                                                style={{ left: clip(xOf(v.date, from, zoom) + DAY_PX[zoom] / 2) }}
                                             >
                                                 <span className="sr-only">
                                                     Release {v.name}, {spoken(v.date, v.date)}
@@ -198,8 +214,10 @@ export default function Timeline({ project, timeline, expand, can }: { project: 
                                     {rows.map((r, i) => {
                                         const dates = datesOf(r);
                                         const canDrag = editable(r);
+                                        const box = barBox(dates.start, dates.due, from, width, zoom);
                                         return (
                                             <div key={r.key} className="absolute inset-x-0 border-b border-line" style={{ top: HEAD + i * ROW, height: ROW }}>
+                                                {/* The button is at least MIN_HIT wide so a one-day bar has a middle to grab; the tinted span is the exact dates. */}
                                                 <button
                                                     type="button"
                                                     aria-label={label(r, dates)}
@@ -208,23 +226,25 @@ export default function Timeline({ project, timeline, expand, can }: { project: 
                                                     onPointerMove={move}
                                                     onPointerUp={up}
                                                     onPointerCancel={() => setDrag(null)}
-                                                    className={`absolute top-2.5 flex h-6 items-center overflow-hidden rounded-item border text-sm ${r.derived ? 'border-dashed' : ''} border-line-2 ${tint(r.type)} ${canDrag ? 'cursor-grab touch-none active:cursor-grabbing' : ''}`}
-                                                    style={{ left: xOf(dates.start, from, zoom), width: Math.max(widthOf(dates.start, dates.due, zoom), 6) }}
+                                                    className={`absolute top-2.5 h-6 rounded-item ${canDrag ? 'cursor-grab touch-none active:cursor-grabbing' : ''}`}
+                                                    style={{ left: box.left, width: box.width }}
                                                 >
-                                                    {r.progress !== null && <span aria-hidden="true" className="absolute inset-y-0 left-0 bg-current opacity-20" style={{ width: `${r.progress}%` }} />}
-                                                    <span className="relative truncate px-2">
-                                                        {r.title}
-                                                        {r.progress !== null && ` · ${r.progress}%`}
+                                                    <span className={`absolute inset-y-0 flex items-center overflow-hidden rounded-item border text-sm ${r.derived ? 'border-dashed' : ''} border-line-2 ${tint(r.type)}`} style={{ left: box.inner, width: box.span }}>
+                                                        {r.progress !== null && <span aria-hidden="true" className="absolute inset-y-0 left-0 bg-current opacity-20" style={{ width: `${r.progress}%` }} />}
+                                                        <span className="relative truncate px-2">
+                                                            {r.title}
+                                                            {r.progress !== null && ` · ${r.progress}%`}
+                                                        </span>
+                                                        {canDrag && box.handles && (
+                                                            <>
+                                                                <span aria-hidden="true" onPointerDown={(e) => down(e, r, 'start')} className="absolute inset-y-0 left-0 w-2 cursor-ew-resize" />
+                                                                <span aria-hidden="true" onPointerDown={(e) => down(e, r, 'end')} className="absolute inset-y-0 right-0 w-2 cursor-ew-resize" />
+                                                            </>
+                                                        )}
                                                     </span>
-                                                    {canDrag && (
-                                                        <>
-                                                            <span aria-hidden="true" onPointerDown={(e) => down(e, r, 'start')} className="absolute inset-y-0 left-0 w-2 cursor-ew-resize" />
-                                                            <span aria-hidden="true" onPointerDown={(e) => down(e, r, 'end')} className="absolute inset-y-0 right-0 w-2 cursor-ew-resize" />
-                                                        </>
-                                                    )}
                                                 </button>
                                                 {outside(r) && (
-                                                    <span title={`Outside ${r.parent}'s dates`} className="absolute top-1 h-2 w-2 rounded-full bg-c-warn" style={{ left: xOf(dates.start, from, zoom) - 4 }}>
+                                                    <span title={`Outside ${r.parent}'s dates`} className="absolute top-1 h-2 w-2 rounded-full bg-c-warn" style={{ left: box.left + box.inner - 4 }}>
                                                         <span className="sr-only">Outside {r.parent}'s dates</span>
                                                     </span>
                                                 )}
@@ -267,7 +287,7 @@ export default function Timeline({ project, timeline, expand, can }: { project: 
                 warnings={ownDates ? [{ text: `${ownDates.row.key} spans its children's dates now. It would run ${spoken(ownDates.start, ownDates.due)} whatever its children do.` }] : []}
                 confirmLabel="Set its dates"
                 onConfirm={() => {
-                    if (ownDates) save(ownDates.row, ownDates);
+                    if (ownDates) save(ownDates.row, 'move', ownDates);
                     setOwnDates(null);
                 }}
                 onCancel={() => setOwnDates(null)}

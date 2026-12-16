@@ -32,9 +32,13 @@ export function nextUnit(iso: string, zoom: Zoom): string {
     return d.toISOString().slice(0, 10);
 }
 
-/** The drawn range: every date and today, padded by a unit each side, whole units. `to` is exclusive. */
+/** How far from today the drawn range reaches, so one mistyped year (2206) can't make a lane millions of pixels wide. */
+export const MAX_YEARS = 5;
+
+/** The drawn range: every date and today, padded by a unit each side, whole units, at most MAX_YEARS from today. `to` is exclusive. */
 export function range(dates: (string | null)[], today: string, zoom: Zoom): { from: string; to: string } {
-    const days = [today, ...dates.filter((d): d is string => !!d)].map(toDay);
+    const [lo, hi] = [toDay(today) - MAX_YEARS * 366, toDay(today) + MAX_YEARS * 366];
+    const days = [today, ...dates.filter((d): d is string => !!d)].map((d) => Math.min(Math.max(toDay(d), lo), hi));
     const first = unitStart(fromDay(Math.min(...days)), zoom);
     return { from: unitStart(addDays(first, -1), zoom), to: nextUnit(nextUnit(fromDay(Math.max(...days)), zoom), zoom) };
 }
@@ -56,12 +60,44 @@ export function ticks(from: string, to: string, zoom: Zoom): { label: string; x:
     return out;
 }
 
-/** The dates a drag of `dx` pixels gives, snapped to whole days. A resize never crosses the other end. */
-export function dragDates(start: string, due: string, dx: number, mode: DragMode, zoom: Zoom): { start: string; due: string } {
+/** Which of its own dates a bar has; null when it spans its children. */
+export type Own = 'both' | 'start' | 'due' | null;
+
+/**
+ * The dates a drag of `dx` pixels gives, snapped to whole days. A resize never crosses the other end. A bar with one own
+ * date is one day wide: its edge that stands in for the missing date moves the whole bar.
+ */
+export function dragDates(start: string, due: string, dx: number, mode: DragMode, zoom: Zoom, own: Own = 'both'): { start: string; due: string } {
     const days = Math.round(dx / DAY_PX[zoom]) || 0;
-    if (mode === 'move') return { start: addDays(start, days), due: addDays(due, days) };
+    if (mode === 'move' || (own === 'due' && mode === 'end') || (own === 'start' && mode === 'start')) return { start: addDays(start, days), due: addDays(due, days) };
     if (mode === 'start') return { start: fromDay(Math.min(toDay(start) + days, toDay(due))), due };
     return { start, due: fromDay(Math.max(toDay(due) + days, toDay(start))) };
+}
+
+/** What a drop saves: the bar's own dates, plus the edge the person dragged. Never a date they didn't set or touch. */
+export function datesToSave(own: Own, mode: DragMode, dates: { start: string; due: string }): { start_date?: string; due_date?: string } {
+    return {
+        ...(own !== 'due' || mode === 'start' ? { start_date: dates.start } : {}),
+        ...(own !== 'start' || mode === 'end' ? { due_date: dates.due } : {}),
+    };
+}
+
+/** Narrowest a bar's button gets, so a one-day bar still has a middle to grab; the drawn span stays exact. */
+export const MIN_HIT = 24;
+/** Narrowest drawn span that gets two 8px resize handles and still leaves room to move it. */
+export const HANDLES_MIN = 32;
+
+/**
+ * Where a bar's button and its drawn span go, clipped to the lane [0, laneWidth). A bar outside the range sits at the edge.
+ * `inner` is the drawn span's offset inside the button.
+ */
+export function barBox(start: string, due: string, from: string, laneWidth: number, zoom: Zoom) {
+    const clip = (x: number) => Math.min(Math.max(x, 0), laneWidth);
+    const x1 = clip(xOf(start, from, zoom));
+    const span = Math.max(clip(xOf(due, from, zoom) + DAY_PX[zoom]) - x1, 2);
+    const width = Math.max(span, MIN_HIT);
+    const left = Math.min(Math.max(x1 - (width - span) / 2, 0), Math.max(laneWidth - width, 0));
+    return { left, width, inner: x1 - left, span, handles: span >= HANDLES_MIN };
 }
 
 /** "3 Nov to 12 Dec": the bar's accessible dates. */
