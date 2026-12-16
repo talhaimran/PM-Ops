@@ -54,7 +54,8 @@ it('keeps animation timings in motion.ts', function () {
 it('uses Lucide icons and token colours only', function () {
     $svg = $raw = $unfocusable = [];
     foreach (uiSources('/\.tsx$/') as $path => $source) {
-        if ($path !== 'Components/ApplicationLogo.tsx' && str_contains($source, '<svg')) {
+        // Charts (10-R14) are plain SVG built from token colours; everything else uses Lucide.
+        if ($path !== 'Components/ApplicationLogo.tsx' && ! str_starts_with($path, 'Components/Charts/') && str_contains($source, '<svg')) {
             $svg[] = $path;
         }
         if (preg_match('/(className|style|fill|stroke)=[^>\n]*#[0-9a-fA-F]{3,8}\b|\b(bg|text|border|ring)-(white|black|gray|indigo|red|green|blue|yellow)\b/', $source)) {

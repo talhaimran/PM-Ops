@@ -30,7 +30,7 @@ import { advanceBase, CONFLICT_SETTLED, ConflictFlash } from '@/conflict';
 import { issueUrl } from '@/issueUrl';
 import { ActivityEntry, Comment, Issue, IssueOptions } from '@/types';
 import { Link, router, useForm, usePage } from '@inertiajs/react';
-import { Ban, Ellipsis, TriangleAlert } from 'lucide-react';
+import { Ban, BarChart3, Ellipsis, TriangleAlert } from 'lucide-react';
 import { ElementType, ReactNode, useEffect, useState } from 'react';
 
 // Minimal Markdown styling without @tailwindcss/typography.
@@ -487,6 +487,13 @@ export default function IssueView({
 
                 {/* 9-R12: the children the reader can see, at every level; nothing below a Sub-task, so no panel there. */}
                 {full && level >= 0 && <ChildIssues issue={issue} onAdd={can.contribute ? () => setAddingChild(true) : undefined} />}
+                {/* 10-R6: the burnup of an epic's or Initiative's children. */}
+                {full && level >= 1 && (
+                    <Link href={route('projects.reports.show', { project: issue.project, report: 'burnup', epic: issue.key })} className="inline-flex items-center gap-1.5 text-primary hover:underline">
+                        <BarChart3 className="h-4 w-4" aria-hidden="true" />
+                        Burnup
+                    </Link>
+                )}
 
                 {full && (
                     <section>

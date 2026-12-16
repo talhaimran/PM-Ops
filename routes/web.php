@@ -29,6 +29,7 @@ use App\Http\Controllers\Web\ProjectCategoryController;
 use App\Http\Controllers\Web\ProjectController;
 use App\Http\Controllers\Web\ProjectExportController;
 use App\Http\Controllers\Web\ProjectMemberController;
+use App\Http\Controllers\Web\ReportController;
 use App\Http\Controllers\Web\SavedFilterController;
 use App\Http\Controllers\Web\SprintController;
 use App\Http\Controllers\Web\StatusController;
@@ -232,6 +233,9 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
         // 8-R13: release notes (web and people only); the draft calls the AI provider, so it is throttled per person.
         Route::post('/versions/{version}/notes/draft', [VersionController::class, 'draftNotes'])->name('versions.notes.draft')->scopeBindings()->whereNumber('version')->middleware('throttle:10,1,release-notes');
         Route::post('/versions/{version}/notes', [VersionController::class, 'publishNotes'])->name('versions.notes.publish')->scopeBindings()->whereNumber('version');
+        // 10-R6, 10-R16: reports and their CSV (the .csv route first: report names have no dot).
+        Route::get('/reports/{report}.csv', [ReportController::class, 'csv'])->name('reports.csv')->where('report', '[a-z_]+')->middleware('throttle:30,1,report-csv');
+        Route::get('/reports/{report?}', [ReportController::class, 'show'])->name('reports.show')->where('report', '[a-z_]+');
         Route::get('/settings', [ProjectController::class, 'settings'])->name('settings');
         // 10-R1: planning settings (web, people, project Admins).
         Route::patch('/planning', [ProjectController::class, 'updatePlanning'])->name('planning.update');

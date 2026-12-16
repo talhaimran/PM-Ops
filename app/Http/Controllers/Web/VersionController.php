@@ -19,6 +19,7 @@ use App\Services\AiSettingsService;
 use App\Services\IssueService;
 use App\Services\ReleaseNotesService;
 use App\Services\RenderedText;
+use App\Services\ReportService;
 use App\Services\VersionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -76,6 +77,8 @@ class VersionController extends Controller
             'project' => (new ProjectResource($project))->resolve(),
             'version' => (new VersionResource($this->versions->withCounts(Version::query())->findOrFail($version->id)))->resolve(),
             'summary' => $summary,
+            // 10-R6: the release's burnup, the same report as the Reports page (visible issues, history window).
+            'burnup' => app(ReportService::class)->report($project, $user, 'burnup', ['version' => $version->name]),
             'issues' => IssueResource::collection($issues)->response()->getData(true),
             // 8-D1: published notes as safe HTML (no raw HTML, no unsafe links); keys link only to issues this viewer can see.
             // No issue owns the notes, so no attachment:ID resolves (an unsaved Issue carries the project only).
