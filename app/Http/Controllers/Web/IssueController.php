@@ -21,6 +21,7 @@ use App\Models\Issue;
 use App\Models\Project;
 use App\Services\ActivityLogger;
 use App\Services\CommentService;
+use App\Services\CurrentWorkspace;
 use App\Services\IssueService;
 use App\Services\IssueTreeService;
 use App\Services\LinkService;
@@ -28,6 +29,7 @@ use App\Services\ProjectService;
 use App\Services\ReactionService;
 use App\Services\UndoService;
 use App\Services\WatcherService;
+use App\Support\HistoryWindow;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -50,6 +52,7 @@ class IssueController extends Controller
         private WatcherService $watchers,
         private ReactionService $reactions,
         private IssueTreeService $tree,
+        private CurrentWorkspace $current,
     ) {}
 
     public function store(StoreIssueRequest $request, Project $project): RedirectResponse
@@ -77,10 +80,15 @@ class IssueController extends Controller
             return redirect($to)->with('warning', collect($e->errors())->flatten()->first());
         }
 
+        $activity = $issue->activities()->visibleTo($request->user());
+        $limited = HistoryWindow::clipActivity($activity, $this->current->get());
+
         return Inertia::render('Issues/Show', [
             ...$this->issueView($issue, $request->user()),
             'project' => ['id' => $issue->project->id, 'key' => $issue->project->key, 'name' => $issue->project->name],
-            'activity' => ActivityResource::collection(tap($issue->activities()->visibleTo($request->user())->with(['user', 'agent.owner'])->latest('id')->limit(50)->get(), fn ($rows) => ActivityLogger::hideUnseenOriginals($rows, $request->user())))->resolve(),
+            'activity' => ActivityResource::collection(tap($activity->with(['user', 'agent.owner'])->latest('id')->limit(50)->get(), fn ($rows) => ActivityLogger::hideUnseenOriginals($rows, $request->user())))->resolve(),
+            // 10-R7: older rows are hidden on this plan; the list ends with a note.
+            'history_limited' => $limited,
         ]);
     }
 

@@ -9,6 +9,7 @@ use App\Models\AgentRun;
 use App\Models\ApprovalRequest;
 use App\Models\Issue;
 use App\Models\User;
+use App\Support\HistoryWindow;
 use Illuminate\Support\Arr;
 use Laravel\Sanctum\PersonalAccessToken;
 
@@ -59,7 +60,8 @@ class ActivityLogger
     /**
      * Spec 7.11: what changed on $issue after $version, one entry per field: the value it had first, the value it has
      * now, and who made that last change ("{Owner}'s agent" when an agent did). Only $issue's own rows are read, and only
-     * what $viewer may see (hideUnseenOriginals).
+     * what $viewer may see (hideUnseenOriginals). 10-R7: rows before the history window are left out like older ones
+     * (`$truncated`), so a caller never takes a hidden change as no change.
      *
      * @return list<array{field: string, from: mixed, to: mixed, by: ?string, agent: ?string, via: string, at: string}>
      */
@@ -72,8 +74,9 @@ class ActivityLogger
             // Links aren't fields of the issue (and name another issue the reader may not see, 2-D2); files aren't either.
             ->whereNotIn('action', ['linked', 'unlinked', 'attached', 'attachment_deleted', 'attachment_restored', 'pr_opened', 'pr_merged', 'pr_closed'])
             ->orderByDesc('id')->limit(self::CHANGES_CAP + 1)->get();
-        $truncated = $rows->count() > self::CHANGES_CAP;
-        $rows = $rows->take(self::CHANGES_CAP)->reverse();
+        $start = HistoryWindow::start($issue->loadMissing('project.workspace')->project->workspace);
+        $truncated = $rows->count() > self::CHANGES_CAP || ($start && $rows->contains(fn (Activity $a) => $a->created_at->lt($start)));
+        $rows = $rows->take(self::CHANGES_CAP)->reject(fn (Activity $a) => $start && $a->created_at->lt($start))->reverse();
         self::hideUnseenOriginals($rows, $viewer);
         foreach ($rows as $row) {
             // approval_request is the link to an agent's request (A2), not a field; a person decided it, so no agent acted.

@@ -57,9 +57,10 @@ export default function IssueView({
     options,
     can,
     activity = [],
+    historyLimited = false,
     full = false,
     heading: Heading = 'h1',
-}: IssueViewData & { activity?: ActivityEntry[]; full?: boolean; heading?: ElementType }) {
+}: IssueViewData & { activity?: ActivityEntry[]; historyLimited?: boolean; full?: boolean; heading?: ElementType }) {
     const page = usePage();
     const issueTypes = page.props.issue_types;
     const level = issueTypes.find((t) => t.name === issue.type)?.level ?? 0;
@@ -545,7 +546,7 @@ export default function IssueView({
                                 {issue.comments?.map((c) => <CommentItem key={c.id} issueKey={issue.key} comment={c} canDelete={!!c.can_edit || can.manage} canReact={can.contribute} members={options.members} groups={options.groups} />)}
                             </div>
                         ) : (
-                            <ActivityList entries={activity} />
+                            <ActivityList entries={activity} limited={historyLimited} />
                         )}
                     </section>
                 )}
@@ -646,10 +647,26 @@ const ACTION_TEXT: Record<string, string> = {
     pr_closed: 'closed pull request',
 };
 
-function ActivityList({ entries }: { entries: ActivityEntry[] }) {
+/** 10-R7: the list ends with this when the plan hides older activity; Owners get the Billing link (shared only with them). */
+function OlderActivityHidden() {
+    const link = usePage().props.billing?.link;
+    return (
+        <p className="text-sm text-muted">
+            Older activity is hidden on the Free plan.{' '}
+            {link && (
+                // A plain link: the redirect leaves the app.
+                <a href={link} className="underline">
+                    Upgrade
+                </a>
+            )}
+        </p>
+    );
+}
+
+function ActivityList({ entries, limited }: { entries: ActivityEntry[]; limited: boolean }) {
     const show = (v: unknown) => (v === null || v === undefined || v === '' ? 'None' : String(v));
 
-    if (entries.length === 0) return <EmptyState compact title="No history yet." hint="Changes to this issue show up here." />;
+    if (entries.length === 0) return limited ? <OlderActivityHidden /> : <EmptyState compact title="No history yet." hint="Changes to this issue show up here." />;
 
     return (
         <ul className="space-y-4">
@@ -698,6 +715,11 @@ function ActivityList({ entries }: { entries: ActivityEntry[] }) {
                     </li>
                 );
             })}
+            {limited && (
+                <li>
+                    <OlderActivityHidden />
+                </li>
+            )}
         </ul>
     );
 }
