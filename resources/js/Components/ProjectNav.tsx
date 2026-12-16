@@ -1,4 +1,4 @@
-import { BarChart3, Columns3, List, ListTodo, Settings, Tag } from 'lucide-react';
+import { BarChart3, CalendarRange, Columns3, List, ListTodo, Settings, Tag } from 'lucide-react';
 import { Link } from '@inertiajs/react';
 import { ReactNode } from 'react';
 
@@ -7,6 +7,7 @@ export const projectLinks = [
     ['projects.show', 'Board', Columns3],
     ['projects.backlog', 'Backlog', ListTodo],
     ['projects.issues.index', 'Issues', List],
+    ['projects.timeline', 'Timeline', CalendarRange],
     ['projects.versions.index', 'Versions', Tag],
     ['projects.reports.show', 'Reports', BarChart3],
     ['projects.settings', 'Project settings', Settings],
