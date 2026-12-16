@@ -97,8 +97,11 @@ class ReportService
         $sprint = $this->sprint($project, $params);
         $started = CarbonImmutable::parse($sprint->started_at);
         $completed = $sprint->completed_at ? CarbonImmutable::parse($sprint->completed_at) : null;
+        // A `from` before the sprint is the sprint's start: only a window after it limits the report.
+        if (isset($params['from']) && CarbonImmutable::parse($params['from'], 'UTC')->lt($started)) {
+            unset($params['from']);
+        }
         [$from, $to, $limited] = $this->range($params, $started, $completed ?? CarbonImmutable::now(), $workspace, max: $completed ?? CarbonImmutable::now());
-        $from = $from->max($started);
 
         $events = SprintScopeEvent::where('sprint_id', $sprint->id)->orderBy('created_at')->orderBy('id')->toBase()->get(['issue_id', 'event', 'created_at']);
         $issues = $this->load($this->query($project, $viewer, $params)->whereIn('issues.id', SprintScopeEvent::where('sprint_id', $sprint->id)->select('issue_id')), $project);

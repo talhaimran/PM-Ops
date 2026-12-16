@@ -83,6 +83,10 @@ test('filters go through FilterService: priority narrows the issues', function (
 
 test('Free: a sprint older than the window starts at the window and says so; one fully before it is empty', function () {
     app(Entitlements::class)->set($this->web->workspace, Entitlement::HistoryDays, '90', 'override');
+    // Inside the window, an early `from` is just the sprint's start.
+    $r = ($this->report)(['sprint' => 'S1', 'from' => '2026-01-01']);
+    expect($r['from'])->toBe('2026-12-01T10:00:00+00:00')->and($r['meta']['history_limited'])->toBeFalse();
+
     $this->travelTo('2027-03-03 12:00:00');
     // Window starts 2026-12-04 00:00 (90 days including today).
     $r = ($this->report)(['sprint' => 'S1']);

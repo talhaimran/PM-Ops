@@ -73,8 +73,10 @@ pest()->extend(TestCase::class)
     ->use(DatabaseTruncation::class)
     ->in('Integration');
 
-// Migration tests leave the schema at the point they test; every Integration test starts from the latest one.
+// Migration tests leave the schema at the point they test; every Integration test starts from the latest one, and ends
+// there too: the next test's truncation (in setUp, before beforeEach) reads every table of the latest schema.
 pest()->beforeEach(fn () => Artisan::call('migrate', ['--force' => true]))->in('Integration');
+pest()->afterEach(fn () => Artisan::call('migrate', ['--force' => true]))->in('Integration');
 
 /*
 |--------------------------------------------------------------------------
