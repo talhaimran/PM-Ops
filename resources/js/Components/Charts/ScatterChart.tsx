@@ -12,6 +12,7 @@ export default function ScatterChart({ series, summary, guide }: { series: Chart
     const px = (t: number) => L.l + (hi === lo ? L.w / 2 : ((t - lo) / (hi - lo)) * L.w);
     const py = (y: number) => L.t + L.h - (y / top) * L.h;
 
+    // shortcut: cycle time draws a point and a table row per completed issue in range (≤731 days); cap or bucket if a project completes thousands in a range
     return (
         <div ref={ref}>
             <Frame summary={summary} ticks={ticks} legend={legend} L={L}>

@@ -8,7 +8,8 @@ import SecondaryButton from '@/Components/SecondaryButton';
 import { downloadPng, exportName } from '@/chartExport';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Project } from '@/types';
-import { Head, Link, router } from '@inertiajs/react';
+import InputError from '@/Components/InputError';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import { BarChart3, Download, Image, Table2 } from 'lucide-react';
 import { useRef, useState } from 'react';
 
@@ -47,6 +48,8 @@ export default function Reports({
     versions: string[];
     filter_options: Options;
 }) {
+    // A refused range (too long, to before from, before the plan's window) is shown by the dates, not swallowed.
+    const errors = usePage().props.errors as Record<string, string>;
     const [table, setTable] = useState(false);
     const [note, setNote] = useState<string | null>(null);
     const chart = useRef<HTMLDivElement>(null);
@@ -129,6 +132,8 @@ export default function Reports({
                         </label>
                     )}
                 </div>
+
+                <InputError message={errors.from ?? errors.to} />
 
                 <div className="flex flex-wrap items-end gap-3" role="group" aria-label="Filters">
                     {(

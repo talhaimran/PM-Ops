@@ -70,9 +70,9 @@ test('a version whose issues have no scope events still says scope before the ta
     expect($r['meta']['approximate_before'])->toBe('2026-11-01T10:00:00+00:00')->and(($this->ys)($r, 'scope'))->toEqual([0, 0, 4]);
 });
 
-test('the default range is the last 30 days', function () {
+test('a version\'s default range is its own span: creation (no dates, no events) to now', function () {
     $r = ($this->report)(['version' => '1.0']);
-    expect($r['from'])->toBe('2026-11-07T00:00:00+00:00')->and($r['to'])->toBe('2026-12-06T10:00:00+00:00');
+    expect($r['from'])->toBe('2026-11-01T00:00:00+00:00')->and($r['to'])->toBe('2026-12-06T10:00:00+00:00');
 });
 
 test('an initiative\'s burnup counts only the children the viewer can see', function () {

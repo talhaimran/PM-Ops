@@ -1,7 +1,9 @@
 <?php
 
+use App\Enums\Entitlement;
 use App\Enums\ProjectRole;
 use App\Models\User;
+use App\Services\Entitlements;
 use App\Services\ProjectService;
 use App\Services\VersionService;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -10,7 +12,7 @@ use Inertia\Testing\AssertableInertia as Assert;
 
 beforeEach(function () {
     $this->ann = User::factory()->create();
-    makeWorkspace($this->ann, 'acme');
+    $this->ws = makeWorkspace($this->ann, 'acme');
     $this->web = makeProject($this->ann, 'WEB');
 });
 
@@ -112,4 +114,29 @@ test('the release page burnup spans the version itself: start date to release da
     $w = app(VersionService::class)->create($this->web, $this->ann, ['name' => '0.6']);
     $this->actingAs($this->ann)->get(w("/projects/WEB/versions/{$w->id}"))->assertInertia(fn (Assert $p) => $p
         ->where('burnup.from', fn ($f) => str_starts_with($f, '2026-12-15')));
+});
+
+test('a Free workspace: the release page of a version released long ago still renders, empty and history limited', function () {
+    app(Entitlements::class)->set($this->ws, Entitlement::HistoryDays, '90', 'override');
+    $this->travelTo('2026-05-01 10:00:00');
+    $v = app(VersionService::class)->create($this->web, $this->ann, ['name' => '0.1', 'start_date' => '2026-04-01', 'release_date' => '2026-05-20']);
+    makeIssue($this->web, $this->ann, ['story_points' => 2, 'fix_versions' => ['0.1']]);
+    $this->travelTo('2026-12-15 10:00:00');
+
+    $this->actingAs($this->ann)->get(w("/projects/WEB/versions/{$v->id}"))->assertOk()->assertInertia(fn (Assert $p) => $p
+        ->where('burnup.meta.history_limited', true)->where('burnup.rows', []));
+});
+
+test('the release page, the full report and REST give one series for a version', function () {
+    $this->travelTo('2026-06-01 10:00:00');
+    $v = app(VersionService::class)->create($this->web, $this->ann, ['name' => '0.5', 'start_date' => '2026-06-01', 'release_date' => '2026-06-10']);
+    makeIssue($this->web, $this->ann, ['story_points' => 2, 'fix_versions' => ['0.5']]);
+    $this->travelTo('2026-12-15 10:00:00');
+
+    $release = $this->actingAs($this->ann)->get(w("/projects/WEB/versions/{$v->id}"))->viewData('page')['props']['burnup'];
+    $page = $this->actingAs($this->ann)->get(w('/projects/WEB/reports/burnup?version=0.5'))->viewData('page')['props']['data'];
+    apiAs($this->ann);
+    $rest = $this->getJson('/api/v1/projects/WEB/reports/burnup?version=0.5')->assertOk()->json('data');
+
+    expect($release['series'])->toEqual($page['series'])->and($rest['series'])->toEqual($page['series'])->and($rest['from'])->toBe('2026-06-01T00:00:00+00:00');
 });

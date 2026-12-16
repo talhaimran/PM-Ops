@@ -9,7 +9,6 @@ use App\Models\Project;
 use App\Services\FilterService;
 use App\Services\ReportService;
 use App\Support\Csv;
-use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -45,7 +44,7 @@ class ReportController extends Controller
             'error' => $error,
             'params' => $request->validated(),
             // 10-R5: what the filter selects offer, for this project and viewer.
-            'filter_options' => Arr::only($this->filters->options($request->user(), $project), ['members', 'types', 'priorities', 'labels']),
+            'filter_options' => $this->filters->options($request->user(), $project, ['members', 'types', 'priorities', 'labels']),
             'sprints' => $project->sprints()->whereNotNull('started_at')->orderByDesc('id')->pluck('name'),
             'versions' => $project->versions()->where('status', '!=', 'archived')->orderBy('name')->pluck('name'),
         ]);

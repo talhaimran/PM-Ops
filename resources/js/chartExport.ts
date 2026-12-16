@@ -47,7 +47,8 @@ export async function downloadPng(svg: SVGSVGElement, filename: string): Promise
         link.href = URL.createObjectURL(blob);
         link.download = filename;
         link.click();
-        URL.revokeObjectURL(link.href);
+        // After a tick: revoking at once cancels the download in some browsers.
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     } finally {
         URL.revokeObjectURL(url);
     }
