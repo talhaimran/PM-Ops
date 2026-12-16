@@ -16,6 +16,7 @@ use App\Models\Issue;
 use App\Models\Project;
 use App\Models\ProjectAgentSettings;
 use App\Models\User;
+use App\Policies\ProjectPolicy;
 use App\Support\ProjectTemplates;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Arr;
@@ -176,6 +177,33 @@ class ProjectService
         });
     }
 
+    /**
+     * 10-R1, 10-R8: the estimate unit, Sprints on/off and Done clearing days (web, people, project Admins: the caller authorizes).
+     * Under the project row, so a sprint start can't slip in while sprints turn off. Switching the unit converts and deletes
+     * nothing (10-R3). The audit row holds before and after of the keys that changed.
+     *
+     * @param  array{estimate_unit?: string, sprints_enabled?: bool, done_clear_days?: int}  $data
+     */
+    public function updatePlanning(Project $project, User $actor, array $data): Project
+    {
+        return DB::transaction(function () use ($project, $actor, $data) {
+            $locked = Project::whereKey($project->id)->lockForUpdate()->firstOrFail();
+            ProjectPolicy::ensureWritable($locked);
+            $locked->forceFill(Arr::only($data, ['estimate_unit', 'sprints_enabled', 'done_clear_days']));
+            if ($locked->isDirty('sprints_enabled') && ! $locked->sprints_enabled
+                && $active = $locked->sprints()->where('state', SprintState::Active->value)->first()) {
+                throw ValidationException::withMessages(['sprints_enabled' => "Complete {$active->name} first."]);
+            }
+            $changes = collect($locked->getDirty())->mapWithKeys(fn ($v, $key) => [$key => ['from' => $locked->getOriginal($key), 'to' => $locked->{$key}]])->all();
+            if ($changes) {
+                $locked->save();
+                $this->audit->log('project.planning_changed', $locked, $changes, $this->current->get(), $actor);
+            }
+
+            return $project->setRawAttributes($locked->getAttributes(), true);
+        });
+    }
+
     /** A4: empty means none. The audit row says the text changed, never what it says (it may be long). */
     private function setInstructions(Project $project, ?string $text): void
     {
@@ -248,6 +276,9 @@ class ProjectService
             'versions' => $project->versions()->usable()->get(['name', 'status'])->map(fn ($v) => ['name' => $v->name, 'status' => $v->status->value])->all(),
             'types' => collect(app(IssueTypeService::class)->options($project->loadMissing('workspace')->workspace))->pluck('name')->all(),
             'priorities' => IssuePriority::values(),
+            // 10-R1: the estimate field's unit, and whether the sprint field shows.
+            'estimate_unit' => $project->estimate_unit,
+            'sprints_enabled' => $project->sprints_enabled,
         ];
     }
 

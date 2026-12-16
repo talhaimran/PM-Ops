@@ -21,7 +21,7 @@ const forms = {
     },
     estimate: {
         inputs: [{ name: 'min', label: 'At least' }, { name: 'max', label: 'At most' }],
-        hint: 'Story points',
+        hint: "In each issue's project unit (points or hours)",
         read: (v: Estimate) => ({ min: v.min?.toString() ?? '', max: v.max?.toString() ?? '' }),
         parse: (t: Record<string, string>): Estimate => Object.fromEntries(Object.entries(t).filter(([, v]) => v.trim() !== '' && !isNaN(Number(v)) && Number(v) >= 0).map(([k, v]) => [k, Number(v)])),
     },

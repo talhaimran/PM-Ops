@@ -54,7 +54,11 @@ class IssueResource extends JsonResource
             'labels' => $this->labels->pluck('name')->all(),
             'fix_versions' => $this->fixVersions->pluck('name')->all(),
             'affects_versions' => $this->affectsVersions->pluck('name')->all(),
+            // 10-R2: the estimate in the project's unit, plus both stored values.
+            'estimate' => $this->resource->estimate(),
+            'estimate_unit' => $this->project->estimate_unit,
             'story_points' => $this->story_points,
+            'estimate_hours' => $this->estimate_hours,
             'due_date' => $this->due_date?->format('Y-m-d'),
             'start_date' => $this->start_date?->format('Y-m-d'),
             // 9-D2: the nearest epic above, in this project.

@@ -31,7 +31,10 @@ class StoreIssueRequest extends FormRequest
             'fix_versions.*' => ['string', 'max:60'],
             'affects_versions' => ['nullable', 'array', 'max:20'],
             'affects_versions.*' => ['string', 'max:60'],
+            // 10-R2: in the project's unit (IssueService checks whole points or half hours); story_points and estimate_hours name one unit.
+            'estimate' => ['nullable', 'numeric', 'min:0', 'max:1000'],
             'story_points' => ['nullable', 'integer', 'min:0', 'max:1000'],
+            'estimate_hours' => ['nullable', 'numeric', 'min:0', 'max:999.5', 'multiple_of:0.5'],
             'due_date' => ['nullable', 'date_format:Y-m-d'],
             // Spec 7.5: not after the due date (IssueService checks it against the stored one too).
             'start_date' => ['nullable', 'date_format:Y-m-d'],
@@ -46,6 +49,7 @@ class StoreIssueRequest extends FormRequest
         return [
             'priority.enum' => 'The priority must be one of: '.implode(', ', IssuePriority::values()).'.',
             'resolution.enum' => 'The resolution must be one of: '.implode(', ', Resolution::values()).'.',
+            'estimate_hours.multiple_of' => 'Hours take halves: 2 or 2.5.',
             'due_date.date_format' => 'The due date must be a date like 2026-12-31.',
             'start_date.date_format' => 'The start date must be a date like 2026-12-31.',
         ];

@@ -127,6 +127,8 @@ class DashboardService
             ->withCount(['issues', 'issues as issues_done' => fn ($q) => $q->completed()])
             ->withSum('issues as points_total', 'story_points')
             ->withSum(['issues as points_done' => fn ($q) => $q->completed()], 'story_points')
+            ->withSum('issues as hours_total', 'estimate_hours')
+            ->withSum(['issues as hours_done' => fn ($q) => $q->completed()], 'estimate_hours')
             ->get()
             ->keyBy('project_id');
 
@@ -149,8 +151,10 @@ class DashboardService
                     'end_date' => $sprint->end_date?->format('Y-m-d'),
                     'issue_count' => (int) $sprint->issues_count,
                     'issues_done' => (int) $sprint->issues_done,
-                    'points_total' => (int) $sprint->points_total,
-                    'points_done' => (int) $sprint->points_done,
+                    // 10-R2: in the project's unit (the keys keep their step 0 names).
+                    'unit' => $project->estimate_unit,
+                    'points_total' => $project->estimate_unit === 'hours' ? (float) $sprint->hours_total : (int) $sprint->points_total,
+                    'points_done' => $project->estimate_unit === 'hours' ? (float) $sprint->hours_done : (int) $sprint->points_done,
                 ] : null,
             ]];
         })->all();

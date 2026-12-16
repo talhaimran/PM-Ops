@@ -107,7 +107,7 @@ test('the export has every part of the project and of an issue (5-R18)', functio
         ->and(collect($issue['activity'])->pluck('action')->all())->toContain('created', 'updated', 'linked')
         ->and($issue['activity'][0])->toHaveKeys(['action', 'changes', 'via', 'by', 'agent', 'created_at'])
         ->and(collect($issue['status_history'])->pluck('to')->all())->toContain('In Progress')
-        ->and($issue['estimate_history'])->toContain(['from' => 3, 'to' => 5, 'by' => ['name' => 'Pat Admin', 'email' => 'pat@example.com'], 'agent' => null, 'via' => 'web', 'created_at' => now()->toIso8601String()])
+        ->and($issue['estimate_history'])->toContain(['unit' => 'points', 'from' => 3, 'to' => 5, 'by' => ['name' => 'Pat Admin', 'email' => 'pat@example.com'], 'agent' => null, 'via' => 'web', 'created_at' => now()->toIso8601String()])
         ->and($issue['sprint_scope_events'][0])->toMatchArray(['sprint' => 'Sprint 1', 'event' => 'joined']);
 });
 

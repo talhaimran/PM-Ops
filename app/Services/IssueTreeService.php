@@ -66,10 +66,12 @@ class IssueTreeService
             ->orderBy('project_id')->orderBy('number')->limit($limit)->get();
     }
 
-    /** @return array{children: int, done: int, percent: int, points: array{total: float, done: float}, due: array{earliest: ?string, latest: ?string}} */
+    /** @return array{children: int, done: int, percent: int, points: array{total: float, done: float}, estimate: array{unit: string, total: float, done: float}, due: array{earliest: ?string, latest: ?string}} */
     public function rollup(Issue $issue, User $viewer): array
     {
-        return $this->rollups([$issue->id], $viewer)[$issue->id] ?? self::empty();
+        $project = $issue->loadMissing('project')->project;
+
+        return $this->rollups([$issue->id], $viewer, $project)[$issue->id] ?? self::empty($project);
     }
 
     /**
@@ -81,13 +83,13 @@ class IssueTreeService
     public function tree(Issue $root, User $viewer, int $limit = 500): array
     {
         $root->loadMissing(['project', 'status', 'assignee']);
-        $nodes = [$root->id => $this->node($root)];
+        $nodes = [$root->id => $this->node($root, $root->project)];
         $levels = [[$root->id]];
         $seen = [$root->id => true];
         $truncated = false;
 
         for ($frontier = [$root->id]; $frontier; $frontier = $next) {
-            $rollups = $this->rollups($frontier, $viewer);
+            $rollups = $this->rollups($frontier, $viewer, $root->project);
             foreach ($rollups as $id => $rollup) {
                 $nodes[$id]['rollup'] = $rollup;
             }
@@ -104,7 +106,7 @@ class IssueTreeService
                 // Strict levels make loops impossible; this keeps a corrupt row from looping anyway.
                 if (! isset($seen[$child->id])) {
                     $seen[$child->id] = true;
-                    $nodes[$child->id] = $this->node($child);
+                    $nodes[$child->id] = $this->node($child, $root->project);
                     $next[] = $child->id;
                 }
             }
@@ -151,40 +153,46 @@ class IssueTreeService
 
     /**
      * One grouped query over the direct children of $parentIds that $viewer can see; parents without any are left out.
-     * shortcut: points only, step 10 swaps in the project's estimate unit.
+     * `points` stays story points (9-R11's shape); `estimate` is in $project's unit (7.1), summing each child's value in that unit.
+     * shortcut: a whole tree uses its root's project unit, also for an Initiative's children in projects with the other unit; per-project units if asked.
      *
      * @param  list<int>  $parentIds
      * @return array<int, array>
      */
-    private function rollups(array $parentIds, User $viewer): array
+    private function rollups(array $parentIds, User $viewer, Project $project): array
     {
         $done = Resolution::Done->value;
+        $column = $project->estimateColumn();
 
         return Issue::visibleTo($viewer)->whereIn('parent_id', $parentIds)->groupBy('parent_id')->toBase()
             ->selectRaw('parent_id, count(*) as children, sum(resolution = ?) as done, sum(story_points) as total,'
                 .' sum(case when resolution = ? then story_points end) as points_done, min(due_date) as earliest, max(due_date) as latest', [$done, $done])
+            ->selectRaw("sum({$column}) as unit_total, sum(case when resolution = ? then {$column} end) as unit_done", [$done])
             ->get()->mapWithKeys(fn ($r) => [$r->parent_id => [
                 'children' => (int) $r->children,
                 'done' => (int) $r->done,
                 'percent' => intdiv((int) $r->done * 100, (int) $r->children),
                 'points' => ['total' => (float) $r->total, 'done' => (float) $r->points_done],
+                'estimate' => ['unit' => $project->estimate_unit, 'total' => (float) $r->unit_total, 'done' => (float) $r->unit_done],
                 'due' => ['earliest' => $r->earliest, 'latest' => $r->latest],
             ]])->all();
     }
 
-    private static function empty(): array
+    private static function empty(Project $project): array
     {
-        return ['children' => 0, 'done' => 0, 'percent' => 0, 'points' => ['total' => 0.0, 'done' => 0.0], 'due' => ['earliest' => null, 'latest' => null]];
+        return ['children' => 0, 'done' => 0, 'percent' => 0, 'points' => ['total' => 0.0, 'done' => 0.0],
+            'estimate' => ['unit' => $project->estimate_unit, 'total' => 0.0, 'done' => 0.0], 'due' => ['earliest' => null, 'latest' => null]];
     }
 
-    private function node(Issue $issue): array
+    private function node(Issue $issue, Project $unit): array
     {
         return [
             ...self::crumb($issue),
             'status' => $issue->status->name,
             'assignee' => IssueResource::user($issue->assignee),
             'story_points' => $issue->story_points,
-            'rollup' => self::empty(),
+            'estimate' => $issue->{$unit->estimateColumn()},
+            'rollup' => self::empty($unit),
             'children' => [],
             'parent_id' => $issue->parent_id,
         ];

@@ -25,6 +25,7 @@ test('an epic with done, open, Won\'t do and unestimated children', function () 
     expect(app(IssueTreeService::class)->rollup($this->epic->fresh(), $this->ann))->toBe([
         'children' => 4, 'done' => 1, 'percent' => 25,
         'points' => ['total' => 16.0, 'done' => 3.0],
+        'estimate' => ['unit' => 'points', 'total' => 16.0, 'done' => 3.0],
         'due' => ['earliest' => '2026-12-01', 'latest' => '2027-01-15'],
     ]);
     expect(app(IssueTreeService::class)->rollup($story->fresh(), $this->ann))->toMatchArray(['children' => 1, 'done' => 1, 'percent' => 100, 'points' => ['total' => 13.0, 'done' => 13.0]]);
@@ -32,7 +33,7 @@ test('an epic with done, open, Won\'t do and unestimated children', function () 
 
 test('no children: zeros and no dates; REST get shows the rollup, the children and the ancestors', function () {
     expect(app(IssueTreeService::class)->rollup($this->epic, $this->ann))->toBe([
-        'children' => 0, 'done' => 0, 'percent' => 0, 'points' => ['total' => 0.0, 'done' => 0.0], 'due' => ['earliest' => null, 'latest' => null],
+        'children' => 0, 'done' => 0, 'percent' => 0, 'points' => ['total' => 0.0, 'done' => 0.0], 'estimate' => ['unit' => 'points', 'total' => 0.0, 'done' => 0.0], 'due' => ['earliest' => null, 'latest' => null],
     ]);
 
     $initiative = makeIssue($this->web, $this->ann, ['title' => 'Grow', 'type' => 'initiative']);

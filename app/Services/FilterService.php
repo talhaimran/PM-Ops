@@ -177,8 +177,9 @@ class FilterService
             // 9-D2 (PR 90): epic keeps its old reach, the epic's issues and their sub-tasks.
             ->when($f['epic'] ?? null, fn ($q, $v) => $q->where(fn ($q) => $q->whereIn('issues.parent_id', $this->keyed($v, $viewer))
                 ->orWhereIn('issues.parent_id', Issue::whereIn('parent_id', $this->keyed($v, $viewer))->select('id'))))
-            ->when(isset($f['estimate']['min']), fn ($q) => $q->where('issues.story_points', '>=', $f['estimate']['min']))
-            ->when(isset($f['estimate']['max']), fn ($q) => $q->where('issues.story_points', '<=', $f['estimate']['max']))
+            // 10-R2: in each issue's own project unit.
+            ->when(isset($f['estimate']['min']), fn ($q) => $q->whereRaw(Issue::ESTIMATE_SQL.' >= ?', [$f['estimate']['min']]))
+            ->when(isset($f['estimate']['max']), fn ($q) => $q->whereRaw(Issue::ESTIMATE_SQL.' <= ?', [$f['estimate']['max']]))
             ->when(isset($f['blocked']), fn ($q) => $f['blocked']
                 ? $q->whereHas('blockers', fn ($b) => $b->visibleTo($viewer)->open())
                 : $q->whereDoesntHave('blockers', fn ($b) => $b->visibleTo($viewer)->open()))
@@ -270,7 +271,7 @@ class FilterService
                 'parent' => $list('Parent issue key: its direct child issues, in any project you can see.'),
                 'epic' => $list('Epic key: its issues and their sub-tasks (kept for old filters).'),
                 'estimate' => [
-                    'type' => 'object', 'additionalProperties' => false, 'description' => 'Story points {min, max}, inclusive.',
+                    'type' => 'object', 'additionalProperties' => false, 'description' => 'Estimate {min, max}, inclusive, in each issue\'s project unit (story points or hours).',
                     'properties' => ['min' => ['type' => 'number', 'minimum' => 0], 'max' => ['type' => 'number', 'minimum' => 0]],
                 ],
                 'blocked' => $bool('true: has an unresolved blocker you can see; false: hasn\'t.'),

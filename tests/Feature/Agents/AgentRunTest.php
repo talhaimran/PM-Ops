@@ -497,11 +497,11 @@ test('child issues and links are proposed, never made', function () {
     $run = $this->runs->start($this->owner, $this->agent, $this->issue, ($this->role)('Planner'), null);
     $tools = app(RunTools::class);
 
-    expect($tools->call($run, 'propose_child_issue', ['title' => 'Fix the button', 'story_points' => 3]))->toHaveKey('proposed')
+    expect($tools->call($run, 'propose_child_issue', ['title' => 'Fix the button', 'estimate' => 3]))->toHaveKey('proposed')
         ->and($tools->call($run, 'propose_link', ['type' => 'is blocked by', 'issue' => 'WEB-2']))->toHaveKey('proposed')
         ->and($tools->call($run, 'propose_link', ['type' => 'relates to', 'issue' => 'WEB-1'])['error'])->toBe('An issue can\'t link to itself.')
         ->and($run->changes()->orderBy('id')->get()->map(fn ($c) => [$c->kind, $c->target, $c->after])->all())->toEqual([
-            ['child_issue', null, ['title' => 'Fix the button', 'story_points' => 3]],
+            ['child_issue', null, ['title' => 'Fix the button', 'estimate' => 3]],
             ['link', 'WEB-2', ['type' => 'is blocked by', 'issue' => 'WEB-2']],
         ])
         ->and($this->issue->fresh()->children()->count())->toBe(0)

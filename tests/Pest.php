@@ -27,6 +27,7 @@ use App\Services\WebhookService;
 use App\Services\WorkspaceService;
 use Illuminate\Foundation\Testing\DatabaseTruncation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Broadcast;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
@@ -68,6 +69,9 @@ function pmTempFiles(): array
 pest()->extend(TestCase::class)
     ->use(DatabaseTruncation::class)
     ->in('Integration');
+
+// Migration tests leave the schema at the point they test; every Integration test starts from the latest one.
+pest()->beforeEach(fn () => Artisan::call('migrate', ['--force' => true]))->in('Integration');
 
 /*
 |--------------------------------------------------------------------------

@@ -54,7 +54,8 @@ class BulkEditRequest extends FormRequest
             ])->all(),
             // null = the backlog.
             'changes.sprint' => ['nullable', 'string', 'max:100'],
-            'changes.estimate' => ['nullable', 'integer', 'min:0', 'max:1000'],
+            // 10-R2: in each issue's project unit (IssueService checks whole points or half hours).
+            'changes.estimate' => ['nullable', 'numeric', 'min:0', 'max:1000'],
             'changes.delete' => ['sometimes', 'accepted', 'prohibits:'.collect($fields)->map(fn ($f) => "changes.{$f}")->implode(',')],
         ];
     }

@@ -26,7 +26,7 @@ class BacklogService
      */
     public function backlog(Project $project): array
     {
-        $sprints = $this->sprints->withStats($project->sprints()->getQuery())
+        $sprints = $this->sprints->withStats($project->sprints()->getQuery(), $project)
             ->where('state', '!=', SprintState::Completed->value)
             ->orderByRaw('state = ? desc', [SprintState::Active->value])
             ->orderBy('id')

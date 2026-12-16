@@ -32,6 +32,7 @@ test('counts per category, open vs resolved and points; deleted, affects-only an
         'resolved' => 2,
         // Done points count resolution Done only, as sprint points do.
         'points' => ['total' => 11.0, 'done' => 2.0],
+        'estimate' => ['unit' => 'points', 'total' => 11.0, 'done' => 2.0],
         'warnings' => [['code' => 'open_issues', 'message' => '3 issues are still open.', 'count' => 3]],
     ]);
 });
@@ -39,7 +40,7 @@ test('counts per category, open vs resolved and points; deleted, affects-only an
 test('an empty version has zero counts and no warnings', function () {
     expect($this->svc->summary($this->v10, $this->ann))->toBe([
         'categories' => ['todo' => 0, 'in_progress' => 0, 'done' => 0], 'open' => 0, 'resolved' => 0,
-        'points' => ['total' => 0.0, 'done' => 0.0], 'warnings' => [],
+        'points' => ['total' => 0.0, 'done' => 0.0], 'estimate' => ['unit' => 'points', 'total' => 0.0, 'done' => 0.0], 'warnings' => [],
     ]);
 });
 

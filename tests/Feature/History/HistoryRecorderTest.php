@@ -31,7 +31,7 @@ test('creating an issue writes a status row, a joined row in its sprint and an e
     $joined = SprintScopeEvent::sole();
     expect($joined->event)->toBe('joined')->and($joined->estimate)->toBe(5)->and($joined->sprint_id)->toBe($issue->sprint_id);
     $estimate = EstimateHistory::sole();
-    expect($estimate->from_estimate)->toBeNull()->and($estimate->to_estimate)->toBe(5);
+    expect($estimate->from_estimate)->toBeNull()->and($estimate->to_estimate)->toBe(5.0)->and($estimate->unit)->toBe('points');
 });
 
 test('a plain issue writes one status row and no sprint or estimate rows', function () {
@@ -75,7 +75,7 @@ test('re-estimating writes from and to; an unchanged estimate writes none', func
     $this->issues->update($issue->refresh(), $this->owner, ['story_points' => null]);
 
     expect(EstimateHistory::orderBy('id')->get(['from_estimate', 'to_estimate'])->map->only('from_estimate', 'to_estimate')->all())
-        ->toBe([['from_estimate' => null, 'to_estimate' => 3], ['from_estimate' => 3, 'to_estimate' => 8], ['from_estimate' => 8, 'to_estimate' => null]]);
+        ->toBe([['from_estimate' => null, 'to_estimate' => 3.0], ['from_estimate' => 3.0, 'to_estimate' => 8.0], ['from_estimate' => 8.0, 'to_estimate' => null]]);
 });
 
 test('completing a sprint writes left and joined for each carried-over issue, and left alone to the backlog', function () {

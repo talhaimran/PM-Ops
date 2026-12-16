@@ -42,7 +42,7 @@ export default function IssueFormModal({
         labels: [] as string[],
         fix_versions: [] as string[],
         affects_versions: [] as string[],
-        story_points: '',
+        estimate: '',
         due_date: '',
         parent: parent ?? '',
     });
@@ -53,7 +53,7 @@ export default function IssueFormModal({
             ...d,
             assignee: d.assignee || null,
             group: d.group || null,
-            story_points: d.story_points === '' ? null : Number(d.story_points),
+            estimate: d.estimate === '' ? null : Number(d.estimate),
             due_date: d.due_date || null,
             parent: d.parent || null,
         }));
@@ -165,10 +165,10 @@ export default function IssueFormModal({
 
                 <div className="grid grid-cols-2 gap-4">
                     {field(
-                        'Story points',
-                        'story_points',
-                        <TextInput id="story_points" type="number" min={0} className="block w-full" value={form.data.story_points} onChange={(e) => form.setData('story_points', e.target.value)} />,
-                        form.errors.story_points,
+                        options.estimate_unit === 'hours' ? 'Estimate (hours)' : 'Story points',
+                        'estimate',
+                        <TextInput id="estimate" type="number" min={0} step={options.estimate_unit === 'hours' ? 0.5 : 1} className="block w-full" value={form.data.estimate} onChange={(e) => form.setData('estimate', e.target.value)} />,
+                        form.errors.estimate,
                     )}
                     {field(
                         'Due date',

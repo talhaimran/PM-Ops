@@ -18,7 +18,7 @@ use Illuminate\Support\Collection;
 
 #[Fillable([
     'project_id', 'number', 'title', 'description', 'issue_type_id', 'priority', 'status_id', 'resolution', 'resolved_at',
-    'assignee_id', 'group_id', 'reporter_id', 'story_points', 'due_date', 'start_date', 'parent_id', 'sprint_id', 'rank',
+    'assignee_id', 'group_id', 'reporter_id', 'story_points', 'estimate_hours', 'due_date', 'start_date', 'parent_id', 'sprint_id', 'rank',
 ])]
 class Issue extends Model
 {
@@ -68,10 +68,21 @@ class Issue extends Model
             'due_date' => 'date:Y-m-d',
             'start_date' => 'date:Y-m-d',
             'story_points' => 'integer',
+            'estimate_hours' => 'float',
             'resolution' => Resolution::class,
             'resolved_at' => 'datetime',
             'version' => 'integer',
         ];
+    }
+
+    /** 10-R2: the estimate in its project's unit, as SQL (a primary-key subquery per row, no extra query): the estimate filter and sort share it. */
+    // shortcut: correlated subquery per row, switch to a join on projects if workspace-wide searches get slow.
+    public const ESTIMATE_SQL = "(CASE WHEN (SELECT p.estimate_unit FROM projects p WHERE p.id = issues.project_id) = 'hours' THEN issues.estimate_hours ELSE issues.story_points END)";
+
+    /** 10-R2: the estimate in its project's unit (story points or hours). Needs the project relation loaded. */
+    public function estimate(): int|float|null
+    {
+        return $this->{$this->project->estimateColumn()};
     }
 
     /** "WEB-12". Needs the project relation loaded. */

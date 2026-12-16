@@ -19,6 +19,9 @@ class Project extends Model
     /** Set by project show and get_project: IssueTypeService::options for the project's workspace (9-R12); never stored. */
     public ?array $issueTypes = null;
 
+    /** The column defaults (10-R1), so a project made in this request carries them too. */
+    protected $attributes = ['estimate_unit' => 'points', 'sprints_enabled' => true, 'done_clear_days' => 14];
+
     /** Route keys ({project:key}) resolve only inside the current workspace: another workspace's key is a plain 404. */
     public function resolveRouteBinding($value, $field = null): ?self
     {
@@ -29,7 +32,21 @@ class Project extends Model
 
     protected function casts(): array
     {
-        return ['archived_at' => 'datetime'];
+        return ['archived_at' => 'datetime', 'sprints_enabled' => 'boolean', 'done_clear_days' => 'integer'];
+    }
+
+    /** 10-R2: the issue column estimates are written to and read from in this project's unit. */
+    public function estimateColumn(): string
+    {
+        return $this->estimate_unit === 'hours' ? 'estimate_hours' : 'story_points';
+    }
+
+    /** "13 pts", "1 pt", "6.5 h". */
+    public function unitLabel(float|int $n): string
+    {
+        $n = $n == (int) $n ? (int) $n : $n;
+
+        return $this->estimate_unit === 'hours' ? "{$n} h" : ($n === 1 ? '1 pt' : "{$n} pts");
     }
 
     /** 5-R2: an archived project is read-only; policies and services that write into one refuse it. */

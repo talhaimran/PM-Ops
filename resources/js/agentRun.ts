@@ -17,7 +17,7 @@ const clip = (v: unknown, max = 200) => { const s = typeof v === 'string' ? v.tr
 export function describeChange(c: AgentRunChange): { field: string; before?: string; after: string } {
     const a = (c.after ?? {}) as Record<string, unknown>;
     if (c.kind === 'field') return { field: c.target ?? 'Field', before: text(c.before?.value), after: text(a.value) };
-    if (c.kind === 'child_issue') return { field: 'New child issue', after: [[a.title, a.type, a.story_points != null ? `${a.story_points} points` : null].filter(Boolean).join(', '), clip(a.description)].filter(Boolean).join(' — ') };
+    if (c.kind === 'child_issue') return { field: 'New child issue', after: [[a.title, a.type, a.estimate != null ? `estimate ${a.estimate}` : a.story_points != null ? `${a.story_points} points` : null].filter(Boolean).join(', '), clip(a.description)].filter(Boolean).join(' — ') };
     if (c.kind === 'link') return { field: 'Link', after: `${text(a.type)} ${text(a.issue)}` };
     return { field: 'Comment', after: text(a.body) };
 }

@@ -28,7 +28,7 @@ class IssueListController extends Controller
      * `sprint=current`, `blocked=true`, `linked_to=WEB-4`, `q` (title, description and comments; ranked by relevance without a `sort`).
      * Several values in a field are OR, fields are AND; `meta.filter` is the normalized filter used. Each issue carries `blocked`.
      * Pass `cursor` (the previous `meta.next_cursor`) instead of `page` to walk the list; `fields` (comma-separated keys) trims each issue, `key` stays.
-     * `sort`: key, title, type, priority, status, assignee, story_points, due_date, created, updated; prefix "-" for descending (default -key).
+     * `sort`: key, title, type, priority, status, assignee, story_points, estimate (in each issue's project unit), due_date, created, updated; prefix "-" for descending (default -key).
      */
     public function index(IssueListRequest $request, string $key): AnonymousResourceCollection
     {

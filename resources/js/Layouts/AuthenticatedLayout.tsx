@@ -59,7 +59,7 @@ function GlobalSearch({ id }: { id: string }) {
 }
 
 /** The dark sidebar's content, shared by the fixed desktop sidebar and the sheet under 760px. */
-function Sidebar({ project, searchId, create }: { project?: { key: string; name: string }; searchId: string; create: () => void }) {
+function Sidebar({ project, searchId, create }: { project?: { key: string; name: string; sprints_enabled?: boolean }; searchId: string; create: () => void }) {
     const { auth, workspace, starredFilters, sidebarProjects } = usePage().props;
     const user = auth.user;
 
@@ -121,7 +121,8 @@ function Sidebar({ project, searchId, create }: { project?: { key: string; name:
                     {project && (
                         <nav aria-label="Project" className="flex flex-col gap-0.5">
                             <div className={`${groupLabel} truncate`}>{project.name}</div>
-                            {projectLinks.map(([routeName, label, icon]) => (
+                            {/* 10-R8: with sprints off, no Backlog (its sprints stay as they are). */}
+                            {projectLinks.filter(([routeName]) => routeName !== 'projects.backlog' || project.sprints_enabled !== false).map(([routeName, label, icon]) => (
                                 <NavItem key={routeName} href={route(routeName, project.key)} icon={icon} current={route().current(routeName)}>
                                     {label}
                                 </NavItem>
@@ -161,7 +162,7 @@ export default function Authenticated({
     header,
     project,
     children,
-}: PropsWithChildren<{ header?: ReactNode; project?: { key: string; name: string; archived_at?: string | null; can_archive?: boolean } }>) {
+}: PropsWithChildren<{ header?: ReactNode; project?: { key: string; name: string; archived_at?: string | null; can_archive?: boolean; sprints_enabled?: boolean } }>) {
     const [sheet, setSheet] = useState(false);
     const { workspace } = usePage().props;
 

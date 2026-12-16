@@ -38,7 +38,7 @@ test('an Initiative\'s rollup, children and tree leave out children in a project
     // A Viewer, and Ann's own agent limited to WEB, read-only.
     foreach ([fn () => apiAs($this->bob, AgentLevel::Read), fn () => apiAs($this->ann, AgentLevel::Read, ['WEB'])] as $as) {
         $as();
-        $expected = ['children' => 1, 'done' => 0, 'percent' => 0, 'points' => ['total' => 3, 'done' => 0], 'due' => ['earliest' => '2027-01-10', 'latest' => '2027-01-10']];
+        $expected = ['children' => 1, 'done' => 0, 'percent' => 0, 'points' => ['total' => 3, 'done' => 0], 'estimate' => ['unit' => 'points', 'total' => 3, 'done' => 0], 'due' => ['earliest' => '2027-01-10', 'latest' => '2027-01-10']];
 
         $this->getJson('/api/v1/issues/WEB-1')->assertOk()->assertJsonPath('data.rollup', $expected)
             ->assertJsonCount(1, 'data.children')->assertJsonCount(1, 'data.subtasks')->assertDontSee('OPS-');

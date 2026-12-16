@@ -82,7 +82,13 @@ export interface Project {
     archived_at?: string | null;
     /** Only on archived projects: whether this person may restore it. */
     can_archive?: boolean;
+    /** 10-R1: planning settings. */
+    estimate_unit?: EstimateUnit;
+    sprints_enabled?: boolean;
+    done_clear_days?: number;
 }
+
+export type EstimateUnit = 'points' | 'hours';
 
 export interface Invitation {
     id: number;
@@ -177,6 +183,8 @@ export interface Rollup {
     done: number;
     percent: number;
     points: { total: number; done: number };
+    /** 10-R2: in the project's unit. */
+    estimate: { unit: EstimateUnit; total: number; done: number };
     due: { earliest: string | null; latest: string | null };
 }
 
@@ -213,7 +221,11 @@ export interface Issue {
     /** 8-R5: version names; an archived one stays on an issue that has it. */
     fix_versions: string[];
     affects_versions: string[];
+    /** 10-R2: in the project's unit; both stored values follow. */
+    estimate: number | null;
+    estimate_unit: EstimateUnit;
     story_points: number | null;
+    estimate_hours: number | null;
     due_date: string | null;
     start_date: string | null;
     /** Only on the single issue: a successor starting before its predecessor's due date, on both issues (spec 7.5). */
@@ -303,6 +315,9 @@ export interface IssueOptions {
     sprints: string[];
     /** 8-R7: unreleased then released, never archived. */
     versions: { name: string; status: 'unreleased' | 'released' }[];
+    /** 10-R1: the estimate field's unit; the sprint field hides when sprints are off. */
+    estimate_unit: EstimateUnit;
+    sprints_enabled: boolean;
 }
 
 export type AgentRunStatus = 'queued' | 'running' | 'finished' | 'failed' | 'cancelled';

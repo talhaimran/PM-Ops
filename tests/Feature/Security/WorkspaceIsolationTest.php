@@ -225,6 +225,7 @@ function isolationRouteCases(): array
         'PATCH {workspace}/projects/{project}/members/{user}' => ['alpha/projects/{P}/members/{U}', ['role' => 'viewer']],
         'DELETE {workspace}/projects/{project}/members/{user}' => ['alpha/projects/{P}/members/{U}', []],
         'GET {workspace}/projects/{project}/settings' => ['alpha/projects/{P}/settings', []],
+        'PATCH {workspace}/projects/{project}/planning' => ['alpha/projects/{P}/planning', ['sprints_enabled' => false, 'estimate_unit' => 'hours']],
         'POST {workspace}/projects/{project}/join' => ['alpha/projects/{P}/join', []],
         'POST {workspace}/projects/{project}/sprints' => ['alpha/projects/{P}/sprints', []],
         'PATCH {workspace}/projects/{project}/sprints/{sprint}' => ['alpha/projects/{P}/sprints/{S}', ['goal' => 'x']],

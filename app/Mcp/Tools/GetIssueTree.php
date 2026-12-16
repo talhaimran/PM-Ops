@@ -14,7 +14,7 @@ use Laravel\Mcp\Server\Tool;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('get_issue_tree')]
-#[Description('Read an issue\'s whole branch in one call: ancestors (top-down, {key, title, type, level}), root (key, title, type, level, status, assignee, story_points, rollup {children, done, percent, points {total, done}, due {earliest, latest}} over its direct children, and children: the same nodes, by project, then rank) and truncated (true past 500 descendants). Levels: Initiative 2, Epic 1, Story/Task/Bug 0, Sub-task -1. Only issues you can see are shown or counted.')]
+#[Description('Read an issue\'s whole branch in one call: ancestors (top-down, {key, title, type, level}), root (key, title, type, level, status, assignee, story_points, estimate (in the root project\'s unit), rollup {children, done, percent, points {total, done}, estimate {unit, total, done}, due {earliest, latest}} over its direct children, and children: the same nodes, by project, then rank) and truncated (true past 500 descendants). Levels: Initiative 2, Epic 1, Story/Task/Bug 0, Sub-task -1. Only issues you can see are shown or counted.')]
 #[IsReadOnly]
 class GetIssueTree extends Tool
 {

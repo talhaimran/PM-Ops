@@ -36,7 +36,10 @@ class BoardResource extends JsonResource
             'resolved_at' => $issue->resolved_at?->toIso8601String(),
             'assignee' => $issue->assignee ? ['name' => $issue->assignee->name, 'email' => $issue->assignee->email] : null,
             'labels' => $issue->labels->pluck('name')->all(),
+            'estimate' => $issue->estimate(),
+            'estimate_unit' => $issue->project->estimate_unit,
             'story_points' => $issue->story_points,
+            'estimate_hours' => $issue->estimate_hours,
             'due_date' => $issue->due_date?->format('Y-m-d'),
             'parent' => $issue->parent ? $issue->project->key.'-'.$issue->parent->number : null,
             // Spec 7.11: what an edit from a list sends back (the board's resolution chip, an agent's update_issue).

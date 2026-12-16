@@ -57,7 +57,8 @@ export default function BulkEditBar({
     options,
     onClear,
     children,
-}: PropsWithChildren<{ selected: string[]; all: boolean; total: number; filter: Filter; project?: string; options: FilterOptions; onClear: () => void }>) {
+    sprints = true,
+}: PropsWithChildren<{ selected: string[]; all: boolean; total: number; filter: Filter; project?: string; options: FilterOptions; onClear: () => void; /** 10-R8: false hides the Sprint field (the project has sprints off). */ sprints?: boolean }>) {
     const [field, setField] = useState<Field>('status');
     // null: nothing chosen yet; '' is Unassigned or Backlog.
     const [value, setValue] = useState<string | null>(null);
@@ -148,7 +149,7 @@ export default function BulkEditBar({
                             setValue(null);
                         }}
                     >
-                        {FIELDS.map((f) => (
+                        {FIELDS.filter((f) => sprints || f.value !== 'sprint').map((f) => (
                             <option key={f.value} value={f.value}>
                                 {f.label}
                             </option>

@@ -6,6 +6,7 @@ import { resolutionLabels } from '@/Components/ResolutionChip';
 import StatusLozenge from '@/Components/StatusLozenge';
 import { issueUrl, onPeekClick } from '@/issueUrl';
 import { Issue } from '@/types';
+import { unitLabel } from '@/rollup';
 import Checkbox from '@/Components/Checkbox';
 import { Link } from '@inertiajs/react';
 import { ArrowDown, ArrowUp, Ban } from 'lucide-react';
@@ -80,7 +81,7 @@ const columns: Column[] = [
             </span>
         ),
     },
-    { sort: 'story_points', label: 'Points', className: 'hidden lg:table-cell w-16 text-right', cell: (i) => i.story_points ?? '' },
+    { sort: 'estimate', label: 'Estimate', className: 'hidden lg:table-cell w-16 text-right', cell: (i) => (i.estimate === null ? '' : unitLabel(i.estimate, i.estimate_unit)) },
     {
         sort: 'updated',
         label: 'Updated',

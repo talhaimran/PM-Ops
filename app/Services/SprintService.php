@@ -20,6 +20,7 @@ class SprintService
     /** @param array{name?: ?string, goal?: ?string, start_date?: ?string, end_date?: ?string} $data */
     public function create(Project $project, array $data): Sprint
     {
+        self::ensureEnabled($project);
         $name = trim($data['name'] ?? '') ?: $this->defaultName($project);
         $this->ensureUnique($project, $name);
         $this->ensureDateOrder($data['start_date'] ?? null, $data['end_date'] ?? null);
@@ -61,7 +62,8 @@ class SprintService
     public function start(Sprint $sprint, array $data, ?User $actor = null): Sprint
     {
         return DB::transaction(function () use ($sprint, $data, $actor) {
-            Project::whereKey($sprint->project_id)->lockForUpdate()->first();
+            // 10-R8: read under the lock, so sprints can't be turned off meanwhile.
+            self::ensureEnabled(Project::whereKey($sprint->project_id)->lockForUpdate()->firstOrFail());
 
             if ($sprint->state !== SprintState::Planned) {
                 throw ValidationException::withMessages(['sprint' => "{$sprint->name} is {$sprint->state->value}; only planned sprints can be started."]);
@@ -109,7 +111,7 @@ class SprintService
                 // A sprint change bumps the version (1-D4); atomic, as the row isn't locked here.
                 // shortcut: the activity's issue_version comes from this copy, so an edit committing meanwhile can make it one low; lock the open issues if "changes since" must be exact here.
                 $issue->increment('version', 1, ['sprint_id' => $target?->id]);
-                $this->history->sprintChanged($issue, $sprint, $target, $actor, $issue->story_points);
+                $this->history->sprintChanged($issue, $sprint, $target, $actor, ['points' => $issue->story_points, 'hours' => $issue->estimate_hours]);
                 $this->activity->log($issue, $actor, 'updated', ['sprint' => ['from' => $sprint->name, 'to' => $target?->name]]);
             }
 
@@ -123,7 +125,7 @@ class SprintService
     /** The project's active sprint with issue/point stats, or null. */
     public function active(Project $project): ?Sprint
     {
-        return $this->withStats($project->sprints()->getQuery())->where('state', SprintState::Active->value)->first();
+        return $this->withStats($project->sprints()->getQuery(), $project)->where('state', SprintState::Active->value)->first();
     }
 
     /** Find a sprint by id or name (case-insensitive); 404 lists the project's sprints. */
@@ -142,13 +144,16 @@ class SprintService
         return $sprint->setRelation('project', $project);
     }
 
-    /** Adds issue_count, points_total and points_done (resolution Done only) to a sprint query. */
-    public function withStats(Builder $query): Builder
+    /** Adds issue_count, points_total and points_done (resolution Done only) to a sprint query, in $project's unit (10-R2; the keys keep their names). */
+    public function withStats(Builder $query, Project $project): Builder
     {
+        $column = $project->estimateColumn();
+
         return $query
+            ->with('project')
             ->withCount('issues')
-            ->withSum('issues as points_total', 'story_points')
-            ->withSum(['issues as points_done' => fn ($q) => $q->completed()], 'story_points');
+            ->withSum('issues as points_total', $column)
+            ->withSum(['issues as points_done' => fn ($q) => $q->completed()], $column);
     }
 
     private function resolveCompletionTarget(Sprint $sprint, string $moveTo): ?Sprint
@@ -190,6 +195,14 @@ class SprintService
     {
         if ($start && $end && Carbon::parse($end)->lt(Carbon::parse($start))) {
             throw ValidationException::withMessages(['end_date' => 'The end date must be on or after the start date.']);
+        }
+    }
+
+    /** 10-R8: with sprints off, no sprint is created or started (planned ones stay as they are). */
+    private static function ensureEnabled(Project $project): void
+    {
+        if (! $project->sprints_enabled) {
+            throw ValidationException::withMessages(['sprint' => "{$project->key} has sprints turned off."]);
         }
     }
 
