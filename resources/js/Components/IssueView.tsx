@@ -29,6 +29,7 @@ import { useWarningConfirm } from '@/Components/WarningConfirm';
 import { advanceBase, CONFLICT_SETTLED, ConflictFlash } from '@/conflict';
 import { issueUrl } from '@/issueUrl';
 import { ActivityEntry, Comment, Issue, IssueOptions } from '@/types';
+import { moveQuestions } from '@/board';
 import { Link, router, useForm, usePage } from '@inertiajs/react';
 import { Ban, BarChart3, Ellipsis, TriangleAlert } from 'lucide-react';
 import { ElementType, ReactNode, useEffect, useState } from 'react';
@@ -80,7 +81,7 @@ export default function IssueView({
     // editors read it when they open, so a change that arrives while someone types is caught, not overwritten.
     // One per editor; the page's own saves move them on (advanceBase).
     const [bases, setBases] = useState({ title: issue.version, description: issue.version });
-    // 2-D4: a move into In Progress while blocked comes back as `confirm`; asked first, then sent again with confirm.
+    // 2-D4: a move into In Progress while blocked comes back as `confirm`, 10-R10: a column at its WIP limit as `wip_limit`; asked first, then sent again with confirm.
     const [ask, warning] = useWarningConfirm();
     const save = (data: Record<string, unknown>, onSuccess?: () => void, version = issue.version): void =>
         router.patch(route('issues.update', issue.key), { ...data, version } as never, {
@@ -88,10 +89,10 @@ export default function IssueView({
             // The page stays mounted on a refusal, so the confirm below can open.
             preserveState: 'errors',
             onError: (failed) =>
-                failed.confirm &&
+                moveQuestions(failed).length > 0 &&
                 ask({
                     title: `Move ${issue.key} to ${String(data.status)}?`,
-                    warnings: [{ text: failed.confirm }],
+                    warnings: moveQuestions(failed).map((text) => ({ text })),
                     confirmLabel: `Move to ${String(data.status)}`,
                     run: () => save({ ...data, confirm: true }, onSuccess, version),
                 }),

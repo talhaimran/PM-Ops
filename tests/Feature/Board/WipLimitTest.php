@@ -8,14 +8,17 @@ use App\Mcp\Tools\UpdateIssue;
 use App\Models\ApprovalRequest;
 use App\Models\AuditLog;
 use App\Models\Column;
+use App\Models\ColumnWipLimit;
 use App\Models\User;
 use App\Services\ApprovalService;
 use App\Services\BoardService;
 use App\Services\BulkEditService;
+use App\Services\ColumnService;
 use App\Services\IssueService;
 use App\Services\LinkService;
 use App\Services\ProjectService;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Inertia\Testing\AssertableInertia as Assert;
 
@@ -66,9 +69,11 @@ test('an archived project refuses a WIP limit', function () {
     expect(fn () => app(BoardService::class)->setWipLimit($this->review, $this->ann, 4))->toThrow(AuthorizationException::class, 'WEB is archived.');
 });
 
-test('board drag on the web asks with confirm (nothing saved), then moves with confirm: true', function () {
+test('board drag on the web is a 422 keyed wip_limit (nothing saved), then moves with confirm: true', function () {
     $this->actingAs($this->ann)->post(w('/issues/WEB-3/move'), ['status' => 'In Review'])
-        ->assertSessionHasErrors(['confirm' => 'In Review is at its limit (2 of 2). Move WEB-3 anyway?']);
+        ->assertSessionHasErrors(['wip_limit' => 'In Review is at its limit (2 of 2). Move WEB-3 anyway?'])->assertSessionDoesntHaveErrors('confirm');
+    // As JSON (Inertia's XHR sees the same bag): a 422 with the wip_limit key.
+    $this->actingAs($this->ann)->postJson(w('/issues/WEB-3/move'), ['status' => 'In Review'])->assertUnprocessable()->assertJsonValidationErrors(['wip_limit'])->assertJsonMissingValidationErrors(['confirm']);
     expect(($this->status)('WEB-3'))->toBe('To Do');
 
     $this->actingAs($this->ann)->post(w('/issues/WEB-3/move'), ['status' => 'In Review', 'confirm' => true])->assertSessionHasNoErrors();
@@ -76,21 +81,23 @@ test('board drag on the web asks with confirm (nothing saved), then moves with c
 
     // Already over: the next one says so.
     $this->actingAs($this->ann)->post(w('/issues/WEB-4/move'), ['status' => 'In Review'])
-        ->assertSessionHasErrors(['confirm' => 'In Review is over its limit (3 of 2). Move WEB-4 anyway?']);
+        ->assertSessionHasErrors(['wip_limit' => 'In Review is over its limit (3 of 2). Move WEB-4 anyway?']);
 });
 
 test('the issue page status change asks the same way; a move inside the column or out of it never asks', function () {
-    $this->actingAs($this->ann)->patch(w('/issues/WEB-3'), ['status' => 'In Review', 'version' => 1])->assertSessionHasErrors('confirm');
+    $this->actingAs($this->ann)->patch(w('/issues/WEB-3'), ['status' => 'In Review', 'version' => 1])->assertSessionHasErrors('wip_limit');
     $this->actingAs($this->ann)->patch(w('/issues/WEB-1'), ['status' => 'Done', 'version' => 1])->assertSessionHasNoErrors();
     $this->actingAs($this->ann)->patch(w('/issues/WEB-3'), ['status' => 'In Review', 'version' => 1])->assertSessionHasNoErrors();
     expect(($this->status)('WEB-3'))->toBe('In Review');
 });
 
-test('a blocked issue going over the limit gets one confirm naming both', function () {
+test('a blocked issue going over the limit is asked once, with both keys; one confirm: true answers both', function () {
     app(LinkService::class)->link(app(IssueService::class)->resolve($this->ann, 'WEB-4'), 'blocks', app(IssueService::class)->resolve($this->ann, 'WEB-3'), $this->ann);
     // In Review is an In Progress-category status, so the 2-D4 gate asks too.
     $this->actingAs($this->ann)->post(w('/issues/WEB-3/move'), ['status' => 'In Review'])
-        ->assertSessionHasErrors(['confirm' => 'WEB-3 is blocked by WEB-4 (To Do), which isn\'t resolved. In Review is at its limit (2 of 2). Move WEB-3 anyway?']);
+        ->assertSessionHasErrors(['confirm' => 'WEB-3 is blocked by WEB-4 (To Do), which isn\'t resolved.', 'wip_limit' => 'In Review is at its limit (2 of 2). Move WEB-3 anyway?']);
+    $this->actingAs($this->ann)->post(w('/issues/WEB-3/move'), ['status' => 'In Review', 'confirm' => true])->assertSessionHasNoErrors();
+    expect(($this->status)('WEB-3'))->toBe('In Review');
 });
 
 test('REST move and update save and warn with wip_limit', function () {
@@ -136,10 +143,15 @@ test('web bulk: preview lists each issue that would go over; apply without confi
     $preview = $bulk->preview($this->ann, ['keys' => ['WEB-3', 'WEB-4']], ['status' => 'In Review']);
     // In the list's order (newest first).
     expect($preview['warned'])->toEqual([
-        ['key' => 'WEB-4', 'message' => 'In Review is at its limit (2 of 2). Move WEB-4 anyway?'],
-        ['key' => 'WEB-3', 'message' => 'In Review is over its limit (3 of 2). Move WEB-3 anyway?'],
+        ['key' => 'WEB-4', 'code' => 'wip_limit', 'message' => 'In Review is at its limit (2 of 2). Move WEB-4 anyway?'],
+        ['key' => 'WEB-3', 'code' => 'wip_limit', 'message' => 'In Review is over its limit (3 of 2). Move WEB-3 anyway?'],
     ]);
-    expect(fn () => $bulk->apply($this->ann, $preview['items'], ['status' => 'In Review'], false))->toThrow(ValidationException::class, 'In Review is at its limit (2 of 2). Move WEB-4 anyway? In Review is over its limit (3 of 2). Move WEB-3 anyway?');
+    try {
+        $bulk->apply($this->ann, $preview['items'], ['status' => 'In Review'], false);
+        $this->fail('Expected the WIP question.');
+    } catch (ValidationException $e) {
+        expect($e->errors())->toBe(['wip_limit' => ['In Review is at its limit (2 of 2). Move WEB-4 anyway? In Review is over its limit (3 of 2). Move WEB-3 anyway?']]);
+    }
     expect(($this->status)('WEB-3'))->toBe('To Do');
 
     $result = $bulk->apply($this->ann, $preview['items'], ['status' => 'In Review'], true);
@@ -150,7 +162,7 @@ test('web bulk preview with room for one names only the one that goes over', fun
     app(BoardService::class)->setWipLimit($this->review, $this->ann, 3);
     $preview = app(BulkEditService::class)->preview($this->ann, ['keys' => ['WEB-3', 'WEB-4']], ['status' => 'In Review']);
 
-    expect($preview['warned'])->toEqual([['key' => 'WEB-3', 'message' => 'In Review is at its limit (3 of 3). Move WEB-3 anyway?']]);
+    expect($preview['warned'])->toEqual([['key' => 'WEB-3', 'code' => 'wip_limit', 'message' => 'In Review is at its limit (3 of 3). Move WEB-3 anyway?']]);
 });
 
 test('Undo neither asks nor warns', function () {
@@ -198,4 +210,33 @@ test('the board shows each column\'s limit and how many count toward it', functi
         ->where('can.manage', true));
     apiAs($this->ann);
     $this->getJson('/api/v1/projects/WEB/columns')->assertOk()->assertJsonPath('data.2.wip_limit', 2)->assertJsonPath('data.0.wip_limit', null);
+});
+
+test('M2: a column deleted before the limit is saved is a 404 naming the columns, and nothing is written', function () {
+    $blocked = app(ColumnService::class)->create($this->web, $this->ann, ['name' => 'Blocked']);
+    // Deleted after the request bound it, before setWipLimit takes the project lock.
+    Column::whereKey($blocked->id)->delete();
+
+    try {
+        app(BoardService::class)->setWipLimit($blocked, $this->ann, 3);
+        $this->fail('Expected a 404.');
+    } catch (ValidationException $e) {
+        expect($e->status)->toBe(404)->and($e->errors()['column'][0])->toBe('Column "Blocked" was not found in WEB. Columns: To Do, In Progress, In Review, Done.');
+    }
+    expect(ColumnWipLimit::where('column_id', $blocked->id)->exists())->toBeFalse();
+});
+
+test('M4: the Done-clearing cutoff is read once per board load and once per move\'s WIP check', function () {
+    $cutoffs = 0;
+    DB::listen(function ($q) use (&$cutoffs) {
+        $cutoffs += (int) str_contains($q->sql, 'max(`completed_at`)');
+    });
+
+    app(BoardService::class)->board($this->web->refresh(), [], $this->ann, 'epic');
+    expect($cutoffs)->toBe(1);
+
+    $cutoffs = 0;
+    apiAs($this->ann);
+    $this->postJson('/api/v1/issues/WEB-3/move', ['status' => 'In Review'])->assertOk()->assertJsonPath('data.warnings.0.code', 'wip_limit');
+    expect($cutoffs)->toBe(1);
 });

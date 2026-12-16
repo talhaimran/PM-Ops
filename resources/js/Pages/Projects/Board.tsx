@@ -27,7 +27,7 @@ import { DialogTitle } from '@headlessui/react';
 import { motion } from 'motion/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { UNDO_LIFETIME } from '@/undo';
-import { cellKey, dropAnnouncement, isCompact, SHOW_FIRST, splitCell, wipNote } from '@/board';
+import { cellKey, dropAnnouncement, isCompact, moveQuestions, SHOW_FIRST, splitCell, wipNote } from '@/board';
 import { useLiveReload, useProjectChannel } from '@/useLiveReload';
 import { Filter, FilterOptions, queryFor, SavedFilterItem } from '@/filters';
 import { EstimateUnit, IssueOptions, PageProps, Project, Resolution, StatusCategory } from '@/types';
@@ -156,11 +156,12 @@ export default function Board({
                     preserveState: true,
                     onSuccess: () => say('moved'),
                     onError: (failed) => {
-                        if (!failed.confirm) return reset();
+                        const questions = moveQuestions(failed);
+                        if (!questions.length) return reset();
                         say('confirm');
                         ask({
                             title: `Move ${key} to ${status}?`,
-                            warnings: [{ text: failed.confirm }],
+                            warnings: questions.map((text) => ({ text })),
                             confirmLabel: `Move to ${status}`,
                             run: () => move(true),
                             cancel: () => {

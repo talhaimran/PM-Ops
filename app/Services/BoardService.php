@@ -20,6 +20,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class BoardService
 {
@@ -39,8 +40,9 @@ class BoardService
     public function board(Project $project, array $filters, User $viewer, string $swimlanes = 'none'): array
     {
         $base = fn () => $this->issues->filter($project->issues()->onBoard()->getQuery(), $filters, $viewer);
+        $cutoff = self::cutoff($project);
         $issues = $base()
-            ->tap(fn ($q) => self::notCleared($q, $project))
+            ->tap(fn ($q) => self::notCleared($q, $cutoff))
             ->withBlocked($viewer)
             ->withPr()
             ->with(['assignee', 'labels', 'parent', 'status'])
@@ -48,10 +50,10 @@ class BoardService
             ->limit(self::LIMIT + 1)
             ->get()
             ->each->setRelation('project', $project);
-        $cleared = self::cutoff($project) ? $base()->tap(fn ($q) => self::cleared($q, $project))->reorder()->groupBy('issues.status_id')->selectRaw('issues.status_id, count(*) as n')->pluck('n', 'status_id') : collect();
+        $cleared = $cutoff ? $base()->tap(fn ($q) => self::cleared($q, $cutoff))->reorder()->groupBy('issues.status_id')->selectRaw('issues.status_id, count(*) as n')->pluck('n', 'status_id') : collect();
 
         $columns = $project->columns()->with(['statuses', 'wipLimit'])->get();
-        $wip = $columns->contains(fn ($c) => $c->wipLimit) ? $this->wipCounts($project) : collect();
+        $wip = $columns->contains(fn ($c) => $c->wipLimit) ? $this->wipCounts($project, $cutoff) : collect();
         $byColumn = $issues->take(self::LIMIT)->groupBy(fn ($issue) => $columns->first(fn ($column) => $column->statuses->contains($issue->status_id))?->id);
         $lanes = $swimlanes === 'none' ? null : $this->lanes($issues->take(self::LIMIT), $swimlanes, $viewer);
 
@@ -66,9 +68,9 @@ class BoardService
     }
 
     /** 10-R10: board issues per status that count toward a WIP limit (level 0/−1, live, not cleared), with no filter. */
-    private function wipCounts(Project $project): Collection
+    private function wipCounts(Project $project, ?CarbonImmutable $cutoff): Collection
     {
-        return Issue::where('project_id', $project->id)->onBoard()->tap(fn ($q) => self::notCleared($q, $project))
+        return Issue::where('project_id', $project->id)->onBoard()->tap(fn ($q) => self::notCleared($q, $cutoff))
             ->groupBy('status_id')->selectRaw('status_id, count(*) as n')->pluck('n', 'status_id');
     }
 
@@ -124,18 +126,18 @@ class BoardService
         return $last ? CarbonImmutable::parse($last) : null;
     }
 
-    /** 10-R9: keeps what is still on the board. A read filter only: search, lists, reports and exports never use it. */
-    public static function notCleared(Builder $query, Project $project): void
+    /** 10-R9: keeps what is still on the board ($cutoff from cutoff(), read once per call site). A read filter only: search, lists, reports and exports never use it. */
+    public static function notCleared(Builder $query, ?CarbonImmutable $cutoff): void
     {
-        if ($cutoff = self::cutoff($project)) {
+        if ($cutoff) {
             $query->where(fn ($q) => $q->whereNotIn('issues.status_id', self::doneStatuses())->orWhereRaw('coalesce(issues.resolved_at, issues.updated_at) >= ?', [$cutoff]));
         }
     }
 
     /** The other side of notCleared(); only called when there is a cutoff. */
-    private static function cleared(Builder $query, Project $project): void
+    private static function cleared(Builder $query, CarbonImmutable $cutoff): void
     {
-        $query->whereIn('issues.status_id', self::doneStatuses())->whereRaw('coalesce(issues.resolved_at, issues.updated_at) < ?', [self::cutoff($project)]);
+        $query->whereIn('issues.status_id', self::doneStatuses())->whereRaw('coalesce(issues.resolved_at, issues.updated_at) < ?', [$cutoff]);
     }
 
     private static function doneStatuses(): Builder
@@ -152,6 +154,10 @@ class BoardService
         DB::transaction(function () use ($column, $actor, $limit) {
             $project = Project::whereKey($column->project_id)->lockForUpdate()->firstOrFail();
             ProjectPolicy::ensureWritable($project);
+            // Re-read under the project lock (column deletes take it too): one deleted meanwhile is a 404, not a foreign key error.
+            if (! Column::whereKey($column->id)->where('project_id', $project->id)->exists()) {
+                throw ValidationException::withMessages(['column' => "Column \"{$column->name}\" was not found in {$project->key}. Columns: ".$project->columns()->pluck('name')->implode(', ').'.'])->status(404);
+            }
             $row = ColumnWipLimit::where('column_id', $column->id)->lockForUpdate()->first();
             if ($row?->limit === $limit) {
                 return;
@@ -159,6 +165,12 @@ class BoardService
             $limit === null ? $row->delete() : ColumnWipLimit::updateOrCreate(['column_id' => $column->id], ['limit' => $limit]);
             $this->audit->log('project.planning_changed', $project, ['wip_limit' => ['column' => $column->name, 'from' => $row?->limit, 'to' => $limit]], $this->current->get(), $actor);
         });
+    }
+
+    /** 10-R11: $user's board view of $project (defaults when they never chose). */
+    public function preferences(Project $project, User $user): BoardPreference
+    {
+        return BoardPreference::firstWhere(['user_id' => $user->id, 'project_id' => $project->id]) ?? new BoardPreference;
     }
 
     /** 10-R11: $user's swimlanes and density on $project's board (only the keys given change). */

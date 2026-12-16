@@ -309,10 +309,16 @@ class IssueService
             $wip = $action === 'updated' && $status ? $this->wipLimit($issue, $status) : null;
             $wip = $wip && $wip['count'] >= $wip['limit'] ? $wip : null;
             $web = ActivityLogger::via($actor) === 'web';
-            if ($action === 'updated' && $status && empty($data['confirm'])
-                && $warnings = [...$this->links->warnings($issue, $status, $actor), ...($wip && $web ? [self::wipQuestion($wip, $issue->key)] : [])]) {
-                // The web confirm dialog shows the sentences; API and MCP callers are told how to go ahead (a WIP limit alone never stops them).
-                throw ValidationException::withMessages(['confirm' => implode(' ', $warnings).($web ? '' : ' Send confirm: true to move it anyway.')]);
+            if ($action === 'updated' && $status && empty($data['confirm'])) {
+                // 2-D4 under `confirm`, a WIP limit (web only: API and MCP callers just get a warning) under `wip_limit`;
+                // one confirm: true answers both. The web confirm dialog shows the sentences; API and MCP callers are told how to go ahead.
+                $refusal = array_filter([
+                    'confirm' => ($links = $this->links->warnings($issue, $status, $actor)) ? implode(' ', $links).($web ? '' : ' Send confirm: true to move it anyway.') : null,
+                    'wip_limit' => $wip && $web ? self::wipQuestion($wip, $issue->key) : null,
+                ]);
+                if ($refusal) {
+                    throw ValidationException::withMessages($refusal);
+                }
             }
 
             $issue->heldApproval = null;
@@ -412,7 +418,7 @@ class IssueService
             return null;
         }
         $count = Issue::where('project_id', $issue->project_id)->onBoard()->whereIn('status_id', $target->statuses->modelKeys())
-            ->whereKeyNot($issue->id)->tap(fn ($q) => BoardService::notCleared($q, $issue->project))->count();
+            ->whereKeyNot($issue->id)->tap(fn ($q) => BoardService::notCleared($q, BoardService::cutoff($issue->project)))->count();
 
         return ['column' => $target->name, 'column_id' => $target->id, 'count' => $count, 'limit' => $target->wipLimit->limit];
     }
@@ -544,7 +550,8 @@ class IssueService
                 try {
                     return $this->forItem("updates.{$i}", fn () => $this->update($issue, $actor, [...collect($items[$i])->except(['key', 'version'])->all(), 'shift_mode' => 'ask']));
                 } catch (ValidationException $e) {
-                    if (array_keys($e->errors()) !== ["updates.{$i}.confirm"]) {
+                    // Only the asks (2-D4, and a WIP limit for a web session caller) are gathered; anything else stops here.
+                    if (array_diff(array_keys($e->errors()), ["updates.{$i}.confirm", "updates.{$i}.wip_limit"])) {
                         throw $e;
                     }
                     $warned += $e->errors();

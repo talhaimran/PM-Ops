@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cellKey, dropAnnouncement, isCompact, splitCell, wipNote } from './board.ts';
+import { cellKey, dropAnnouncement, isCompact, moveQuestions, splitCell, wipNote } from './board.ts';
 
 test('a drop is announced as a move only once the server took it', () => {
     assert.equal(dropAnnouncement('WEB-20', 'In Progress', 2, 10, 'moved'), 'WEB-20 moved to In Progress, position 3 of 10');
@@ -24,4 +24,10 @@ test('WIP note: none without a limit, warning only when over', () => {
     assert.equal(wipNote(4, null), null);
     assert.deepEqual(wipNote(3, 3), { text: '3 / 3', over: false });
     assert.deepEqual(wipNote(4, 3), { text: '4 / 3', over: true });
+});
+
+test('a refused move asks about blocked links and WIP limits, and nothing else', () => {
+    assert.deepEqual(moveQuestions({ wip_limit: 'In Review is at its limit (3 of 3). Move WEB-1 anyway?' }), ['In Review is at its limit (3 of 3). Move WEB-1 anyway?']);
+    assert.deepEqual(moveQuestions({ confirm: 'WEB-1 is blocked.', wip_limit: 'At its limit.' }), ['WEB-1 is blocked.', 'At its limit.']);
+    assert.deepEqual(moveQuestions({ status: 'Unknown status.' }), []);
 });

@@ -13,7 +13,6 @@ use App\Http\Requests\Board\WipLimitRequest;
 use App\Http\Resources\BoardResource;
 use App\Http\Resources\ProjectResource;
 use App\Http\Resources\SprintResource;
-use App\Models\BoardPreference;
 use App\Models\Column;
 use App\Models\Project;
 use App\Services\BoardService;
@@ -49,7 +48,7 @@ class BoardController extends Controller
         Gate::authorize('view', $project);
         $filters = array_filter($request->validated());
         $sprint = $this->sprints->active($project);
-        $preference = BoardPreference::firstWhere(['user_id' => $request->user()->id, 'project_id' => $project->id]) ?? new BoardPreference;
+        $preference = $this->board->preferences($project, $request->user());
 
         return Inertia::render('Projects/Board', [
             'peek' => $this->peek($request),

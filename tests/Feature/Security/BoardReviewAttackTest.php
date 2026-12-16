@@ -60,7 +60,7 @@ test('web bulk preview across two projects: each project\'s column is counted on
 
     $preview = app(BulkEditService::class)->preview($this->ann, ['keys' => ['WEB-2', 'OPS-1']], ['status' => 'In Review']);
 
-    expect($preview['warned'])->toEqual([['key' => 'WEB-2', 'message' => 'In Review is at its limit (1 of 1). Move WEB-2 anyway?']]);
+    expect($preview['warned'])->toEqual([['key' => 'WEB-2', 'code' => 'wip_limit', 'message' => 'In Review is at its limit (1 of 1). Move WEB-2 anyway?']]);
 });
 
 test('an agent\'s held move into a full Done column neither warns nor counts; the issue stays put', function () {
@@ -84,15 +84,3 @@ test('a suspended workspace refuses WIP limits and board preferences', function 
 
     expect(ColumnWipLimit::count())->toBe(0)->and(BoardPreference::count())->toBe(0);
 });
-
-// Minor M1 reproducer: 10-R10 exempts only Undo and approvals, but the web "overwrite" save (the conflict dialog's
-// "Save mine over theirs", or any PATCH carrying overwrite: true) moves into a full column without asking.
-test('a web overwrite into a full column asks like any other move', function () {
-    app(BoardService::class)->setWipLimit(($this->column)($this->web, 'In Review'), $this->ann, 1);
-    makeIssue($this->web, $this->ann, ['status' => 'In Review']);
-    makeIssue($this->web, $this->ann);
-
-    $this->actingAs($this->ann)->patch(w('/issues/WEB-2'), ['status' => 'In Review', 'version' => 1, 'overwrite' => true])
-        ->assertSessionHasErrors('confirm');
-    expect(($this->status)('WEB-2'))->toBe('To Do');
-})->skip('M1: overwrite skips the WIP ask (as it skips 2-D4); unskip once the ruling is settled');

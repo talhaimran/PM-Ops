@@ -23,3 +23,6 @@ export const SHOW_FIRST = 20;
 
 /** 10-R10: the column header's "4 / 3", in the warning colour when over; null without a limit. */
 export const wipNote = (count: number, limit: number | null) => (limit === null ? null : { text: `${count} / ${limit}`, over: count > limit });
+
+/** What a refused web move asks about: 2-D4 under `confirm`, a WIP limit (10-R10) under `wip_limit`. Empty: not a question. */
+export const moveQuestions = (errors: Record<string, string | undefined>) => [errors.confirm, errors.wip_limit].filter((t): t is string => !!t);

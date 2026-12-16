@@ -74,8 +74,12 @@ class BulkEditService
                 continue;
             }
             $out['items'][] = ['key' => $issue->key, 'version' => $issue->version];
-            if ($status && $warnings = [...$this->links->warnings($issue, $status, $user), ...array_filter([$wip($issue, $status)])]) {
-                $out['warned'][] = ['key' => $issue->key, 'message' => implode(' ', $warnings)];
+            // One entry per kind, coded as the apply's refusal is keyed: `confirm` (2-D4), `wip_limit` (10-R10).
+            if ($status && $links = $this->links->warnings($issue, $status, $user)) {
+                $out['warned'][] = ['key' => $issue->key, 'code' => 'confirm', 'message' => implode(' ', $links)];
+            }
+            if ($status && $question = $wip($issue, $status)) {
+                $out['warned'][] = ['key' => $issue->key, 'code' => 'wip_limit', 'message' => $question];
             }
         }
 
@@ -107,10 +111,14 @@ class BulkEditService
             // Only issues still at their previewed version: a stale one is skipped below, not named.
             $versions = collect($items)->mapWithKeys(fn ($i) => [strtoupper($i['key']) => (int) $i['version']]);
             $wip = $this->wipCheck();
-            $warned = $found->filter(fn (Issue $issue, string $key) => $issue->version === $versions[$key])
-                ->map(fn (Issue $issue) => ($c = $check($issue)) && ! $c[0] && $c[1] ? [...$this->links->warnings($issue, $c[1], $user), ...array_filter([$wip($issue, $c[1])])] : [])->flatten();
-            if ($warned->isNotEmpty()) {
-                throw ValidationException::withMessages(['confirm' => $warned->implode(' ')]);
+            $targets = $found->filter(fn (Issue $issue, string $key) => $issue->version === $versions[$key])
+                ->map(fn (Issue $issue) => [$issue, ($c = $check($issue)) && ! $c[0] ? $c[1] : null])->filter(fn ($t) => $t[1]);
+            $refusal = array_filter([
+                'confirm' => $targets->flatMap(fn ($t) => $this->links->warnings($t[0], $t[1], $user))->implode(' '),
+                'wip_limit' => $targets->map(fn ($t) => $wip($t[0], $t[1]))->filter()->implode(' '),
+            ]);
+            if ($refusal) {
+                throw ValidationException::withMessages($refusal);
             }
         }
 
