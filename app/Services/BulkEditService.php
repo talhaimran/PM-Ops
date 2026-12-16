@@ -60,6 +60,7 @@ class BulkEditService
 
         $out = ['items' => [], 'skipped' => [], 'unchanged' => [], 'warned' => []];
         $check = $this->checker($user, $changes);
+        $wip = $this->wipCheck();
         foreach ($query->with(['project', 'status', 'labels', 'fixVersions', 'affectsVersions', 'assignee', 'group', 'sprint'])->get() as $issue) {
             [$reason, $status] = $check($issue);
             if ($reason) {
@@ -73,7 +74,7 @@ class BulkEditService
                 continue;
             }
             $out['items'][] = ['key' => $issue->key, 'version' => $issue->version];
-            if ($status && $warnings = $this->links->warnings($issue, $status, $user)) {
+            if ($status && $warnings = [...$this->links->warnings($issue, $status, $user), ...array_filter([$wip($issue, $status)])]) {
                 $out['warned'][] = ['key' => $issue->key, 'message' => implode(' ', $warnings)];
             }
         }
@@ -105,8 +106,9 @@ class BulkEditService
         if (! $confirm && isset($changes['status'])) {
             // Only issues still at their previewed version: a stale one is skipped below, not named.
             $versions = collect($items)->mapWithKeys(fn ($i) => [strtoupper($i['key']) => (int) $i['version']]);
+            $wip = $this->wipCheck();
             $warned = $found->filter(fn (Issue $issue, string $key) => $issue->version === $versions[$key])
-                ->map(fn (Issue $issue) => ($c = $check($issue)) && ! $c[0] && $c[1] ? $this->links->warnings($issue, $c[1], $user) : [])->flatten();
+                ->map(fn (Issue $issue) => ($c = $check($issue)) && ! $c[0] && $c[1] ? [...$this->links->warnings($issue, $c[1], $user), ...array_filter([$wip($issue, $c[1])])] : [])->flatten();
             if ($warned->isNotEmpty()) {
                 throw ValidationException::withMessages(['confirm' => $warned->implode(' ')]);
             }
@@ -285,6 +287,26 @@ class BulkEditService
 
             return null;
         });
+    }
+
+    /**
+     * 10-R10: fn (Issue, Status) => the WIP question for that issue, or null. Counts the batch's earlier moves into the same
+     * column, so each issue that would go over is named. Read without a lock: apply's own moves check again under it.
+     */
+    private function wipCheck(): \Closure
+    {
+        $limits = $added = [];
+
+        return function (Issue $issue, Status $to) use (&$limits, &$added): ?string {
+            $wip = $limits["{$issue->project_id}:{$issue->status_id}:{$to->id}"] ??= $this->issues->wipLimit($issue, $to);
+            if (! $wip) {
+                return null;
+            }
+            $wip['count'] += $added[$wip['column_id']] ?? 0;
+            $added[$wip['column_id']] = ($added[$wip['column_id']] ?? 0) + 1;
+
+            return $wip['count'] >= $wip['limit'] ? IssueService::wipQuestion($wip, $issue->key) : null;
+        };
     }
 
     /** Run one issue's change; a refusal becomes its skip reason ($stale for a version conflict). */

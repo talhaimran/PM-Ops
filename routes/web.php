@@ -215,6 +215,9 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
         Route::post('/columns', [BoardController::class, 'storeColumn'])->name('columns.store');
         Route::patch('/columns/{column}', [BoardController::class, 'updateColumn'])->name('columns.update')->scopeBindings();
         Route::delete('/columns/{column}', [BoardController::class, 'destroyColumn'])->name('columns.destroy')->scopeBindings();
+        // 10-R10, 10-R11: WIP limits (project Admins) and each person's board view.
+        Route::put('/columns/{column}/wip-limit', [BoardController::class, 'updateWipLimit'])->name('columns.wip-limit')->scopeBindings();
+        Route::put('/board/preferences', [BoardController::class, 'savePreferences'])->name('board.preferences');
         Route::post('/columns/{column}/statuses', [StatusController::class, 'attach'])->name('columns.statuses.store')->scopeBindings();
         Route::delete('/columns/{column}/statuses/{status}', [StatusController::class, 'detach'])->name('columns.statuses.destroy')->scopeBindings()->whereNumber('status');
         Route::get('/backlog', [SprintController::class, 'backlog'])->name('backlog');

@@ -70,6 +70,7 @@ class IssueController extends Controller
      * Bulk never shifts successors: an item that changes a due date saves it and returns `proposed_shifts` and a `warning` (as "ask"),
      * and an item with `shift_successors: true` is a 422; update that issue on its own to shift.
      * Items that need `confirm` (a blocked issue entering In Progress) are all named as `updates.{index}.confirm`, and nothing is saved.
+     * An item that takes a column over its WIP limit is saved and carries `warnings` (code `wip_limit`).
      */
     public function bulkUpdate(BulkUpdateIssueRequest $request): AnonymousResourceCollection|JsonResponse
     {
@@ -102,6 +103,7 @@ class IssueController extends Controller
      *
      * Moving into an In Progress-category status while the issue is blocked, or before an issue it follows is resolved,
      * is a 422 with `errors.confirm` saying why, and nothing is saved; resend with `confirm: true` to go ahead.
+     * A move into a column over its WIP limit is saved and carries `warnings: [{"code": "wip_limit", "message": …}]`.
      *
      * Moving `due_date` later can leave successors (issues this one precedes) starting before it. `shift_successors: true`
      * moves each by just enough, keeping its duration, down the chain (resolved issues and ones you can't edit never move);

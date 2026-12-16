@@ -5,12 +5,15 @@ namespace App\Http\Controllers\Web;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Web\Concerns\PresentsIssue;
 use App\Http\Requests\Board\BoardFilterRequest;
+use App\Http\Requests\Board\BoardPreferenceRequest;
 use App\Http\Requests\Board\ColumnRequest;
 use App\Http\Requests\Board\DeleteColumnRequest;
 use App\Http\Requests\Board\MoveIssueRequest;
+use App\Http\Requests\Board\WipLimitRequest;
 use App\Http\Resources\BoardResource;
 use App\Http\Resources\ProjectResource;
 use App\Http\Resources\SprintResource;
+use App\Models\BoardPreference;
 use App\Models\Column;
 use App\Models\Project;
 use App\Services\BoardService;
@@ -46,16 +49,18 @@ class BoardController extends Controller
         Gate::authorize('view', $project);
         $filters = array_filter($request->validated());
         $sprint = $this->sprints->active($project);
+        $preference = BoardPreference::firstWhere(['user_id' => $request->user()->id, 'project_id' => $project->id]) ?? new BoardPreference;
 
         return Inertia::render('Projects/Board', [
             'peek' => $this->peek($request),
             'project' => (new ProjectResource($project))->resolve(),
-            'board' => (new BoardResource($this->board->board($project, $filters, $request->user())))->resolve(),
+            'board' => (new BoardResource($this->board->board($project, $filters, $request->user(), $preference->swimlanes)))->resolve(),
+            'preferences' => ['swimlanes' => $preference->swimlanes, 'density' => $preference->density],
             'active_sprint' => $sprint ? (new SprintResource($sprint))->resolve() : null,
             'filter' => (object) $this->filters->normalize($filters, $request->user()),
             'filter_options' => $this->filters->options($request->user(), $project),
             'options' => $this->projects->issueOptions($project),
-            'can' => ['contribute' => $request->user()->can('contribute', $project)],
+            'can' => ['contribute' => $request->user()->can('contribute', $project), 'manage' => $request->user()->can('manage', $project)],
             ...$this->saved->forPage($request->user(), $project),
         ]);
     }
@@ -82,6 +87,24 @@ class BoardController extends Controller
             'url' => route('issues.move', $issue->key),
             'data' => [...$before, 'undo_of' => $this->undo->token($issue)],
         ]);
+    }
+
+    /** 10-R11: the person's own board view; viewers too. */
+    public function savePreferences(BoardPreferenceRequest $request, Project $project): RedirectResponse
+    {
+        Gate::authorize('view', $project);
+        $this->board->savePreferences($project, $request->user(), $request->validated());
+
+        return back();
+    }
+
+    /** 10-R10: project Admins, from the board's column menu. */
+    public function updateWipLimit(WipLimitRequest $request, Project $project, Column $column): RedirectResponse
+    {
+        Gate::authorize('manage', $project);
+        $this->board->setWipLimit($column, $request->user(), $request->validated('limit'));
+
+        return back();
     }
 
     public function storeColumn(ColumnRequest $request, Project $project): RedirectResponse

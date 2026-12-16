@@ -221,6 +221,9 @@ function isolationRouteCases(): array
         'DELETE {workspace}/projects/{project}/columns/{column}/statuses/{status}' => ['alpha/projects/{P}/columns/{COL}/statuses/{ST}', []],
         'PATCH {workspace}/projects/{project}/columns/{column}' => ['alpha/projects/{P}/columns/{COL}', ['name' => 'x']],
         'DELETE {workspace}/projects/{project}/columns/{column}' => ['alpha/projects/{P}/columns/{COL}', []],
+        // 10-R10, 10-R11: a column is found in the route's project only; preferences are the route project's.
+        'PUT {workspace}/projects/{project}/columns/{column}/wip-limit' => ['alpha/projects/{P}/columns/{COL}/wip-limit', ['limit' => 3]],
+        'PUT {workspace}/projects/{project}/board/preferences' => ['alpha/projects/{P}/board/preferences', ['swimlanes' => 'epic']],
         'POST {workspace}/projects/{project}/invitations' => ['alpha/projects/{P}/invitations', ['email' => 'x@example.com', 'role' => 'member']],
         'DELETE {workspace}/projects/{project}/invitations/{invitation}' => ['alpha/projects/{P}/invitations/{INV}', []],
         'GET {workspace}/projects/{project}/issues' => ['alpha/projects/{P}/issues', []],

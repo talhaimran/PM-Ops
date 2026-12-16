@@ -33,8 +33,11 @@ class BulkUpdateIssues extends Tool
         $cards = $updated->map(fn ($issue) => [
             ...(new IssueCardResource($issue))->resolve(),
             ...($issue->proposedShifts === null ? [] : ['proposed_shifts' => $issue->proposedShifts, 'warning' => LinkService::shiftWarning($issue, $issue->proposedShifts)]),
+            // 10-R10 (and mentions): what the writer should know; the change was saved.
+            ...($issue->warnings ? ['warnings' => $issue->warnings] : []),
         ])->all();
-        $warnings = $updated->filter(fn ($issue) => $issue->proposedShifts !== null)->map(fn ($issue) => LinkService::shiftWarning($issue, $issue->proposedShifts));
+        $warnings = $updated->filter(fn ($issue) => $issue->proposedShifts !== null)->map(fn ($issue) => LinkService::shiftWarning($issue, $issue->proposedShifts))
+            ->merge($updated->flatMap(fn ($issue) => collect($issue->warnings)->where('code', 'wip_limit')->pluck('message')));
         $summary = trim($summary.' '.$warnings->implode(' '));
         $held = $updated->pluck('heldApproval')->filter()->values();
 
