@@ -142,6 +142,8 @@ function isolationRouteCases(): array
         'POST api/v1/projects/{key}/sprints/{sprint}/complete' => ['api/v1/projects/{P}/sprints/{SN}/complete', ['confirm' => true, 'move_open_issues_to' => 'backlog']],
         'POST api/v1/projects/{key}/sprints/{sprint}/start' => ['api/v1/projects/{P}/sprints/{SN}/start', []],
         'GET api/v1/projects/{key}/summary' => ['api/v1/projects/{P}/summary', []],
+        // 10-R15: B's project and its version answer like missing ones.
+        'GET api/v1/projects/{key}/reports/{report}' => ['api/v1/projects/{P}/reports/burnup?version={VN}', []],
 
         // Web, as ann signed in, inside workspace A's URL prefix.
         'PATCH {workspace}/comments/{comment}' => ['alpha/comments/{C}', ['body' => 'x']],
@@ -395,6 +397,7 @@ function isolationToolCases(): array
     return [
         Tools\ListProjects::class => [],
         Tools\GetProject::class => ['project' => '{P}'],
+        Tools\GetReport::class => ['project' => '{P}', 'report' => 'burnup', 'version' => '{VN}'],
         Tools\CreateProject::class => ['key' => '{P}', 'name' => 'x', '_compare' => false],
         Tools\UpdateProject::class => ['project' => '{P}', 'name' => 'x'],
         Tools\DeleteProject::class => ['project' => '{P}', ...$confirm],

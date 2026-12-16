@@ -10,6 +10,7 @@ use App\Models\AiProvider;
 use App\Models\GithubConnection;
 use App\Models\Issue;
 use App\Models\Project;
+use App\Models\Sprint;
 use App\Models\User;
 use App\Models\Webhook;
 use App\Models\Workspace;
@@ -22,9 +23,11 @@ use App\Services\CurrentWorkspace;
 use App\Services\InvitationService;
 use App\Services\IssueService;
 use App\Services\ProjectService;
+use App\Services\SprintService;
 use App\Services\TwoFactorService;
 use App\Services\WebhookService;
 use App\Services\WorkspaceService;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\DatabaseTruncation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
@@ -480,4 +483,41 @@ function exportZip($response): array
     unset($files['export.json']);
 
     return ['json' => $json, 'files' => $files];
+}
+
+/**
+ * 10-R5 report fixture (hand-computed in BurndownTest and SprintReportTest): sprint S1 in $project, ending 2026-12-05.
+ * Before the start (1 Dec 09:00) WEB-1 3 pts, WEB-2 5, WEB-3 2 join; started 1 Dec 10:00; WEB-2 re-estimated to 8 on
+ * 2 Dec 12:00; WEB-1 Done 3 Dec 09:00; WEB-4 (1 pt) added 3 Dec 15:00; WEB-3 removed 4 Dec 08:00; WEB-2 Done as Won't do
+ * 4 Dec 12:00; completed 5 Dec 18:00 (WEB-4, open, moved to the backlog). Leaves the clock at 6 Dec 09:00.
+ */
+function reportSprintFixture(Project $project, User $by): Sprint
+{
+    $at = fn (string $time) => test()->travelTo(CarbonImmutable::parse($time, 'UTC'));
+    $issues = app(IssueService::class);
+    $edit = fn (int $n, array $data) => $issues->update($issues->resolve($by, "{$project->key}-{$n}"), $by, $data);
+    $sprints = app(SprintService::class);
+
+    $at('2026-12-01 09:00:00');
+    $sprint = $sprints->create($project, ['name' => 'S1', 'end_date' => '2026-12-05']);
+    foreach ([3, 5, 2] as $points) {
+        makeIssue($project, $by, ['sprint' => 'S1', 'story_points' => $points]);
+    }
+    $at('2026-12-01 10:00:00');
+    $sprints->start($sprint, ['end_date' => '2026-12-05'], $by);
+    $at('2026-12-02 12:00:00');
+    $edit(2, ['story_points' => 8]);
+    $at('2026-12-03 09:00:00');
+    $edit(1, ['status' => 'Done']);
+    $at('2026-12-03 15:00:00');
+    makeIssue($project, $by, ['sprint' => 'S1', 'story_points' => 1]);
+    $at('2026-12-04 08:00:00');
+    $edit(3, ['sprint' => null]);
+    $at('2026-12-04 12:00:00');
+    $edit(2, ['status' => 'Done', 'resolution' => 'wont_do']);
+    $at('2026-12-05 18:00:00');
+    $sprints->complete($sprint->refresh(), $by, 'backlog');
+    $at('2026-12-06 09:00:00');
+
+    return $sprint->refresh();
 }
