@@ -207,6 +207,7 @@ class LinkService
     }
 
     /**
+     * $issueIds must already be filtered to issues the viewer can see: this method takes no viewer and checks nothing.
      * 10-R12: the precedes links whose both ends are in $issueIds, as [source id, target id] in link order. The caller passes
      * only issues the viewer sees (never deleted ones), so a link to anything else is never returned or hinted.
      *

@@ -22,7 +22,7 @@ beforeEach(function () {
 });
 
 test('at the root cap a deleted Initiative is not counted, and a cut Initiative never leaves its Epic as a root', function () {
-    $limit = TimelineService::ROOT_LIMIT;
+    $limit = config('pm.timeline_roots');
     for ($n = 1; $n <= $limit; $n++) {
         makeIssue($this->web, $this->ann, ['title' => "Init {$n}", 'type' => 'initiative', 'due_date' => '2026-12-31']);
     }

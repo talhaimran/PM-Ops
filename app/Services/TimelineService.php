@@ -15,11 +15,6 @@ use App\Models\User;
  */
 class TimelineService
 {
-    // shortcut: at most 200 roots and 500 expanded children, `truncated` says when it cut; page them if a project has more.
-    public const ROOT_LIMIT = 200;
-
-    public const CHILD_LIMIT = 500;
-
     public function __construct(private IssueTreeService $tree, private LinkService $links) {}
 
     /**
@@ -28,26 +23,29 @@ class TimelineService
      */
     public function timeline(Project $project, User $viewer, array $params = []): array
     {
+        // shortcut: at most pm.timeline_roots roots and pm.timeline_children expanded children, `truncated` says when it cut; page them if a project has more.
+        [$rootLimit, $childLimit] = [(int) config('pm.timeline_roots'), (int) config('pm.timeline_children')];
         $levels = IssueType::where('workspace_id', $project->workspace_id)->where('level', '>=', 1)->pluck('level', 'id');
+        // An Epic under one of this project's Initiatives is that Initiative's child, not a root, so the cap counts real roots only.
+        $initiatives = Issue::where('project_id', $project->id)->whereIn('issue_type_id', $levels->filter(fn ($l) => $l >= 2)->keys())->select('id');
         $roots = Issue::visibleTo($viewer)->where('project_id', $project->id)->whereIn('issue_type_id', $levels->keys())
+            ->where(fn ($q) => $q->whereNull('parent_id')->orWhereNotIn('parent_id', $initiatives))
             ->with(['project', 'issueType'])
             ->orderByRaw('(select level from issue_types where issue_types.id = issues.issue_type_id) desc')->orderBy('rank')->orderBy('id')
-            ->limit(self::ROOT_LIMIT + 1)->get();
-        $truncated = $roots->count() > self::ROOT_LIMIT;
-        $roots = $roots->take(self::ROOT_LIMIT);
-        // An Epic under one of this project's visible Initiatives is that Initiative's child, not a root.
-        $initiatives = $roots->filter(fn (Issue $i) => $i->issueType->level >= 2)->pluck('id')->flip();
-        $roots = $roots->reject(fn (Issue $i) => $i->parent_id && $initiatives->has($i->parent_id))->values();
+            ->limit($rootLimit + 1)->get();
+        $truncated = $roots->count() > $rootLimit;
+        $roots = $roots->take($rootLimit);
 
         // Expand level by level: only keys already on the timeline open, so a hidden or foreign key adds nothing.
         $expand = collect($params['expand'] ?? [])->map(fn ($k) => strtoupper((string) $k))->flip();
         $children = collect();
         $count = 0;
         for ($frontier = $roots; ($open = $frontier->filter(fn (Issue $i) => $expand->has($i->key)))->isNotEmpty(); $frontier = $next) {
-            $room = self::CHILD_LIMIT - $count;
-            $next = $room > 0 ? $this->tree->childrenOf($open->pluck('id')->all(), $viewer, $room + 1)->load('issueType') : collect();
-            $truncated = $truncated || $room <= 0 || $next->count() > $room;
-            $next = $next->take(max($room, 0));
+            // One row past the room tells whether a visible child was left out (even with no room left at all).
+            $room = max($childLimit - $count, 0);
+            $next = $this->tree->childrenOf($open->pluck('id')->all(), $viewer, $room + 1)->load('issueType');
+            $truncated = $truncated || $next->count() > $room;
+            $next = $next->take($room);
             $count += $next->count();
             foreach ($next->groupBy('parent_id') as $parentId => $group) {
                 $children[$parentId] = $group;

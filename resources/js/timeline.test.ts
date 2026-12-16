@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { dragDates, nextUnit, range, spoken, ticks, unitStart, widthOf, xOf } from './timeline.ts';
+import { dragDates, dragGuard, nextUnit, range, spoken, ticks, unitStart, widthOf, xOf } from './timeline.ts';
 
 test('date to x at each zoom, a bar covering its due day', () => {
     assert.equal(xOf('2026-12-16', '2026-12-14', 'weeks'), 56);
@@ -47,4 +47,25 @@ test('a drag snaps to whole days; a resize never crosses the other end', () => {
 test('bars are spoken as dates', () => {
     assert.equal(spoken('2026-11-03', '2026-12-12'), '3 Nov to 12 Dec');
     assert.equal(spoken('2026-12-12', '2026-12-12'), '12 Dec');
+});
+
+test('a click ends a drag once; a later click, Enter, or a press on a bar that can\'t move opens the drawer', () => {
+    const g = dragGuard();
+    g.press();
+    g.move(2);
+    assert.equal(g.moved(), false);
+    assert.equal(g.click(), false);
+
+    g.press();
+    g.move(40);
+    assert.equal(g.moved(), true);
+    assert.equal(g.click(), true);
+    // Enter on any bar after the drag.
+    assert.equal(g.click(), false);
+
+    g.press();
+    g.move(40);
+    // A press on another project's bar (not draggable) still starts clean.
+    g.press();
+    assert.equal(g.click(), false);
 });

@@ -69,3 +69,22 @@ export const spoken = (start: string, due: string) => {
     const day = (iso: string) => `${+iso.slice(8, 10)} ${MONTHS[+iso.slice(5, 7) - 1]}`;
     return start === due ? day(due) : `${day(start)} to ${day(due)}`;
 };
+
+/**
+ * Tells a bar's click from the end of a drag. Every press starts clean, and a click swallows the drag at most once, so
+ * after a drag a click on any bar (or Enter) still opens the drawer.
+ */
+export function dragGuard() {
+    let moved = false;
+    return {
+        press: () => void (moved = false),
+        move: (dx: number) => void (Math.abs(dx) > 3 && (moved = true)),
+        moved: () => moved,
+        /** true when this click ends a drag (and should do nothing). */
+        click: () => {
+            const swallow = moved;
+            moved = false;
+            return swallow;
+        },
+    };
+}

@@ -7,12 +7,12 @@ import { ProjectHeader } from '@/Components/ProjectNav';
 import WarningConfirm from '@/Components/WarningConfirm';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { peek } from '@/issueUrl';
-import { DAY_PX, DragMode, dragDates, range, spoken, ticks, widthOf, xOf, Zoom, ZOOMS } from '@/timeline';
+import { DAY_PX, DragMode, dragDates, dragGuard, range, spoken, ticks, widthOf, xOf, Zoom, ZOOMS } from '@/timeline';
 import { Issue, PageProps, Project } from '@/types';
 import { useLiveReload, useProjectChannel } from '@/useLiveReload';
 import { Head, router, usePage } from '@inertiajs/react';
 import { CalendarRange, ChevronDown, ChevronRight } from 'lucide-react';
-import { PointerEvent, useRef, useState } from 'react';
+import { PointerEvent, useState } from 'react';
 
 interface Row {
     key: string;
@@ -58,7 +58,7 @@ export default function Timeline({ project, timeline, expand, can }: { project: 
     const [zoom, setZoom] = useState<Zoom>('months');
     const [drag, setDrag] = useState<Drag | null>(null);
     const [ownDates, setOwnDates] = useState<{ row: Row; start: string; due: string } | null>(null);
-    const moved = useRef(false);
+    const [guard] = useState(dragGuard);
     useLiveReload(useProjectChannel(project.id), ['timeline', 'peek'], { paused: () => drag !== null || ownDates !== null });
 
     const { rows, unscheduled } = timeline;
@@ -80,16 +80,17 @@ export default function Timeline({ project, timeline, expand, can }: { project: 
         router.patch(route('issues.update', r.key), { version: r.version, start_date: dates.start, due_date: dates.due }, { preserveScroll: true, preserveState: true });
 
     const down = (e: PointerEvent<HTMLElement>, row: Row, mode: DragMode) => {
+        // Every press starts clean, so an earlier drag never swallows a click (or Enter) that opens the drawer.
+        guard.press();
         if (!editable(row) || e.button !== 0) return;
         e.stopPropagation();
         e.currentTarget.setPointerCapture(e.pointerId);
-        moved.current = false;
         setDrag({ row, mode, x: e.clientX, dx: 0 });
     };
     const move = (e: PointerEvent) => {
         if (!drag) return;
         const dx = e.clientX - drag.x;
-        if (Math.abs(dx) > 3) moved.current = true;
+        guard.move(dx);
         setDrag({ ...drag, dx });
     };
     const up = () => {
@@ -97,7 +98,7 @@ export default function Timeline({ project, timeline, expand, can }: { project: 
         const { row } = drag;
         const dates = datesOf(row);
         setDrag(null);
-        if (!moved.current || (dates.start === row.start && dates.due === row.due)) return;
+        if (!guard.moved() || (dates.start === row.start && dates.due === row.due)) return;
         // 10-R12: a bar spanning its children gets dates of its own only once the person says so.
         if (row.derived) setOwnDates({ row, ...dates });
         else save(row, dates);
@@ -202,7 +203,7 @@ export default function Timeline({ project, timeline, expand, can }: { project: 
                                                 <button
                                                     type="button"
                                                     aria-label={label(r, dates)}
-                                                    onClick={() => !moved.current && peek(r.key)}
+                                                    onClick={() => guard.click() || peek(r.key)}
                                                     onPointerDown={(e) => down(e, r, 'move')}
                                                     onPointerMove={move}
                                                     onPointerUp={up}

@@ -46,6 +46,10 @@ return [
     // At most this many sub-tasks, and separately this many links, are copied by one clone (spec 7.9).
     'clone_limit' => (int) env('PM_CLONE_LIMIT', 100),
 
+    // 10-R12: the timeline shows at most this many roots (Initiatives, then Epics) and expanded children; `truncated` says when it cut.
+    'timeline_roots' => (int) env('PM_TIMELINE_ROOTS', 200),
+    'timeline_children' => (int) env('PM_TIMELINE_CHILDREN', 500),
+
     // Spec 7.8 (6-R2): the disk attachments live on; never a public one. shortcut: only the local disk is tested, and video
     // seeking (Range) works on it only; add league/flysystem-aws-s3-v3 and a Range path when Cloud deploys on S3.
     'attachment_disk' => env('PM_ATTACHMENTS_DISK', 'attachments'),

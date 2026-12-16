@@ -89,3 +89,37 @@ test('someone outside the project gets nothing from the page, REST or MCP', func
     [, $token] = makeAgent($eve, AgentLevel::Read);
     asToken($token)->getJson('/api/v1/projects/WEB/timeline')->assertNotFound()->assertJsonMissingPath('data');
 });
+
+test('truncated counts real roots only: Epics under an Initiative and deleted issues never trip it, an extra root does', function () {
+    config(['pm.timeline_roots' => 2]);
+    foreach ([1, 3] as $init) {
+        makeIssue($this->web, $this->ann, ['title' => "Init {$init}", 'type' => 'initiative', 'due_date' => '2026-12-31']);
+        makeIssue($this->web, $this->ann, ['title' => "Epic of {$init}", 'type' => 'epic', 'parent' => "WEB-{$init}", 'due_date' => '2026-12-20']);
+    }
+    $gone = makeIssue($this->web, $this->ann, ['title' => 'Gone', 'type' => 'epic', 'due_date' => '2026-12-20']);
+    $this->issues->delete($gone, $this->ann);
+
+    $t = ($this->timeline)($this->bob, ['expand' => ['WEB-1', 'WEB-3']]);
+    expect(collect($t['rows'])->pluck('key')->all())->toBe(['WEB-1', 'WEB-2', 'WEB-3', 'WEB-4'])->and($t['truncated'])->toBeFalse();
+
+    makeIssue($this->web, $this->ann, ['title' => 'Standalone', 'type' => 'epic', 'due_date' => '2026-12-20']);
+    $t = ($this->timeline)($this->bob);
+    expect(collect($t['rows'])->pluck('key')->all())->toBe(['WEB-1', 'WEB-3'])->and($t['truncated'])->toBeTrue();
+});
+
+test('truncated at the child cap is true only when a visible child was left out', function () {
+    config(['pm.timeline_children' => 2]);
+    makeIssue($this->web, $this->ann, ['title' => 'Init', 'type' => 'initiative', 'due_date' => '2026-12-31']); // WEB-1
+    makeIssue($this->web, $this->ann, ['title' => 'Epic A', 'type' => 'epic', 'parent' => 'WEB-1', 'due_date' => '2026-12-20']); // WEB-2
+    makeIssue($this->web, $this->ann, ['title' => 'Epic B', 'type' => 'epic', 'parent' => 'WEB-1', 'due_date' => '2026-12-21']); // WEB-3
+    // Hidden from bob: it never counts toward his cap.
+    makeIssue($this->ops, $this->ann, ['title' => 'Ops epic', 'type' => 'epic', 'parent' => 'WEB-1', 'due_date' => '2026-12-22']);
+
+    // The room is used up, but WEB-2 has no children: nothing was left out.
+    $bob = ($this->timeline)($this->bob, ['expand' => ['WEB-1', 'WEB-2']]);
+    expect(collect($bob['rows'])->pluck('key')->all())->toBe(['WEB-1', 'WEB-2', 'WEB-3'])->and($bob['truncated'])->toBeFalse();
+    expect(($this->timeline)($this->ann, ['expand' => ['WEB-1']])['truncated'])->toBeTrue();
+
+    makeIssue($this->web, $this->ann, ['title' => 'Story', 'type' => 'story', 'parent' => 'WEB-2', 'due_date' => '2026-12-10']);
+    expect(($this->timeline)($this->bob, ['expand' => ['WEB-1', 'WEB-2']])['truncated'])->toBeTrue();
+});
