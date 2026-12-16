@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Enums\Resolution;
 use App\Models\EstimateHistory;
 use App\Models\Issue;
+use App\Models\IssueScopeEvent;
 use App\Models\IssueStatusHistory;
 use App\Models\Sprint;
 use App\Models\SprintScopeEvent;
@@ -12,7 +13,7 @@ use App\Models\Status;
 use App\Models\User;
 use Illuminate\Support\Collection;
 
-/** Spec 7.13: one row per real change of status, sprint or estimate, attributed like the activity log. Call inside the change's transaction. */
+/** Spec 7.13: one row per real change of status, sprint, estimate or scope (10-R19), attributed like the activity log. Call inside the change's transaction. */
 class HistoryRecorder
 {
     /**
@@ -59,6 +60,21 @@ class HistoryRecorder
                 SprintScopeEvent::create(['sprint_id' => $sprint->id, 'issue_id' => $issue->id, 'event' => $event, 'estimate' => $estimate['points'] ?? null,
                     'estimate_hours' => $estimate['hours'] ?? null, ...ActivityLogger::attribution($actor)]);
             }
+        }
+    }
+
+    /**
+     * 10-R19: $issue joined and/or left scopes: `version` (fix versions only) or `parent`, by id. One insert for all.
+     *
+     * @param  list<int>  $joined
+     * @param  list<int>  $left
+     */
+    public function scopeChanged(Issue $issue, string $scope, array $joined, array $left, ?User $by): void
+    {
+        $row = ['issue_id' => $issue->id, 'scope' => $scope, ...ActivityLogger::attribution($by), 'created_at' => now()];
+        $rows = [...array_map(fn ($id) => [...$row, 'scope_id' => (int) $id, 'event' => 'left'], $left), ...array_map(fn ($id) => [...$row, 'scope_id' => (int) $id, 'event' => 'joined'], $joined)];
+        if ($rows) {
+            IssueScopeEvent::insert($rows);
         }
     }
 

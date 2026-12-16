@@ -15,12 +15,14 @@ use App\Http\Resources\ActivityResource;
 use App\Http\Resources\ApprovalRequestResource;
 use App\Http\Resources\IssueResource;
 use App\Services\ActivityLogger;
+use App\Services\CurrentWorkspace;
 use App\Services\IssueService;
 use App\Services\IssueTreeService;
 use App\Services\LinkService;
 use App\Services\Pagination;
 use App\Services\ProjectService;
 use App\Services\WatcherService;
+use App\Support\HistoryWindow;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -206,16 +208,22 @@ class IssueController extends Controller
         return response()->json(['data' => $tree->tree($this->issues->resolve($request->user(), $key), $request->user())]);
     }
 
-    /** Activity log for an issue, newest first. `via` is web, api or mcp; `token_name` names the API token used. */
-    public function activity(Request $request, string $key): AnonymousResourceCollection
+    /**
+     * Activity log for an issue, newest first. `via` is web, api or mcp; `token_name` names the API token used.
+     * On a plan with limited history, older entries are left out and `meta.history_limited` is true.
+     */
+    public function activity(Request $request, string $key, CurrentWorkspace $current): AnonymousResourceCollection
     {
         $issue = $this->issues->resolve($request->user(), $key);
 
         [$perPage, $page] = Pagination::resolve($request->validate(['cursor' => ['nullable', 'string', 'max:100']])['cursor'] ?? null, $request->integer('per_page'), $request->integer('page'), 50);
 
-        $rows = $issue->activities()->visibleTo($request->user())->with(['user', 'agent.owner'])->latest('id')->paginate($perPage, page: $page);
+        $query = $issue->activities()->visibleTo($request->user());
+        $limited = HistoryWindow::clipActivity($query, $current->get());
+        $rows = $query->with(['user', 'agent.owner'])->latest('id')->paginate($perPage, page: $page);
         ActivityLogger::hideUnseenOriginals($rows->getCollection(), $request->user());
+        $collection = Pagination::collection(ActivityResource::class, $rows);
 
-        return Pagination::collection(ActivityResource::class, $rows);
+        return $collection->additional(['meta' => [...$collection->additional['meta'], 'history_limited' => $limited]]);
     }
 }

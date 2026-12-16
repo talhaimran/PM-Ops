@@ -88,7 +88,10 @@ class IssueService
                 'reporter_id' => $actor->id,
             ]);
             $issue->labels()->sync($labelIds ?? []);
-            $this->syncVersions($issue, $versionIds);
+            $this->syncVersions($issue, $versionIds, $actor);
+            if ($issue->parent_id) {
+                $this->history->scopeChanged($issue, 'parent', [$issue->parent_id], [], $actor);
+            }
             $issue->setRelation('project', $project);
             $this->activity->log($issue, $actor, 'created', match (true) {
                 (bool) $original => ['duplicate_of' => ['from' => null, 'to' => $original->key]],
@@ -297,7 +300,7 @@ class IssueService
             }
             $issue->loadMissing(self::DISPLAY);
             $before = $this->snapshot($issue);
-            [$fromStatus, $fromSprint] = [$issue->status, $issue->sprint];
+            [$fromStatus, $fromSprint, $fromParent] = [$issue->status, $issue->sprint, $issue->parent_id];
             $wasDone = $issue->status->isDone();
             [$attributes, $labelIds, $status, $versionIds] = $this->resolveInput($issue->project, $actor, $data, $issue, restoring: $action === 'undid');
             [$resolution, $original] = $this->resolution($issue->project, $issue, $status, $data, $actor);
@@ -319,7 +322,10 @@ class IssueService
             if ($labelIds !== null) {
                 $issue->labels()->sync($labelIds);
             }
-            $this->syncVersions($issue, $versionIds);
+            $this->syncVersions($issue, $versionIds, $actor);
+            if ($issue->parent_id !== $fromParent) {
+                $this->history->scopeChanged($issue, 'parent', array_filter([$issue->parent_id]), array_filter([$fromParent]), $actor);
+            }
             $issue->load(array_slice(self::DISPLAY, 1));
 
             $after = $this->snapshot($issue);
@@ -839,11 +845,18 @@ class IssueService
         };
     }
 
-    /** @param array<string, list<int>> $ids by relation, only for the lists the input carried */
-    private function syncVersions(Issue $issue, array $ids): void
+    /**
+     * 10-R19: a fix-version change (not affects) is a scope change, recorded from sync's own diff.
+     *
+     * @param  array<string, list<int>>  $ids  by relation, only for the lists the input carried
+     */
+    private function syncVersions(Issue $issue, array $ids, User $actor): void
     {
         foreach ($ids as $relation => $list) {
-            $issue->{$relation}()->sync($list);
+            $diff = $issue->{$relation}()->sync($list);
+            if ($relation === 'fixVersions') {
+                $this->history->scopeChanged($issue, 'version', $diff['attached'], $diff['detached'], $actor);
+            }
         }
     }
 

@@ -105,6 +105,8 @@ class SprintService
         $target = $this->resolveCompletionTarget($sprint, $moveTo);
 
         return DB::transaction(function () use ($sprint, $actor, $target) {
+            // 10-R5: taken before the moves, so their `left` rows are never before completed_at (the sprint report's "not completed").
+            $at = now();
             $open = $sprint->issues()->open()->get();
 
             foreach ($open as $issue) {
@@ -115,7 +117,7 @@ class SprintService
                 $this->activity->log($issue, $actor, 'updated', ['sprint' => ['from' => $sprint->name, 'to' => $target?->name]]);
             }
 
-            $sprint->update(['state' => SprintState::Completed, 'completed_at' => now(), 'active_project_id' => null]);
+            $sprint->update(['state' => SprintState::Completed, 'completed_at' => $at, 'active_project_id' => null]);
             $this->webhooks->emit($sprint->project, 'sprint.completed', ['sprint' => $sprint, 'changes' => ['state' => ['from' => SprintState::Active->value, 'to' => SprintState::Completed->value]]], $actor);
 
             return $open->count();

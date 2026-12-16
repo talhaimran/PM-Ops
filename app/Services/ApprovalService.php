@@ -14,6 +14,7 @@ use App\Models\Project;
 use App\Models\Status;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Support\HistoryWindow;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -218,8 +219,9 @@ class ApprovalService
      * by kind (approvals first) and id. Reading marks nothing read.
      * Only complete seconds are read (before this second), so an item can't land behind a cursor: it shows up at most ~1s late, never skipped.
      * A notification streams by updated_at, so a row a later change batched into is sent again with its new count and text.
+     * 10-R7: nothing before the history window; `history_limited` says the stream asked for (no cursor, or an older one) was cut.
      *
-     * @return array{updates: list<array>, next_cursor: ?string}
+     * @return array{updates: list<array>, next_cursor: ?string, history_limited: bool}
      */
     public function updatesFor(User $user, ?Agent $agent, ?string $cursor, int $perPage = 25, ?string $since = null): array
     {
@@ -227,11 +229,14 @@ class ApprovalService
         // Items at the cursor's own second: those of the same kind after its id, all of a later kind, none of an earlier one (approvals come first).
         $after = fn ($q, string $column, string $idColumn, string $tie) => $q->when($at, fn ($q) => $q->where(fn ($q) => $q->where($column, $cursor ? '>' : '>=', $at)
             ->when($cursor && $tie !== 'none', fn ($q) => $q->orWhere(fn ($q) => $q->where($column, $at)->when($tie === 'id', fn ($q) => $q->where($idColumn, '>', $id))))));
+        $workspace = $this->current->get();
+        $start = HistoryWindow::start($workspace);
+        $window = fn ($q, string $column) => $q->when($start, fn ($q) => $q->where($column, '>=', $start));
         $ended = collect([ApprovalStatus::Approved, ApprovalStatus::Rejected, ApprovalStatus::Expired, ApprovalStatus::Stale])->map->value->all();
 
         $approvals = ! $agent ? collect() : ApprovalRequest::where('agent_id', $agent->id)->whereIn('status', $ended)->where('updated_at', '<', now()->startOfSecond())
             ->whereIn('issue_id', Issue::withTrashed()->whereIn('project_id', $user->accessibleProjects()->select('projects.id'))->select('issues.id'))
-            ->tap(fn ($q) => $after($q, 'updated_at', 'id', $notified ? 'none' : 'id'))
+            ->tap(fn ($q) => $after($q, 'updated_at', 'id', $notified ? 'none' : 'id'))->tap(fn ($q) => $window($q, 'updated_at'))
             ->with(['issue' => fn ($q) => $q->withTrashed(), 'issue.project', 'decider:id,name'])
             ->orderBy('updated_at')->orderBy('id')->limit($perPage)->get()
             ->map(fn (ApprovalRequest $a) => ['rank' => 0, 'ts' => $a->updated_at->timestamp, 'id' => $a->id, 'item' => [
@@ -245,10 +250,9 @@ class ApprovalService
                 'at' => $a->updated_at->toIso8601String(),
             ]]);
 
-        $workspace = $this->current->get();
         $notes = InboxItem::visibleTo($user, $workspace->id)->whereNotIn('notifications.event', ['agent_summary', 'approval_request'])
             ->where('notifications.updated_at', '<', now()->startOfSecond())
-            ->tap(fn ($q) => $after($q, 'notifications.updated_at', 'notifications.id', $notified ? 'id' : 'all'))
+            ->tap(fn ($q) => $after($q, 'notifications.updated_at', 'notifications.id', $notified ? 'id' : 'all'))->tap(fn ($q) => $window($q, 'notifications.updated_at'))
             ->with(['issue.project', 'actor', 'agent.owner'])
             ->orderBy('notifications.updated_at')->orderBy('notifications.id')->limit($perPage)->get()
             ->map(fn (InboxItem $n) => ['rank' => 1, 'ts' => $n->updated_at->timestamp, 'id' => $n->id, 'item' => [
@@ -268,6 +272,7 @@ class ApprovalService
         return [
             'updates' => $rows->pluck('item')->all(),
             'next_cursor' => ! $last ? $cursor : rtrim(strtr(base64_encode($last['ts'].'.'.$last['id'].($last['rank'] ? '.n' : '')), '+/', '-_'), '='),
+            'history_limited' => $start !== null && ($at === null || $at->lt($start)),
         ];
     }
 
