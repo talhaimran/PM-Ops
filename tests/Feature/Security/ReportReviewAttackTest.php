@@ -63,7 +63,7 @@ test('Done, reopened, then Won\'t do: remaining again after the reopen and never
         ->and(collect($report('velocity')['rows'])->map(fn ($r) => [$r['committed'], $r['completed']])->all())->toEqual([[7, 2]]);
 });
 
-test('burnup approximate_before never comes from a hidden issue\'s scope event', function () {
+test('burnup approximate_before is the table\'s first scope event (about the deploy date), the same for everyone; it names no issue', function () {
     $ops = makeProject($this->ann, 'OPS');
     ($this->at)('2026-11-01 10:00:00');
     makeIssue($this->web, $this->ann, ['type' => 'initiative']);                     // WEB-1
@@ -77,8 +77,10 @@ test('burnup approximate_before never comes from a hidden issue\'s scope event',
     [, $anns] = makeAgent($this->ann, AgentLevel::Read);
     $url = 'api/v1/projects/WEB/reports/burnup?epic=WEB-1&measure=count';
 
+    $forBob = asToken($bobs)->getJson($url)->assertOk();
     expect(asToken($anns)->getJson($url)->json('data.meta.approximate_before'))->toBe('2026-11-01T10:00:00+00:00')
-        ->and(asToken($bobs)->getJson($url)->assertOk()->json('data.meta.approximate_before'))->toBe('2026-11-20T10:00:00+00:00');
+        ->and($forBob->json('data.meta.approximate_before'))->toBe('2026-11-01T10:00:00+00:00')
+        ->and($forBob->getContent())->not->toContain('OPS');
 });
 
 test('a version or a sprint of another project is not found, and the message lists only this project\'s', function () {

@@ -49,6 +49,9 @@ class ReportService
     /** Issues counted with no status history at all (10-R4: current status from creation; meta.approximate), by id. */
     private array $approximate = [];
 
+    /** last()'s position per list ("s12" status, "e12" estimate, "m…:12" membership): [index, last t asked]. */
+    private array $cursors = [];
+
     public function __construct(private FilterService $filters, private SprintService $sprints, private VersionService $versions, private IssueService $issues) {}
 
     /** @return list<string> 10-R6: the reports $project offers, in menu order */
@@ -69,7 +72,7 @@ class ReportService
         if (! in_array($report, $this->availableFor($project), true)) {
             throw ValidationException::withMessages(['report' => "{$project->key} has sprints turned off."]);
         }
-        $this->unestimated = $this->approximate = [];
+        $this->unestimated = $this->approximate = $this->cursors = [];
         $params['label'] ??= $params['labels'] ?? null;
         // Issue counts per status and per day read most naturally; the rest sum estimates.
         $measure = $params['measure'] ?? (in_array($report, ['cumulative_flow', 'cycle_time'], true) ? 'count' : 'estimate');
@@ -107,7 +110,8 @@ class ReportService
         $issues = $this->load($this->query($project, $viewer, $params)->whereIn('issues.id', SprintScopeEvent::where('sprint_id', $sprint->id)->select('issue_id')), $project);
         $ev = $this->byIssue($events, fn ($e) => [$this->ts($e->created_at), $e->event]);
         $end = $completed?->getTimestamp();
-        $inScope = fn (array $h, int $t) => $this->member($ev[$h['id']] ?? [], $t, $end);
+        $members = $this->withoutCompletionMoves($ev, $end);
+        $inScope = fn (array $h, int $t) => $this->member($members[$h['id']] ?? [], $t, "m{$h['id']}");
 
         if ($report === 'burndown') {
             return $this->burndown($sprint, $issues, $inScope, $from, $to, $limited, $measure);
@@ -128,7 +132,7 @@ class ReportService
             foreach ($issues as $h) {
                 foreach ($ev[$h['id']] ?? [] as [$ts, $e]) {
                     // The completion's own moves are "not completed", not removed.
-                    // shortcut: sprints completed before step 10 have no completed_at-first ordering, so their completion moves can show as removed; upgrade if old sprint reports matter
+                    // (withoutCompletionMoves has the shortcut for sprints completed before step 10.)
                     if ($e === $event && $ts > $started->getTimestamp() && $ts >= $from->getTimestamp() && $ts <= $to->getTimestamp() && ! ($e === 'left' && $ts === $end)) {
                         $rows[] = $this->issueRow($h, $group, $ts, $measure);
                     }
@@ -187,12 +191,13 @@ class ReportService
         $issues = $this->load($this->query($project, $viewer, $params)->whereIn('issues.id', SprintScopeEvent::whereIn('sprint_id', $ids)->select('issue_id')), $project);
         $rows = [];
         foreach ($kept as $sprint) {
-            $ev = $this->byIssue($events->where('sprint_id', $sprint->id), fn ($e) => [$this->ts($e->created_at), $e->event]);
             [$s, $c] = [max($sprint->started_at->getTimestamp(), $start?->getTimestamp() ?? 0), $sprint->completed_at->getTimestamp()];
+            $ev = $this->withoutCompletionMoves($this->byIssue($events->where('sprint_id', $sprint->id), fn ($e) => [$this->ts($e->created_at), $e->event]), $c);
+            $in = fn (array $h, int $t) => $this->member($ev[$h['id']] ?? [], $t, "m{$sprint->id}:{$h['id']}");
             $rows[] = [
                 'sprint' => $sprint->name, 'started_at' => $this->iso($s), 'completed_at' => $sprint->completed_at->toIso8601String(),
-                'committed' => $this->num($issues->sum(fn ($h) => $this->member($ev[$h['id']] ?? [], $s, $c) ? $this->value($h, $s, $measure) : 0)),
-                'completed' => $this->num($issues->sum(fn ($h) => $this->member($ev[$h['id']] ?? [], $c, $c) && $this->completed($h, $c) ? $this->value($h, $c, $measure) : 0)),
+                'committed' => $this->num($issues->sum(fn ($h) => $in($h, $s) ? $this->value($h, $s, $measure) : 0)),
+                'completed' => $this->num($issues->sum(fn ($h) => $in($h, $c) && $this->completed($h, $c) ? $this->value($h, $c, $measure) : 0)),
             ];
         }
         $series = fn (string $key, string $name) => $this->series($key, $name, array_map(fn ($r) => ['x' => $r['sprint'], 'y' => $r[$key]], $rows));
@@ -229,7 +234,8 @@ class ReportService
         $today = (clone $query)->tap($members)->pluck('issues.id')->flip();
         $issues = $this->load($query, $project);
         $ev = $this->byIssue($events, fn ($e) => [$this->ts($e->created_at), $e->event]);
-        $first = $issues->map(fn ($h) => $ev[$h['id']][0][0] ?? null)->filter()->min();
+        // 10-R19: scope history starts with the table's first row (about the deploy date; it names no issue).
+        $first = IssueScopeEvent::orderBy('id')->value('created_at');
 
         $member = function (array $h, int $t) use ($ev, $today) {
             if ($t < $h['created']) {
@@ -240,7 +246,7 @@ class ReportService
                 return $events ? $events[0][1] === 'left' : isset($today[$h['id']]);
             }
 
-            return $this->member($events, $t);
+            return $this->member($events, $t, "m{$h['id']}");
         };
         $points = ['scope' => [], 'completed' => []];
         $rows = [];
@@ -253,8 +259,8 @@ class ReportService
             $points['completed'][] = ['x' => $row['at'], 'y' => $row['completed']];
             $rows[] = $row;
         }
-        // shortcut: no scope history before deploy, approximate baseline until then (10-D2); the earliest event of the issues shown.
-        $meta['approximate_before'] = $first ? CarbonImmutable::createFromTimestamp($first, 'UTC')->toIso8601String() : null;
+        // shortcut: no scope history before deploy, approximate baseline until then (10-D2).
+        $meta['approximate_before'] = $first ? CarbonImmutable::parse($first, 'UTC')->toIso8601String() : null;
 
         return [$from, $to, $limited, [$this->series('scope', 'Scope', $points['scope']), $this->series('completed', 'Completed', $points['completed'])], $rows, $meta];
     }
@@ -343,8 +349,8 @@ class ReportService
 
     /**
      * `from`/`to` (dates, whole UTC days) or the defaults, `to` never past now (or $max); `from` clipped by the window.
-     * Without $max (not a sprint) at most MAX_DAYS long, and `from` defaults to the 30 days up to `to`. An explicit `to`
-     * before the window is refused (M3); a sprint wholly before it is an empty, limited report.
+     * At most MAX_DAYS long: a sprint's range is cut there, any other is refused. With no default, `from` is the 30 days up
+     * to `to`. An explicit `to` before the window is refused (M3); a sprint wholly before it is an empty, limited report.
      *
      * @return array{0: CarbonImmutable, 1: CarbonImmutable, 2: bool}
      */
@@ -356,9 +362,12 @@ class ReportService
         if ($limited && isset($params['to']) && $to->lt($from)) {
             throw $this->beforeWindow($from);
         }
-        // One point per day for every issue: bound the work (a sprint bounds its own).
-        if (! $max && $to->getTimestamp() - $from->getTimestamp() > self::MAX_DAYS * 86400) {
-            throw ValidationException::withMessages(['from' => 'Pick a range of at most '.self::MAX_DAYS.' days.']);
+        // One point per day for every issue: bound the work. A sprint report shows its first MAX_DAYS from its (clipped) start.
+        if ($to->getTimestamp() - $from->getTimestamp() > self::MAX_DAYS * 86400) {
+            if (! $max) {
+                throw ValidationException::withMessages(['from' => 'Pick a range of at most '.self::MAX_DAYS.' days.']);
+            }
+            $to = $from->addDays(self::MAX_DAYS);
         }
 
         return [$from, $to->utc()->startOfSecond(), $limited];
@@ -424,15 +433,9 @@ class ReportService
 
             return [$h['issue']->status_id, $h['issue']->status->category->value, $h['issue']->resolution?->value];
         }
-        $found = $h['status'][0];
-        foreach ($h['status'] as $row) {
-            if ($row[0] > $t) {
-                break;
-            }
-            $found = $row;
-        }
 
-        return array_slice($found, 1);
+        // Before its first row: the first recorded status (10-R4).
+        return array_slice($this->last($h['status'], $t, "s{$h['id']}") ?? $h['status'][0], 1);
     }
 
     /** Spec 7.13: only resolution Done counts as completed. */
@@ -463,35 +466,47 @@ class ReportService
     /** The estimate at $t in the project's unit (1 when counting); an unestimated issue counts 0 and is noted. */
     private function value(array $h, int $t, string $measure): float
     {
-        $estimate = null;
-        foreach ($h['estimate'] as [$ts, $value]) {
-            if ($ts > $t) {
-                break;
-            }
-            $estimate = $value;
+        if ($measure === 'count') {
+            return 1;
         }
+        $estimate = $this->last($h['estimate'], $t, "e{$h['id']}")[1] ?? null;
         if ($estimate === null) {
             $this->unestimated[$h['id']] = true;
         }
 
-        return $measure === 'count' ? 1 : ($estimate ?? 0);
+        return $estimate ?? 0;
     }
 
-    /** In scope at $t when the last event at or before it is `joined`; a `left` at exactly $ignoreLeftAt (the completion's own move) doesn't count. */
-    private function member(array $events, int $t, ?int $ignoreLeftAt = null): bool
+    /** In scope at $t when the last event at or before it is `joined`. */
+    private function member(array $events, int $t, string $key): bool
     {
-        $in = false;
-        foreach ($events as [$ts, $event]) {
-            if ($ts > $t) {
-                break;
-            }
-            if ($event === 'left' && $ts === $ignoreLeftAt) {
-                continue;
-            }
-            $in = $event === 'joined';
-        }
+        return ($this->last($events, $t, $key)[1] ?? null) === 'joined';
+    }
 
-        return $in;
+    /** The scope lists without the `left` rows a completion at $end wrote: those issues were still in the sprint when it ended. */
+    private function withoutCompletionMoves(array $ev, ?int $end): array
+    {
+        // shortcut: sprints completed before step 10 have no completed_at-first ordering, so their completion moves can show as removed; upgrade if old sprint reports matter
+        return $end === null ? $ev : array_map(fn ($rows) => array_values(array_filter($rows, fn ($r) => ! ($r[1] === 'left' && $r[0] === $end))), $ev);
+    }
+
+    /**
+     * The last of $rows (sorted by time) at or before $t, or null. The cursor under $key remembers where the previous lookup
+     * ended, so a sweep forward in time walks each list once: a report costs O(days + rows) per issue, not days × rows.
+     */
+    private function last(array $rows, int $t, string $key): ?array
+    {
+        [$i, $previous] = $this->cursors[$key] ?? [-1, PHP_INT_MIN];
+        if ($t < $previous) {
+            $i = -1;
+        }
+        $n = count($rows);
+        while ($i + 1 < $n && $rows[$i + 1][0] <= $t) {
+            $i++;
+        }
+        $this->cursors[$key] = [$i, $t];
+
+        return $i >= 0 ? $rows[$i] : null;
     }
 
     private function issueRow(array $h, string $group, int $t, string $measure): array

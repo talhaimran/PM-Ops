@@ -100,6 +100,18 @@ test('Free: a sprint older than the window starts at the window and says so; one
     expect($r['series'][0]['points'])->toBe([])->and($r['rows'])->toBe([])->and($r['meta']['history_limited'])->toBeTrue();
 });
 
+test('a sprint report covers at most 731 days from its start', function () {
+    $this->travelTo('2024-01-01 10:00:00');
+    $long = app(SprintService::class)->create($this->web, ['name' => 'Long']);
+    makeIssue($this->web, $this->ann, ['sprint' => 'Long', 'story_points' => 2]);
+    app(SprintService::class)->start($long, [], $this->ann);
+    $this->travelTo('2026-12-10 10:00:00');
+
+    $r = ($this->report)(['sprint' => 'Long']);
+    expect($r['from'])->toBe('2024-01-01T10:00:00+00:00')->and($r['to'])->toBe('2026-01-01T10:00:00+00:00')
+        ->and(count($r['rows']))->toBe(733)->and(collect($r['rows'])->pluck('remaining')->unique()->all())->toEqual([2]);
+});
+
 test('sprints off: 422; unknown report: 404 listing the available ones; a sprint not started yet: 422', function () {
     $reports = app(ReportService::class);
     app(SprintService::class)->create($this->web, ['name' => 'S9']);

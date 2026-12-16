@@ -61,6 +61,15 @@ test('with no scope events at all, today\'s members are the scope from their cre
     expect(($this->ys)($r, 'scope'))->toEqual([9, 9, 9, 9, 9, 9])->and($r['meta']['approximate_before'])->toBeNull();
 });
 
+test('a version whose issues have no scope events still says scope before the table\'s first event is approximate', function () {
+    app(VersionService::class)->create($this->web, $this->ann, ['name' => '2.0']);
+    $five = makeIssue($this->web, $this->ann, ['story_points' => 4, 'fix_versions' => ['2.0']]);
+    IssueScopeEvent::where('issue_id', $five->id)->delete();
+
+    $r = ($this->report)(['version' => '2.0', 'from' => '2026-12-05', 'to' => '2026-12-06']);
+    expect($r['meta']['approximate_before'])->toBe('2026-11-01T10:00:00+00:00')->and(($this->ys)($r, 'scope'))->toEqual([0, 0, 4]);
+});
+
 test('the default range is the last 30 days', function () {
     $r = ($this->report)(['version' => '1.0']);
     expect($r['from'])->toBe('2026-11-07T00:00:00+00:00')->and($r['to'])->toBe('2026-12-06T10:00:00+00:00');

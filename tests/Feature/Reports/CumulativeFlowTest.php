@@ -48,6 +48,15 @@ test('per status per day, board order; deleted issues and epics are left out', f
     expect(($this->counts)(($this->report)(['measure' => 'estimate'])))->toMatchArray(['To Do' => [3, 0, 2, 2], 'Done' => [0, 0, 3, 3]]);
 });
 
+test('counting issues never flags them unestimated; summing estimates does', function () {
+    ($this->at)('2026-12-02 12:00:00');
+    makeIssue($this->web, $this->ann); // WEB-5, no estimate
+    ($this->at)('2026-12-05 10:00:00');
+
+    expect(($this->report)()['meta']['unestimated'])->toBe(0)
+        ->and(($this->report)(['measure' => 'estimate'])['meta']['unestimated'])->toBe(1);
+});
+
 test('a status no longer on the board comes after the board\'s, by name; an issue with no history is approximate', function () {
     $blocked = Status::create(['workspace_id' => $this->web->workspace_id, 'name' => 'Blocked', 'category' => StatusCategory::InProgress, 'color' => 'coral']);
     $four = $this->issues->resolve($this->ann, 'WEB-4');
