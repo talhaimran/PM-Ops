@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 #[Fillable(['project_id', 'name', 'position'])]
 class Column extends Model
@@ -30,5 +31,11 @@ class Column extends Model
     {
         return $this->belongsToMany(Issue::class, 'column_statuses', 'column_id', 'status_id', 'id', 'status_id')
             ->whereIn('issues.project_id', self::select('project_id')->whereColumn('columns.id', 'column_statuses.column_id'));
+    }
+
+    /** 10-R10: none means no limit. */
+    public function wipLimit(): HasOne
+    {
+        return $this->hasOne(ColumnWipLimit::class);
     }
 }
