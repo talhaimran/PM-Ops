@@ -1,6 +1,8 @@
 <?php
 
+use App\Enums\Entitlement;
 use App\Models\User;
+use App\Services\Entitlements;
 use App\Services\IssueService;
 use App\Services\ReportService;
 use Carbon\CarbonImmutable;
@@ -57,6 +59,18 @@ test('days per issue, average, median, 85th percentile and outliers; never-in-pr
             ['x' => '2026-12-04T00:00:00+00:00', 'y' => 2, 'key' => 'WEB-1'],
             ['x' => '2026-12-05T00:00:00+00:00', 'y' => 3.5, 'key' => 'WEB-2'],
             ['x' => '2026-12-08T12:00:00+00:00', 'y' => 7.5, 'key' => 'WEB-6'],
+        ]);
+});
+
+test('Free: an In Progress entry before the window counts from the window\'s start and says so (M1)', function () {
+    app(Entitlements::class)->set($this->web->workspace, Entitlement::HistoryDays, '11', 'override'); // window starts 2 Dec
+
+    $r = ($this->report)(['from' => '2026-12-03']);
+    expect($r['from'])->toBe('2026-12-03T00:00:00+00:00')->and($r['meta']['history_limited'])->toBeTrue()
+        ->and(collect($r['rows'])->map(fn ($r) => [$r['key'], $r['started_at'], $r['days']])->all())->toEqual([
+            ['WEB-1', '2026-12-02T00:00:00+00:00', 2],
+            ['WEB-2', '2026-12-02T00:00:00+00:00', 3],
+            ['WEB-6', '2026-12-02T00:00:00+00:00', 6.5],
         ]);
 });
 

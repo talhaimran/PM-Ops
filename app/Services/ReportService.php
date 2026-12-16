@@ -128,6 +128,7 @@ class ReportService
             foreach ($issues as $h) {
                 foreach ($ev[$h['id']] ?? [] as [$ts, $e]) {
                     // The completion's own moves are "not completed", not removed.
+                    // shortcut: sprints completed before step 10 have no completed_at-first ordering, so their completion moves can show as removed; upgrade if old sprint reports matter
                     if ($e === $event && $ts > $started->getTimestamp() && $ts >= $from->getTimestamp() && $ts <= $to->getTimestamp() && ! ($e === 'left' && $ts === $end)) {
                         $rows[] = $this->issueRow($h, $group, $ts, $measure);
                     }
@@ -143,7 +144,8 @@ class ReportService
 
     private function burndown(Sprint $sprint, Collection $issues, \Closure $inScope, CarbonImmutable $from, CarbonImmutable $to, bool $limited, string $measure): array
     {
-        $startTs = CarbonImmutable::parse($sprint->started_at)->getTimestamp();
+        // 10-R7: a window that cuts the sprint's start bases the ideal line on the scope at the window's start (M4).
+        $startTs = $limited ? $from->getTimestamp() : CarbonImmutable::parse($sprint->started_at)->getTimestamp();
         $scope = $issues->sum(fn ($h) => $inScope($h, $startTs) ? $this->value($h, $startTs, $measure) : 0);
         $idealEnd = $sprint->end_date ? CarbonImmutable::parse($sprint->end_date->format('Y-m-d'), 'UTC')->endOfDay()->startOfSecond() : $to;
         $span = max(1, $idealEnd->getTimestamp() - $startTs);
@@ -170,8 +172,12 @@ class ReportService
             ->when($from, fn ($q) => $q->where('completed_at', '>=', $from))
             ->orderByDesc('completed_at')->orderByDesc('id')->limit(self::VELOCITY_SPRINTS)->get()->reverse()->values();
         $start = HistoryWindow::start($workspace);
+        if ($start && isset($params['to']) && $to->lt($start)) {
+            throw $this->beforeWindow($start);
+        }
         $kept = $sprints->reject(fn (Sprint $s) => $start && $s->completed_at->lt($start))->values();
-        $limited = $kept->count() < $sprints->count();
+        // 10-R7: a kept sprint that started before the window is committed as of the window's start, and says so.
+        $limited = $kept->count() < $sprints->count() || $kept->contains(fn (Sprint $s) => $start && $s->started_at->lt($start));
         if ($start && (! $from || $from->lt($start))) {
             $from = $start;
         }
@@ -182,9 +188,9 @@ class ReportService
         $rows = [];
         foreach ($kept as $sprint) {
             $ev = $this->byIssue($events->where('sprint_id', $sprint->id), fn ($e) => [$this->ts($e->created_at), $e->event]);
-            [$s, $c] = [$sprint->started_at->getTimestamp(), $sprint->completed_at->getTimestamp()];
+            [$s, $c] = [max($sprint->started_at->getTimestamp(), $start?->getTimestamp() ?? 0), $sprint->completed_at->getTimestamp()];
             $rows[] = [
-                'sprint' => $sprint->name, 'started_at' => $sprint->started_at->toIso8601String(), 'completed_at' => $sprint->completed_at->toIso8601String(),
+                'sprint' => $sprint->name, 'started_at' => $this->iso($s), 'completed_at' => $sprint->completed_at->toIso8601String(),
                 'committed' => $this->num($issues->sum(fn ($h) => $this->member($ev[$h['id']] ?? [], $s, $c) ? $this->value($h, $s, $measure) : 0)),
                 'completed' => $this->num($issues->sum(fn ($h) => $this->member($ev[$h['id']] ?? [], $c, $c) && $this->completed($h, $c) ? $this->value($h, $c, $measure) : 0)),
             ];
@@ -214,7 +220,7 @@ class ReportService
         } else {
             throw ValidationException::withMessages(['version' => 'Name a version or an epic for the burnup.']);
         }
-        [$from, $to, $limited] = $this->range($params, CarbonImmutable::now('UTC')->startOfDay()->subDays(29), CarbonImmutable::now(), $workspace);
+        [$from, $to, $limited] = $this->range($params, null, CarbonImmutable::now(), $workspace);
 
         $events = IssueScopeEvent::where('scope', $scope)->where('scope_id', $id)->orderBy('created_at')->orderBy('id')->toBase()->get(['issue_id', 'event', 'created_at']);
         // An Initiative's children may sit in other projects (9-R7): any project the viewer can see.
@@ -256,7 +262,7 @@ class ReportService
     /** 10-R5: board issues per status at the end of each UTC day; statuses in board column order, then the others by name. */
     private function cumulativeFlow(Project $project, User $viewer, array $params, string $measure, Workspace $workspace): array
     {
-        [$from, $to, $limited] = $this->range($params, CarbonImmutable::now('UTC')->startOfDay()->subDays(29), CarbonImmutable::now(), $workspace);
+        [$from, $to, $limited] = $this->range($params, null, CarbonImmutable::now(), $workspace);
         $issues = $this->load($this->query($project, $viewer, $params)->onBoard(), $project);
         $days = [];
         for ($day = $from->startOfDay(); $day->lte($to); $day = $day->addDay()) {
@@ -287,8 +293,9 @@ class ReportService
     /** 10-R5: issues whose final completion falls in the range, from their first In Progress entry; the rest are skipped. */
     private function cycleTime(Project $project, User $viewer, array $params, Workspace $workspace): array
     {
-        [$from, $to, $limited] = $this->range($params, CarbonImmutable::now('UTC')->startOfDay()->subDays(29), CarbonImmutable::now(), $workspace);
+        [$from, $to, $limited] = $this->range($params, null, CarbonImmutable::now(), $workspace);
         $issues = $this->load($this->query($project, $viewer, $params)->onBoard(), $project);
+        $start = HistoryWindow::start($workspace)?->getTimestamp();
         $rows = $skipped = [];
         foreach ($issues as $h) {
             $done = $this->completedSince($h, $to->getTimestamp());
@@ -300,6 +307,10 @@ class ReportService
                 $skipped[] = $h['issue']->key;
 
                 continue;
+            }
+            // 10-R7: an In Progress entry before the window counts from the window's start, and says so.
+            if ($start && $started < $start) {
+                [$started, $limited] = [$start, true];
             }
             $rows[] = ['key' => $h['issue']->key, 'title' => $h['issue']->title, 'started_at' => $this->iso($started), 'completed_at' => $this->iso($done),
                 'days' => $this->num(round(($done - $started) / 86400, 1)), 'done_at' => $done];
@@ -332,21 +343,31 @@ class ReportService
 
     /**
      * `from`/`to` (dates, whole UTC days) or the defaults, `to` never past now (or $max); `from` clipped by the window.
-     * Without $max (not a sprint) at most MAX_DAYS long.
+     * Without $max (not a sprint) at most MAX_DAYS long, and `from` defaults to the 30 days up to `to`. An explicit `to`
+     * before the window is refused (M3); a sprint wholly before it is an empty, limited report.
      *
      * @return array{0: CarbonImmutable, 1: CarbonImmutable, 2: bool}
      */
-    private function range(array $params, CarbonImmutable $from, CarbonImmutable $to, Workspace $workspace, ?CarbonImmutable $max = null): array
+    private function range(array $params, ?CarbonImmutable $from, CarbonImmutable $to, Workspace $workspace, ?CarbonImmutable $max = null): array
     {
-        $from = isset($params['from']) ? CarbonImmutable::parse($params['from'], 'UTC')->startOfDay() : $from;
         $to = isset($params['to']) ? $this->to($params)->min($max ?? CarbonImmutable::now()) : $to;
+        $from = isset($params['from']) ? CarbonImmutable::parse($params['from'], 'UTC')->startOfDay() : ($from ?? $to->utc()->startOfDay()->subDays(29));
         [$from, $limited] = HistoryWindow::clip($workspace, $from->utc());
+        if ($limited && isset($params['to']) && $to->lt($from)) {
+            throw $this->beforeWindow($from);
+        }
         // One point per day for every issue: bound the work (a sprint bounds its own).
         if (! $max && $to->getTimestamp() - $from->getTimestamp() > self::MAX_DAYS * 86400) {
             throw ValidationException::withMessages(['from' => 'Pick a range of at most '.self::MAX_DAYS.' days.']);
         }
 
         return [$from, $to->utc()->startOfSecond(), $limited];
+    }
+
+    /** M3: the same 422 on REST and MCP when `to` asks only for hidden history. */
+    private function beforeWindow(CarbonImmutable $start): ValidationException
+    {
+        return ValidationException::withMessages(['to' => "History before {$start->toDateString()} is hidden on this plan. Pick a to date on or after it."]);
     }
 
     private function to(array $params): CarbonImmutable

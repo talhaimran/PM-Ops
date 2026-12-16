@@ -71,6 +71,19 @@ test('Free: a 2025 range is clipped to the window on REST and MCP and says histo
     expect($mcp['from'])->toBe('2026-09-13T00:00:00+00:00')->and($mcp['meta']['history_limited'])->toBeTrue();
 });
 
+test('M3: a `to` before the window is a 422 naming the earliest date, the same on REST and MCP; a `to` alone sets a 30-day range', function () {
+    [, $token] = makeAgent($this->ann, AgentLevel::Read);
+    asToken($token)->getJson('api/v1/projects/WEB/reports/cumulative_flow?to=2025-01-31')->assertOk()->assertJsonPath('data.from', '2025-01-02T00:00:00+00:00');
+
+    app(Entitlements::class)->set($this->ws, Entitlement::HistoryDays, '90', 'override');
+    $message = 'History before 2026-09-13 is hidden on this plan. Pick a to date on or after it.';
+    foreach (['cumulative_flow', 'velocity', 'burnup?epic=WEB-1&'] as $report) {
+        $query = str_contains($report, '?') ? $report.'to=2026-01-31' : $report.'?to=2026-01-31';
+        asToken($token)->getJson("api/v1/projects/WEB/reports/{$query}")->assertUnprocessable()->assertJsonPath('errors.to.0', $message);
+    }
+    expect(reportMcp($token, ['project' => 'WEB', 'report' => 'cycle_time', 'to' => '2026-01-31'])->json('result.content.0.text'))->toContain($message);
+});
+
 test('sprints off, an unknown report, bad dates and too long a range are refused with what to send', function () {
     [, $token] = makeAgent($this->ann, AgentLevel::Read);
     app(ProjectService::class)->updatePlanning($this->web, $this->ann, ['sprints_enabled' => false]);

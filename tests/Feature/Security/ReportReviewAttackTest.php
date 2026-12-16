@@ -142,4 +142,6 @@ test('Free: a velocity sprint that started before the window says history_limite
     $r = app(ReportService::class)->report($this->web->refresh(), $this->ann, 'velocity', []);
     // S1 is kept (completed in the window) but its "committed" is read at 1 Sep, before the window: the report must say so.
     expect(collect($r['rows'])->pluck('sprint')->all())->toBe(['S1'])->and($r['meta']['history_limited'])->toBeTrue();
-})->skip('Review finding M1 (task-2-review.md): velocity reads a pre-window sprint start and says history_limited false. Remove this skip with the fix.');
+    // Committed as of the window's start (S1's issue was in scope then).
+    expect($r['rows'][0])->toMatchArray(['started_at' => '2026-09-12T00:00:00+00:00', 'committed' => 3]);
+});

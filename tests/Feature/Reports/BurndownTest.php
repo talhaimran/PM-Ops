@@ -92,7 +92,8 @@ test('Free: a sprint older than the window starts at the window and says so; one
     $r = ($this->report)(['sprint' => 'S1']);
     expect($r['from'])->toBe('2026-12-04T00:00:00+00:00')->and($r['meta']['history_limited'])->toBeTrue()
         ->and(collect(($this->ys)($r))->pluck('y')->all())->toEqual([11, 9, 9])
-        ->and(($this->ys)($r, 'ideal')[0]['x'])->toBe('2026-12-04T00:00:00+00:00');
+        // M4: the ideal line starts from the scope at the window's start (WEB-1 done but in scope, WEB-2 8, WEB-3 2, WEB-4 1).
+        ->and(($this->ys)($r, 'ideal'))->toEqual([['x' => '2026-12-04T00:00:00+00:00', 'y' => 14], ['x' => '2026-12-05T23:59:59+00:00', 'y' => 0]]);
 
     $this->travelTo('2027-06-01 12:00:00');
     $r = ($this->report)(['sprint' => 'S1']);
