@@ -100,16 +100,28 @@ test('Free: a sprint older than the window starts at the window and says so; one
     expect($r['series'][0]['points'])->toBe([])->and($r['rows'])->toBe([])->and($r['meta']['history_limited'])->toBeTrue();
 });
 
-test('a sprint report covers at most 731 days from its start', function () {
+test('a sprint longer than 731 days shows its latest 731 days, end included, and says history_limited', function () {
+    $sprints = app(SprintService::class);
     $this->travelTo('2024-01-01 10:00:00');
-    $long = app(SprintService::class)->create($this->web, ['name' => 'Long']);
-    makeIssue($this->web, $this->ann, ['sprint' => 'Long', 'story_points' => 2]);
-    app(SprintService::class)->start($long, [], $this->ann);
+    $long = $sprints->create($this->web, ['name' => 'Long']);
+    makeIssue($this->web, $this->ann, ['sprint' => 'Long', 'story_points' => 2]); // WEB-5
+    makeIssue($this->web, $this->ann, ['sprint' => 'Long', 'story_points' => 3]); // WEB-6
+    $sprints->start($long, [], $this->ann);
+    $this->travelTo('2026-12-09 12:00:00');
+    $issues = app(IssueService::class);
+    $issues->update($issues->resolve($this->ann, 'WEB-5'), $this->ann, ['status' => 'Done']);
     $this->travelTo('2026-12-10 10:00:00');
+    $sprints->complete($long->refresh(), $this->ann, 'backlog');
+    $this->travelTo('2026-12-11 10:00:00');
 
     $r = ($this->report)(['sprint' => 'Long']);
-    expect($r['from'])->toBe('2024-01-01T10:00:00+00:00')->and($r['to'])->toBe('2026-01-01T10:00:00+00:00')
-        ->and(count($r['rows']))->toBe(733)->and(collect($r['rows'])->pluck('remaining')->unique()->all())->toEqual([2]);
+    expect($r['from'])->toBe('2024-12-09T10:00:00+00:00')->and($r['to'])->toBe('2026-12-10T10:00:00+00:00')
+        ->and($r['meta']['history_limited'])->toBeTrue()->and(count($r['rows']))->toBe(733)
+        ->and(array_slice(collect($r['rows'])->pluck('remaining')->all(), -3))->toEqual([5, 3, 3]);
+
+    $sprint = app(ReportService::class)->report($this->web->refresh(), $this->ann, 'sprint', ['sprint' => 'Long']);
+    expect(collect($sprint['rows'])->map(fn ($row) => [$row['group'], $row['key']])->all())->toEqual([['completed', 'WEB-5'], ['not_completed', 'WEB-6']])
+        ->and($sprint['meta']['history_limited'])->toBeTrue();
 });
 
 test('sprints off: 422; unknown report: 404 listing the available ones; a sprint not started yet: 422', function () {

@@ -4,6 +4,7 @@ use App\Enums\Entitlement;
 use App\Models\User;
 use App\Services\Entitlements;
 use App\Services\ReportService;
+use App\Services\SprintService;
 
 // 10-R5 sprint report, hand-computed from reportSprintFixture (tests/Pest.php).
 
@@ -28,6 +29,20 @@ test('completed, not completed (Won\'t do and moved out by the completion), adde
         ->and($r['rows'][0])->toMatchArray(['title' => 'Issue', 'at' => '2026-12-05T18:00:00+00:00'])
         ->and($r['rows'][3]['at'])->toBe('2026-12-03T15:00:00+00:00')
         ->and($r['meta'])->toMatchArray(['sprint' => 'S1', 'history_limited' => false]);
+});
+
+test('counting never flags unestimated issues; summing estimates does', function () {
+    $sprints = app(SprintService::class);
+    $s2 = $sprints->create($this->web, ['name' => 'S2']);
+    makeIssue($this->web, $this->ann, ['sprint' => 'S2', 'story_points' => 2]);
+    makeIssue($this->web, $this->ann, ['sprint' => 'S2']);
+    $this->travelTo('2026-12-07 10:00:00');
+    $sprints->start($s2, [], $this->ann);
+    $this->travelTo('2026-12-08 10:00:00');
+    $sprints->complete($s2->refresh(), $this->ann, 'backlog');
+
+    expect(($this->report)(['sprint' => 'S2', 'measure' => 'count'])['meta']['unestimated'])->toBe(0)
+        ->and(($this->report)(['sprint' => 'S2'])['meta']['unestimated'])->toBe(1);
 });
 
 test('measure count', function () {

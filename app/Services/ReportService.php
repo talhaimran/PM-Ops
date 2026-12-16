@@ -349,7 +349,7 @@ class ReportService
 
     /**
      * `from`/`to` (dates, whole UTC days) or the defaults, `to` never past now (or $max); `from` clipped by the window.
-     * At most MAX_DAYS long: a sprint's range is cut there, any other is refused. With no default, `from` is the 30 days up
+     * At most MAX_DAYS long: a sprint's range keeps its latest MAX_DAYS (limited), any other is refused. With no default, `from` is the 30 days up
      * to `to`. An explicit `to` before the window is refused (M3); a sprint wholly before it is an empty, limited report.
      *
      * @return array{0: CarbonImmutable, 1: CarbonImmutable, 2: bool}
@@ -362,12 +362,12 @@ class ReportService
         if ($limited && isset($params['to']) && $to->lt($from)) {
             throw $this->beforeWindow($from);
         }
-        // One point per day for every issue: bound the work. A sprint report shows its first MAX_DAYS from its (clipped) start.
+        // One point per day for every issue: bound the work. A longer sprint shows its latest MAX_DAYS (its end included) and says so.
         if ($to->getTimestamp() - $from->getTimestamp() > self::MAX_DAYS * 86400) {
             if (! $max) {
                 throw ValidationException::withMessages(['from' => 'Pick a range of at most '.self::MAX_DAYS.' days.']);
             }
-            $to = $from->addDays(self::MAX_DAYS);
+            [$from, $limited] = [$to->subDays(self::MAX_DAYS), true];
         }
 
         return [$from, $to->utc()->startOfSecond(), $limited];
@@ -512,7 +512,8 @@ class ReportService
     private function issueRow(array $h, string $group, int $t, string $measure): array
     {
         $value = $this->value($h, $t, $measure);
-        $estimate = $measure === 'count' ? $this->value($h, $t, 'estimate') : $value;
+        // The row's estimate column; counting doesn't flag it unestimated.
+        $estimate = $measure === 'count' ? ($this->last($h['estimate'], $t, "e{$h['id']}")[1] ?? 0) : $value;
 
         return ['group' => $group, 'key' => $h['issue']->key, 'title' => $h['issue']->title, 'estimate' => $this->num($estimate), 'at' => $this->iso($t), 'value' => $value, 'number' => $h['issue']->number];
     }
