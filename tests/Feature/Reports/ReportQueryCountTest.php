@@ -73,7 +73,7 @@ test('every report runs a fixed number of queries from 1 sprint of 2 issues to 2
     $large = $counts();
 
     expect($large->map(fn ($r) => $r[0])->all())->toBe($small->map(fn ($r) => $r[0])->all())
-        ->and($small->map(fn ($r) => $r[0])->min())->toBeGreaterThan(5)->and($small->map(fn ($r) => $r[0])->max())->toBeLessThan(15)
+        ->and($small->map(fn ($r) => $r[0])->min())->toBeGreaterThan(5)->and($small->map(fn ($r) => $r[0])->max())->toBeLessThan(16)
         ->and(collect($large['velocity'][1]['rows'])->pluck('committed')->all())->toBe(array_fill(0, 8, 400))
         ->and(collect($large['burnup'][1]['series'][0]['points'])->last()['y'])->toBe(7604)
         ->and(count($large['cycle_time'][1]['rows']))->toBe(3802);

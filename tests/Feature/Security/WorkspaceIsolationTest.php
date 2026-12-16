@@ -211,6 +211,10 @@ function isolationRouteCases(): array
         'POST {workspace}/projects/{project}/versions/{version}/release' => ['alpha/projects/{P}/versions/{V}/release', ['move_open_issues_to' => 'none', ...$confirm]],
         'POST {workspace}/projects/{project}/versions/{version}/notes/draft' => ['alpha/projects/{P}/versions/{V}/notes/draft', []],
         'POST {workspace}/projects/{project}/versions/{version}/notes' => ['alpha/projects/{P}/versions/{V}/notes', ['notes' => 'x']],
+        // 10-R6, 10-R16: reports read the route's project only.
+        'GET {workspace}/projects/{project}/reports' => ['alpha/projects/{P}/reports', []],
+        'GET {workspace}/projects/{project}/reports/{report?}' => ['alpha/projects/{P}/reports/cycle_time', []],
+        'GET {workspace}/projects/{project}/reports/{report}.csv' => ['alpha/projects/{P}/reports/cycle_time.csv', []],
         'GET {workspace}/projects/{project}/backlog' => ['alpha/projects/{P}/backlog', []],
         'POST {workspace}/projects/{project}/columns' => ['alpha/projects/{P}/columns', ['name' => 'x']],
         'POST {workspace}/projects/{project}/columns/{column}/statuses' => ['alpha/projects/{P}/columns/{COL}/statuses', ['status' => '{STN}']],

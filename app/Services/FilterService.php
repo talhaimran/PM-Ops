@@ -26,6 +26,7 @@ use App\Models\Status;
 use App\Models\User;
 use App\Models\Version;
 use Carbon\CarbonImmutable;
+use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -75,7 +76,7 @@ class FilterService
     {
         return collect(self::FIELDS)->mapWithKeys(fn (string $field) => [$field => $field === 'q'
             ? ['nullable', 'string', 'max:100']
-            : ['nullable', fn (string $attribute, mixed $value, \Closure $fail) => ($error = self::error($field, $value)) && $fail($error)],
+            : ['nullable', fn (string $attribute, mixed $value, Closure $fail) => ($error = self::error($field, $value)) && $fail($error)],
         ])->all();
     }
 
@@ -295,34 +296,37 @@ class FilterService
      * `projects` is for the lists that span projects. Each list holds at most OPTION_LIMIT values.
      * shortcut: agents come from activity on those projects (a scan of issue activity), cache or index it if that gets slow.
      */
-    public function options(User $viewer, ?Project $project = null): array
+    public function options(User $viewer, ?Project $project = null, ?array $only = null): array
     {
         $ids = $project ? [$project->id] : $viewer->accessibleProjects()->active()->select('projects.id');
         $limit = self::OPTION_LIMIT;
-        $agents = Agent::whereIn('id', Activity::whereIn('issue_id', Issue::whereIn('project_id', $ids)->select('id'))->whereNotNull('agent_id')->select('agent_id'))
-            ->with('owner:id,name')->orderBy('name')->limit($limit)->get();
+        $workspaceId = fn () => $project?->workspace_id ?? app(CurrentWorkspace::class)->id() ?? 0;
 
-        return [
-            'projects' => $project ? [] : Project::whereIn('id', $ids)->orderBy('key')->limit($limit)->pluck('key')->all(),
+        // Each list is computed only when asked for ($only names the keys; the reports page needs four of them).
+        $lists = [
+            'projects' => fn () => $project ? [] : Project::whereIn('id', $ids)->orderBy('key')->limit($limit)->pluck('key')->all(),
             // 9-R13: the workspace's type names, in level order.
-            'types' => IssueType::where('workspace_id', $project?->workspace_id ?? app(CurrentWorkspace::class)->id() ?? 0)->orderByDesc('level')->orderBy('id')->limit($limit)->pluck('name')->all(),
-            'priorities' => IssuePriority::values(),
-            'categories' => StatusCategory::values(),
-            'resolutions' => Resolution::values(),
-            'via' => self::VIA,
-            'statuses' => Status::whereIn('id', DB::table('column_statuses')->join('columns', 'columns.id', '=', 'column_statuses.column_id')
+            'types' => fn () => IssueType::where('workspace_id', $workspaceId())->orderByDesc('level')->orderBy('id')->limit($limit)->pluck('name')->all(),
+            'priorities' => fn () => IssuePriority::values(),
+            'categories' => fn () => StatusCategory::values(),
+            'resolutions' => fn () => Resolution::values(),
+            'via' => fn () => self::VIA,
+            'statuses' => fn () => Status::whereIn('id', DB::table('column_statuses')->join('columns', 'columns.id', '=', 'column_statuses.column_id')
                 ->whereIn('columns.project_id', $ids)->select('column_statuses.status_id'))->orderBy('name')->limit($limit)->pluck('name')->all(),
             // Archived versions stay out of the choices; their names still filter.
-            'versions' => Version::whereIn('project_id', $ids)->where('status', '!=', VersionStatus::Archived->value)->distinct()->orderBy('name')->limit($limit)->pluck('name')->all(),
+            'versions' => fn () => Version::whereIn('project_id', $ids)->where('status', '!=', VersionStatus::Archived->value)->distinct()->orderBy('name')->limit($limit)->pluck('name')->all(),
             // Only the bulk edit's Remove pickers offer these: an issue keeps an archived version until someone takes it off.
-            'archived_versions' => Version::whereIn('project_id', $ids)->where('status', VersionStatus::Archived->value)->distinct()->orderBy('name')->limit($limit)->pluck('name')->all(),
-            'labels' => Label::whereIn('project_id', $ids)->distinct()->orderBy('name')->limit($limit)->pluck('name')->all(),
-            'sprints' => Sprint::whereIn('project_id', $ids)->where('state', '!=', SprintState::Completed)->distinct()->orderBy('name')->limit($limit)->pluck('name')->all(),
-            'members' => User::whereIn('id', DB::table('project_user')->whereIn('project_id', $ids)->select('user_id'))->orderBy('name')->limit($limit)->get(['name', 'email'])
+            'archived_versions' => fn () => Version::whereIn('project_id', $ids)->where('status', VersionStatus::Archived->value)->distinct()->orderBy('name')->limit($limit)->pluck('name')->all(),
+            'labels' => fn () => Label::whereIn('project_id', $ids)->distinct()->orderBy('name')->limit($limit)->pluck('name')->all(),
+            'sprints' => fn () => Sprint::whereIn('project_id', $ids)->where('state', '!=', SprintState::Completed)->distinct()->orderBy('name')->limit($limit)->pluck('name')->all(),
+            'members' => fn () => User::whereIn('id', DB::table('project_user')->whereIn('project_id', $ids)->select('user_id'))->orderBy('name')->limit($limit)->get(['name', 'email'])
                 ->map(fn ($u) => ['name' => $u->name, 'email' => $u->email])->all(),
-            'groups' => Group::where('workspace_id', $project?->workspace_id ?? app(CurrentWorkspace::class)->id() ?? 0)->orderBy('name')->limit($limit)->pluck('name')->unique()->values()->all(),
-            'agents' => $agents->map(fn ($a) => ['value' => $a->name, 'label' => $a->name.' · '.explode(' ', $a->owner->name)[0].'’s agent'])->all(),
+            'groups' => fn () => Group::where('workspace_id', $workspaceId())->orderBy('name')->limit($limit)->pluck('name')->unique()->values()->all(),
+            'agents' => fn () => Agent::whereIn('id', Activity::whereIn('issue_id', Issue::whereIn('project_id', $ids)->select('id'))->whereNotNull('agent_id')->select('agent_id'))
+                ->with('owner:id,name')->orderBy('name')->limit($limit)->get()->map(fn ($a) => ['value' => $a->name, 'label' => $a->name.' · '.explode(' ', $a->owner->name)[0].'’s agent'])->all(),
         ];
+
+        return collect($lists)->only($only ?? array_keys($lists))->map(fn (Closure $list) => $list())->all();
     }
 
     /** List fields => the forms they take (for the 422 message), or their allowed values. */
@@ -377,7 +381,7 @@ class FilterService
     }
 
     /** {a?, b?} with only those keys, each empty or passing $valid. */
-    private static function bounds(mixed $value, array $keys, \Closure $valid): bool
+    private static function bounds(mixed $value, array $keys, Closure $valid): bool
     {
         return is_array($value) && ! array_diff_key($value, array_flip($keys))
             && collect($value)->every(fn ($v) => $v === null || $v === '' || $valid($v));

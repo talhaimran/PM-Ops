@@ -225,6 +225,30 @@ class ReportService
         } else {
             throw ValidationException::withMessages(['version' => 'Name a version or an epic for the burnup.']);
         }
+        $empty = null;
+        if ($scope === 'version') {
+            // The version's own span unless the caller names one: start date, else its first scope event, else creation; to its release date or now.
+            $day = fn ($d) => CarbonImmutable::parse($d instanceof \DateTimeInterface ? $d->format('Y-m-d') : substr((string) $d, 0, 10), 'UTC')->startOfDay();
+            $today = $day(now());
+            $end = isset($version->release_date) ? min($day($version->release_date), $today) : $today;
+            $first = IssueScopeEvent::where('scope', 'version')->where('scope_id', $id)->min('created_at');
+            $start = $day($version->start_date ?? $first ?? $version->created_at);
+            $start = $start->gt($end) ? $end : $start->max($end->subDays(self::MAX_DAYS - 1));
+            $window = HistoryWindow::start($workspace);
+            // A span wholly before the plan's window is an empty, limited report (as a sprint's is), never an error.
+            if (! isset($params['to']) && $window && $end->lt($window)) {
+                $empty = $window;
+            }
+            $params['from'] ??= $start->format('Y-m-d');
+            if (! isset($params['to']) && $version->release_date) {
+                $params['to'] = $end->format('Y-m-d');
+            }
+        }
+        if ($empty) {
+            $first = IssueScopeEvent::orderBy('id')->value('created_at');
+
+            return [$empty, $empty, true, [$this->series('scope', 'Scope', []), $this->series('completed', 'Completed', [])], [], [...$meta, 'approximate_before' => $first ? CarbonImmutable::parse($first, 'UTC')->toIso8601String() : null]];
+        }
         [$from, $to, $limited] = $this->range($params, null, CarbonImmutable::now(), $workspace);
 
         $events = IssueScopeEvent::where('scope', $scope)->where('scope_id', $id)->orderBy('created_at')->orderBy('id')->toBase()->get(['issue_id', 'event', 'created_at']);

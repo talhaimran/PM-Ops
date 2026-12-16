@@ -1,3 +1,6 @@
+import ChartTable from '@/Components/Charts/ChartTable';
+import { chartFor, Data } from '@/Components/Charts/ReportChart';
+import { summaryOf } from '@/Components/Charts/shared';
 import EmptyState from '@/Components/EmptyState';
 import InputError from '@/Components/InputError';
 import IssueDrawer from '@/Components/IssueDrawer';
@@ -12,8 +15,8 @@ import SecondaryButton from '@/Components/SecondaryButton';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { EstimateUnit, Issue, Project } from '@/types';
 import { unitLabel } from '@/rollup';
-import { Head, useForm } from '@inertiajs/react';
-import { Inbox, Sparkles } from 'lucide-react';
+import { Head, Link, useForm } from '@inertiajs/react';
+import { BarChart3, Inbox, Sparkles, Table2 } from 'lucide-react';
 import { FormEvent, ReactNode, useState } from 'react';
 import { Progress, VersionItem } from './Versions';
 
@@ -125,7 +128,36 @@ function ReleaseNotes({ project, version, notes, can }: { project: Project; vers
     );
 }
 
-export default function Release({ project, version, summary, issues, notes, can }: { project: Project; version: VersionItem; summary: Summary; issues: Paginated<Issue>; notes: Notes; can: Can }) {
+/** 10-R6: the version's burnup (the Reports page's numbers), with its table alternative. */
+function Burnup({ project, version, data }: { project: Project; version: VersionItem; data: Data }) {
+    const [table, setTable] = useState(false);
+    const unit = data.measure === 'count' ? 'issues' : data.unit;
+    return (
+        <section className="rounded-card bg-card p-4 shadow-xs" aria-labelledby="release-burnup">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h2 id="release-burnup" className="text-lg text-text">
+                    Burnup <span className="text-sm text-muted">{unit}</span>
+                </h2>
+                <div className="flex flex-wrap gap-2">
+                    <SecondaryButton onClick={() => setTable(!table)} aria-pressed={table} className="!h-control-h-sm">
+                        {table ? <BarChart3 className="h-4 w-4" aria-hidden="true" /> : <Table2 className="h-4 w-4" aria-hidden="true" />}
+                        {table ? 'Chart' : 'Table'}
+                    </SecondaryButton>
+                    <Link href={route('projects.reports.show', { project: project.key, report: 'burnup', version: version.name })} className="inline-flex h-control-h-sm items-center rounded-ctl border border-line-2 bg-card px-4 text-md text-text hover:bg-card-2">
+                        Full report
+                    </Link>
+                </div>
+            </div>
+            {table ? <ChartTable rows={data.rows} columns={[['at', 'At'], ['scope', 'Scope'], ['completed', 'Completed']]} /> : chartFor(data, (series) => summaryOf('Burnup', unit, series))}
+            <ul className="mt-3 space-y-1 text-sm text-muted">
+                {data.meta.history_limited && <li>Older history is hidden on the Free plan.</li>}
+                {data.meta.approximate_before && <li>Scope before {new Date(data.meta.approximate_before).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })} is approximate.</li>}
+            </ul>
+        </section>
+    );
+}
+
+export default function Release({ project, version, summary, burnup, issues, notes, can }: { project: Project; version: VersionItem; summary: Summary; burnup: Data; issues: Paginated<Issue>; notes: Notes; can: Can }) {
     const [releasing, setReleasing] = useState(false);
     const c = summary.categories;
     const total = c.todo + c.in_progress + c.done;
@@ -170,6 +202,7 @@ export default function Release({ project, version, summary, issues, notes, can 
                         ))}
                     </ul>
                 )}
+                <Burnup project={project} version={version} data={burnup} />
                 <ReleaseNotes project={project} version={version} notes={notes} can={can} />
                 {issues.data.length === 0 ? (
                     <EmptyState icon={Inbox} title="No issues have this fix version." hint="Add it from an issue or with bulk edit." />
