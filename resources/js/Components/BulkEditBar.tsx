@@ -245,10 +245,10 @@ export default function BulkEditBar({
                 </div>
             </Modal>
 
-            {/* 2-D4: issues moving into In Progress while blocked or before a predecessor resolves. */}
+            {/* 2-D4: issues moving into In Progress while blocked or before a predecessor resolves; 10-R10: columns going over their WIP limit. */}
             <WarningConfirm
                 open={confirming && !!preview}
-                title={`${issues(preview?.warned.length ?? 0)} not ready to start`}
+                title={`${issues(preview?.warned.length ?? 0)} with warnings`}
                 warnings={(preview?.warned ?? []).map((w) => ({ text: w.message }))}
                 confirmLabel="Apply anyway"
                 processing={busy}
