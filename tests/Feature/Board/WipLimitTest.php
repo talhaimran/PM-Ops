@@ -3,7 +3,9 @@
 use App\Enums\ProjectRole;
 use App\Mcp\Servers\PmServer;
 use App\Mcp\Tools\BulkUpdateIssues;
+use App\Mcp\Tools\CreateColumn;
 use App\Mcp\Tools\MoveIssue;
+use App\Mcp\Tools\UpdateColumn;
 use App\Mcp\Tools\UpdateIssue;
 use App\Models\ApprovalRequest;
 use App\Models\AuditLog;
@@ -239,4 +241,30 @@ test('M4: the Done-clearing cutoff is read once per board load and once per move
     apiAs($this->ann);
     $this->postJson('/api/v1/issues/WEB-3/move', ['status' => 'In Review'])->assertOk()->assertJsonPath('data.warnings.0.code', 'wip_limit');
     expect($cutoffs)->toBe(1);
+});
+
+test('ponytail: with no limits, a bulk move looks for limits once per project and a single move once', function () {
+    $ops = makeProject($this->ann, 'OPS');
+    foreach (range(1, 20) as $n) {
+        makeIssue($ops, $this->ann, $n % 2 ? [] : ['status' => 'In Progress']);
+    }
+    $lookups = 0;
+    DB::listen(function ($q) use (&$lookups) {
+        $lookups += (int) str_contains($q->sql, 'column_wip_limits');
+    });
+
+    $preview = app(BulkEditService::class)->preview($this->ann, ['keys' => array_map(fn ($n) => "OPS-{$n}", range(1, 20))], ['status' => 'In Review']);
+    expect($preview['warned'])->toBe([])->and($lookups)->toBe(1);
+
+    $lookups = 0;
+    app(IssueService::class)->update(app(IssueService::class)->resolve($this->ann, 'OPS-1'), $this->ann, ['status' => 'Done']);
+    expect($lookups)->toBe(1);
+});
+
+test('column create and update answers carry wip_limit (REST and MCP)', function () {
+    apiAsPerson($this->ann);
+    $this->postJson('/api/v1/projects/WEB/columns', ['name' => 'Blocked'])->assertCreated()->assertJsonPath('data.wip_limit', null);
+    $this->patchJson('/api/v1/projects/WEB/columns/In Review', ['name' => 'Review'])->assertOk()->assertJsonPath('data.wip_limit', 2);
+    PmServer::tool(UpdateColumn::class, ['project' => 'WEB', 'column' => 'Review', 'name' => 'In Review'])->assertOk()->assertSee('"wip_limit":2');
+    PmServer::tool(CreateColumn::class, ['project' => 'WEB', 'name' => 'QA'])->assertOk()->assertSee('"wip_limit":null');
 });

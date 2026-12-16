@@ -18,7 +18,7 @@ class ColumnResource extends JsonResource
             'statuses' => $this->whenLoaded('statuses', fn () => StatusResource::collection($this->statuses)->resolve()),
             'issue_count' => $this->whenCounted('issues'),
             // 10-R10: null when the column has none.
-            'wip_limit' => $this->whenLoaded('wipLimit', fn () => $this->wipLimit?->limit),
+            'wip_limit' => $this->resource->loadMissing('wipLimit')->wipLimit?->limit,
         ];
     }
 }

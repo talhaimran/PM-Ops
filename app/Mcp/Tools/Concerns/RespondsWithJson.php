@@ -31,6 +31,12 @@ trait RespondsWithJson
         );
     }
 
+    /** 10-R10: the WIP limit sentences on saved issues, for a tool's summary ("" when none). */
+    protected function wipWarnings(Issue ...$issues): string
+    {
+        return collect($issues)->flatMap(fn (Issue $issue) => collect($issue->warnings)->where('code', 'wip_limit')->pluck('message'))->implode(' ');
+    }
+
     /** Paginated list with a summary that tells the agent how to fetch more. */
     protected function paginated(string $noun, LengthAwarePaginator $page, string $resource, ?string $fields = null, array $extra = []): Response
     {

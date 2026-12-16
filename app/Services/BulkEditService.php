@@ -303,10 +303,15 @@ class BulkEditService
      */
     private function wipCheck(): \Closure
     {
-        $limits = $added = [];
+        $projects = $limits = $added = [];
 
-        return function (Issue $issue, Status $to) use (&$limits, &$added): ?string {
-            $wip = $limits["{$issue->project_id}:{$issue->status_id}:{$to->id}"] ??= $this->issues->wipLimit($issue, $to);
+        return function (Issue $issue, Status $to) use (&$projects, &$limits, &$added): ?string {
+            // One query per project with no limits; a null lookup is cached too (array_key_exists, not ??=).
+            if (! ($projects[$issue->project_id] ??= $this->issues->hasWipLimits($issue->project))) {
+                return null;
+            }
+            $key = "{$issue->project_id}:{$issue->status_id}:{$to->id}";
+            $wip = array_key_exists($key, $limits) ? $limits[$key] : $limits[$key] = $this->issues->wipLimit($issue, $to);
             if (! $wip) {
                 return null;
             }

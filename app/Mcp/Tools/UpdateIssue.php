@@ -36,9 +36,7 @@ class UpdateIssue extends Tool
 
         $resource = new IssueResource($issue);
 
-        $wip = collect($issue->warnings)->where('code', 'wip_limit')->implode('message', ' ');
-
-        return $this->result(trim(($issue->proposedShifts === null ? "Updated {$issue->key}." : "Updated {$issue->key}. ".$resource->resolve()['warning']).' '.$wip), $resource);
+        return $this->result(trim(($issue->proposedShifts === null ? "Updated {$issue->key}." : "Updated {$issue->key}. ".$resource->resolve()['warning']).' '.$this->wipWarnings($issue)), $resource);
     }
 
     public function schema(JsonSchema $schema): array

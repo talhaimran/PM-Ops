@@ -37,7 +37,7 @@ class BulkUpdateIssues extends Tool
             ...($issue->warnings ? ['warnings' => $issue->warnings] : []),
         ])->all();
         $warnings = $updated->filter(fn ($issue) => $issue->proposedShifts !== null)->map(fn ($issue) => LinkService::shiftWarning($issue, $issue->proposedShifts))
-            ->merge($updated->flatMap(fn ($issue) => collect($issue->warnings)->where('code', 'wip_limit')->pluck('message')));
+            ->push($this->wipWarnings(...$updated->all()))->filter();
         $summary = trim($summary.' '.$warnings->implode(' '));
         $held = $updated->pluck('heldApproval')->filter()->values();
 

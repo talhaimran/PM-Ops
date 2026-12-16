@@ -120,7 +120,7 @@ class ProjectController extends Controller
             // Per member: their direct role (null when only a group puts them here) and the groups that do.
             'access' => $this->access($project),
             // Each column's statuses carry their id (the column editor removes by id); the library is what can be added.
-            'columns' => $project->columns()->with('statuses')->withCount('issues')->get()->map(fn ($c) => [
+            'columns' => $project->columns()->with(['statuses', 'wipLimit'])->withCount('issues')->get()->map(fn ($c) => [
                 ...(new ColumnResource($c))->resolve(),
                 'statuses' => $c->statuses->map(fn ($s) => ['id' => $s->id, ...(new StatusResource($s))->resolve()])->all(),
             ])->all(),

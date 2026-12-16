@@ -13,6 +13,7 @@ use App\Exceptions\PlanLimitReached;
 use App\Models\Activity;
 use App\Models\Attachment;
 use App\Models\Column;
+use App\Models\ColumnWipLimit;
 use App\Models\DevLink;
 use App\Models\Group;
 use App\Models\Issue;
@@ -405,11 +406,14 @@ class IssueService
      * how many board issues (level 0/−1, live, not cleared by 10-R9) are in it besides $issue; else null. Inside a move it
      * is read under the project row lock the save takes (10-R18), so two moves into a full column run in turn.
      *
+     * shortcut: creating an issue straight into a full column doesn't warn (10-R10 checks moves only), add it if owners ask.
+     *
      * @return ?array{column: string, column_id: int, count: int, limit: int}
      */
     public function wipLimit(Issue $issue, Status $to): ?array
     {
-        if ($issue->issueType->level >= 1) {
+        // Cheap exits first: most moves are in projects without limits (one exists() query, BulkEditService caches it per project).
+        if ($issue->issueType->level >= 1 || $to->id === $issue->status_id || ! $this->hasWipLimits($issue->project)) {
             return null;
         }
         $columns = $issue->project->columns()->with(['statuses', 'wipLimit'])->get();
@@ -421,6 +425,12 @@ class IssueService
             ->whereKeyNot($issue->id)->tap(fn ($q) => BoardService::notCleared($q, BoardService::cutoff($issue->project)))->count();
 
         return ['column' => $target->name, 'column_id' => $target->id, 'count' => $count, 'limit' => $target->wipLimit->limit];
+    }
+
+    /** 10-R10: whether any column of $project has a WIP limit (one query). */
+    public function hasWipLimits(Project $project): bool
+    {
+        return ColumnWipLimit::whereIn('column_id', $project->columns()->select('id'))->exists();
     }
 
     /** 10-R10: the web confirm's sentence for $key going into a column already holding $wip['count'] issues. */

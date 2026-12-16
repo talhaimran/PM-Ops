@@ -33,7 +33,7 @@ class MoveIssue extends Tool
             return $this->held($issue);
         }
 
-        return $this->result(trim("Moved {$issue->key} to {$issue->status->name}. ".collect($issue->warnings)->where('code', 'wip_limit')->implode('message', ' ')), new IssueResource($issue));
+        return $this->result(trim("Moved {$issue->key} to {$issue->status->name}. ".$this->wipWarnings($issue)), new IssueResource($issue));
     }
 
     public function schema(JsonSchema $schema): array
