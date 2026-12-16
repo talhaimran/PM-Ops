@@ -144,6 +144,8 @@ function isolationRouteCases(): array
         'GET api/v1/projects/{key}/summary' => ['api/v1/projects/{P}/summary', []],
         // 10-R15: B's project and its version answer like missing ones.
         'GET api/v1/projects/{key}/reports/{report}' => ['api/v1/projects/{P}/reports/burnup?version={VN}', []],
+        // 10-R12: B's project, and B's issue as an expand key, answer like missing ones.
+        'GET api/v1/projects/{key}/timeline' => ['api/v1/projects/{P}/timeline?expand[]={I}', []],
 
         // Web, as ann signed in, inside workspace A's URL prefix.
         'PATCH {workspace}/comments/{comment}' => ['alpha/comments/{C}', ['body' => 'x']],
@@ -215,6 +217,7 @@ function isolationRouteCases(): array
         'GET {workspace}/projects/{project}/reports' => ['alpha/projects/{P}/reports', []],
         'GET {workspace}/projects/{project}/reports/{report?}' => ['alpha/projects/{P}/reports/cycle_time', []],
         'GET {workspace}/projects/{project}/reports/{report}.csv' => ['alpha/projects/{P}/reports/cycle_time.csv', []],
+        'GET {workspace}/projects/{project}/timeline' => ['alpha/projects/{P}/timeline?expand[]={I}', []],
         'GET {workspace}/projects/{project}/backlog' => ['alpha/projects/{P}/backlog', []],
         'POST {workspace}/projects/{project}/columns' => ['alpha/projects/{P}/columns', ['name' => 'x']],
         'POST {workspace}/projects/{project}/columns/{column}/statuses' => ['alpha/projects/{P}/columns/{COL}/statuses', ['status' => '{STN}']],
@@ -405,6 +408,7 @@ function isolationToolCases(): array
         Tools\ListProjects::class => [],
         Tools\GetProject::class => ['project' => '{P}'],
         Tools\GetReport::class => ['project' => '{P}', 'report' => 'burnup', 'version' => '{VN}'],
+        Tools\GetTimeline::class => ['project' => '{P}', 'expand' => ['{I}']],
         Tools\CreateProject::class => ['key' => '{P}', 'name' => 'x', '_compare' => false],
         Tools\UpdateProject::class => ['project' => '{P}', 'name' => 'x'],
         Tools\DeleteProject::class => ['project' => '{P}', ...$confirm],
