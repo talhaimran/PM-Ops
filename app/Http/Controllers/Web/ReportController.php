@@ -6,8 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Reports\ReportRequest;
 use App\Http\Resources\ProjectResource;
 use App\Models\Project;
+use App\Services\FilterService;
 use App\Services\ReportService;
 use App\Support\Csv;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -17,22 +19,21 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 /** Spec 7.13, 10-R6, 10-R16: the report pages and their CSV, thin over ReportService (the same numbers as REST and MCP). */
 class ReportController extends Controller
 {
-    public function __construct(private ReportService $reports) {}
+    public function __construct(private ReportService $reports, private FilterService $filters) {}
 
     public function show(ReportRequest $request, Project $project, ?string $report = null): Response
     {
         Gate::authorize('view', $project);
         $available = $this->reports->availableFor($project);
         $report ??= $available[0];
-        abort_unless(in_array($report, ReportService::REPORTS, true), 404);
+        // Unknown, or a sprint report with sprints off: not a page (REST keeps its 404/422 words).
+        abort_unless(in_array($report, $available, true), 404);
         try {
             $data = $this->reports->report($project, $request->user(), $report, $request->validated());
             $error = null;
         } catch (ValidationException $e) {
-            // No sprint yet, sprints off, no version named: an empty state with the service's words. A missing version or epic stays a 404.
-            if ($e->status === 404) {
-                throw $e;
-            }
+            // No sprint started yet, no version named: an empty state with the service's words. An unknown sprint, version or epic is a 404.
+            abort_if($e->status === 404, 404);
             [$data, $error] = [null, collect($e->errors())->flatten()->first()];
         }
 
@@ -43,6 +44,8 @@ class ReportController extends Controller
             'data' => $data,
             'error' => $error,
             'params' => $request->validated(),
+            // 10-R5: what the filter selects offer, for this project and viewer.
+            'filter_options' => Arr::only($this->filters->options($request->user(), $project), ['members', 'types', 'priorities', 'labels']),
             'sprints' => $project->sprints()->whereNotNull('started_at')->orderByDesc('id')->pluck('name'),
             'versions' => $project->versions()->where('status', '!=', 'archived')->orderBy('name')->pluck('name'),
         ]);
@@ -52,7 +55,13 @@ class ReportController extends Controller
     public function csv(ReportRequest $request, Project $project, string $report): StreamedResponse
     {
         Gate::authorize('view', $project);
-        $rows = $this->reports->report($project, $request->user(), $report, $request->validated())['rows'];
+        abort_unless(in_array($report, $this->reports->availableFor($project), true), 404);
+        try {
+            $rows = $this->reports->report($project, $request->user(), $report, $request->validated())['rows'];
+        } catch (ValidationException $e) {
+            abort_if($e->status === 404, 404);
+            throw $e;
+        }
 
         return response()->streamDownload(function () use ($rows) {
             $out = fopen('php://output', 'w');

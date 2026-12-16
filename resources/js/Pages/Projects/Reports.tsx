@@ -12,7 +12,15 @@ import { Head, Link, router } from '@inertiajs/react';
 import { BarChart3, Download, Image, Table2 } from 'lucide-react';
 import { useRef, useState } from 'react';
 
-type Params = { sprint?: string; version?: string; epic?: string; from?: string; to?: string; measure?: string };
+type Params = { sprint?: string; version?: string; epic?: string; from?: string; to?: string; measure?: string; assignee?: string; type?: string; priority?: string; labels?: string[] };
+type Options = { members: { name: string; email: string }[]; types: string[]; priorities: string[]; labels: string[] };
+
+/** The query string for a report's params; a list repeats its key (labels[]=a&labels[]=b). */
+export function queryOf(params: Params): string {
+    const q = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => (Array.isArray(v) ? v.forEach((x) => q.append(`${k}[]`, x)) : v && q.append(k, v)));
+    return q.toString();
+}
 
 const titles: Record<string, string> = { burndown: 'Burndown', sprint: 'Sprint report', velocity: 'Velocity', burnup: 'Burnup', cumulative_flow: 'Cumulative flow', cycle_time: 'Cycle time' };
 const humanize = (key: string) => key.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
@@ -27,6 +35,7 @@ export default function Reports({
     params,
     sprints,
     versions,
+    filter_options: options,
 }: {
     project: Project;
     report: string;
@@ -36,15 +45,16 @@ export default function Reports({
     params: Params;
     sprints: string[];
     versions: string[];
+    filter_options: Options;
 }) {
     const [table, setTable] = useState(false);
     const [note, setNote] = useState<string | null>(null);
     const chart = useRef<HTMLDivElement>(null);
     const apply = (patch: Params) => {
-        const next = Object.fromEntries(Object.entries({ ...params, ...patch }).filter(([, v]) => v));
+        const next = Object.fromEntries(Object.entries({ ...params, ...patch }).filter(([, v]) => (Array.isArray(v) ? v.length : v)));
         router.get(route('projects.reports.show', [project.key, report]), next, { preserveState: true, preserveScroll: true });
     };
-    const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v) as [string, string][]).toString();
+    const query = queryOf(params);
     const withSprint = report === 'burndown' || report === 'sprint';
     const unitName = data ? (data.measure === 'count' ? 'issues' : data.unit) : '';
     const empty =
@@ -101,18 +111,14 @@ export default function Reports({
                                 </select>
                             </label>
                         ))}
-                    {!withSprint && report !== 'velocity' && (
-                        <>
-                            <label className="text-sm text-muted">
-                                From
-                                <input type="date" className={`${selectClass} mt-1 block`} value={params.from ?? dateOnly(data?.from ?? null)} onChange={(e) => apply({ from: e.target.value })} />
-                            </label>
-                            <label className="text-sm text-muted">
-                                To
-                                <input type="date" className={`${selectClass} mt-1 block`} value={params.to ?? dateOnly(data?.to ?? null)} onChange={(e) => apply({ to: e.target.value })} />
-                            </label>
-                        </>
-                    )}
+                    <label className="text-sm text-muted">
+                        From
+                        <input type="date" className={`${selectClass} mt-1 block`} value={params.from ?? dateOnly(data?.from ?? null)} onChange={(e) => apply({ from: e.target.value })} />
+                    </label>
+                    <label className="text-sm text-muted">
+                        To
+                        <input type="date" className={`${selectClass} mt-1 block`} value={params.to ?? dateOnly(data?.to ?? null)} onChange={(e) => apply({ to: e.target.value })} />
+                    </label>
                     {report !== 'cycle_time' && (
                         <label className="text-sm text-muted">
                             Measure
@@ -122,6 +128,37 @@ export default function Reports({
                             </select>
                         </label>
                     )}
+                </div>
+
+                <div className="flex flex-wrap items-end gap-3" role="group" aria-label="Filters">
+                    {(
+                        [
+                            ['assignee', 'Assignee', options.members.map((m) => [m.email, m.name])],
+                            ['type', 'Type', options.types.map((t) => [t, t])],
+                            ['priority', 'Priority', options.priorities.map((p) => [p, p])],
+                        ] as const
+                    ).map(([key, label, choices]) => (
+                        <label key={key} className="text-sm text-muted">
+                            {label}
+                            <select className={`${selectClass} mt-1 block`} value={params[key] ?? ''} onChange={(e) => apply({ [key]: e.target.value })}>
+                                <option value="">Any</option>
+                                {choices.map(([value, text]) => (
+                                    <option key={value} value={value}>
+                                        {text}
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
+                    ))}
+                    <label className="text-sm text-muted">
+                        Label
+                        <select className={`${selectClass} mt-1 block`} value={params.labels?.[0] ?? ''} onChange={(e) => apply({ labels: e.target.value ? [e.target.value] : undefined })}>
+                            <option value="">Any</option>
+                            {options.labels.map((l) => (
+                                <option key={l}>{l}</option>
+                            ))}
+                        </select>
+                    </label>
                 </div>
 
                 {noData ? (

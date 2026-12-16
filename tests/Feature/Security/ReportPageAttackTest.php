@@ -63,8 +63,8 @@ test('sprints off: sprint report pages and CSVs give no data', function () {
     app(ProjectService::class)->updatePlanning($this->web, $this->ann, ['sprints_enabled' => false]);
 
     foreach (['burndown', 'sprint', 'velocity'] as $report) {
-        $this->actingAs($this->ann)->get(w("/projects/WEB/reports/{$report}?sprint=S1"))->assertOk()
-            ->assertInertia(fn (Assert $p) => $p->where('data', null)->where('error', 'WEB has sprints turned off.'));
+        // Fix round 1: a sprint report with sprints off is a 404 on the web.
+        $this->actingAs($this->ann)->get(w("/projects/WEB/reports/{$report}?sprint=S1"))->assertNotFound();
         $response = $this->actingAs($this->ann)->get(w("/projects/WEB/reports/{$report}.csv?sprint=S1"));
         expect($response->status())->toBeIn([302, 404, 422, 403]);
         if ($response->status() === 200) {

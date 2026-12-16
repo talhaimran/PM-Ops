@@ -13,6 +13,7 @@ use App\Http\Resources\IssueResource;
 use App\Http\Resources\ProjectResource;
 use App\Http\Resources\VersionResource;
 use App\Models\Issue;
+use App\Models\IssueScopeEvent;
 use App\Models\Project;
 use App\Models\Version;
 use App\Services\AiSettingsService;
@@ -21,6 +22,7 @@ use App\Services\ReleaseNotesService;
 use App\Services\RenderedText;
 use App\Services\ReportService;
 use App\Services\VersionService;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -78,7 +80,7 @@ class VersionController extends Controller
             'version' => (new VersionResource($this->versions->withCounts(Version::query())->findOrFail($version->id)))->resolve(),
             'summary' => $summary,
             // 10-R6: the release's burnup, the same report as the Reports page (visible issues, history window).
-            'burnup' => app(ReportService::class)->report($project, $user, 'burnup', ['version' => $version->name]),
+            'burnup' => app(ReportService::class)->report($project, $user, 'burnup', ['version' => $version->name, ...$this->burnupRange($version)]),
             'issues' => IssueResource::collection($issues)->response()->getData(true),
             // 8-D1: published notes as safe HTML (no raw HTML, no unsafe links); keys link only to issues this viewer can see.
             // No issue owns the notes, so no attachment:ID resolves (an unsaved Issue carries the project only).
@@ -88,6 +90,25 @@ class VersionController extends Controller
             ],
             'can' => ['contribute' => $contribute, 'draft_notes' => $contribute && app(AiSettingsService::class)->modeCEnabled($project)],
         ]);
+    }
+
+    /**
+     * The version's own span: its start date, else its first scope event, else its creation; to its release date, or today.
+     * Kept inside the report's longest range (the service clips the Free window).
+     *
+     * @return array{from: string, to: string}
+     */
+    private function burnupRange(Version $version): array
+    {
+        $day = fn ($d) => CarbonImmutable::parse($d, 'UTC')->startOfDay();
+        $today = $day(now());
+        $first = IssueScopeEvent::where('scope', 'version')->where('scope_id', $version->id)->min('created_at');
+        $to = $version->release_date ? $day($version->release_date) : $today;
+        $to = $to->gt($today) ? $today : $to;
+        $from = $day($version->start_date ?? $first ?? $version->created_at);
+        $from = $from->gt($to) ? $to : $from->max($to->subDays(ReportService::MAX_DAYS - 1));
+
+        return ['from' => $from->format('Y-m-d'), 'to' => $to->format('Y-m-d')];
     }
 
     public function update(UpdateVersionRequest $request, Project $project, Version $version): RedirectResponse

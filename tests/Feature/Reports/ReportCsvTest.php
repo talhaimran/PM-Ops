@@ -47,3 +47,14 @@ test('a Free workspace gets the clipped window, same as the page', function () {
 test('a sprint report with no sprint is refused, not an empty file', function () {
     $this->actingAs($this->ann)->get(w('/projects/WEB/reports/burndown.csv'))->assertStatus(302)->assertSessionHasErrors('sprint');
 });
+
+test('the CSV honours the filters, labels[] included', function () {
+    $this->web->labels()->create(['name' => 'ui', 'color' => '#6b7280']);
+    makeIssue($this->web, $this->ann, ['priority' => 'high', 'labels' => ['ui']]);
+    makeIssue($this->web, $this->ann, ['priority' => 'low']);
+    $day = now()->toDateString();
+    $last = fn (string $q) => collect(explode("\n", trim($this->actingAs($this->ann)->get(w("/projects/WEB/reports/cumulative_flow.csv?from={$day}&to={$day}&measure=count&{$q}"))->assertOk()->streamedContent())))->last();
+    $sum = fn (string $line) => array_sum(array_slice(str_getcsv($line, ',', '"', ''), 1));
+
+    expect($sum($last('x=1')))->toBe(2)->and($sum($last('labels[]=ui')))->toBe(1)->and($sum($last('priority=low')))->toBe(1);
+});

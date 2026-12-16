@@ -44,8 +44,7 @@ test('sprints off: only the Kanban reports are offered and a sprint report says 
 
     $this->actingAs($this->ann)->get(w('/projects/WEB/reports'))->assertOk()->assertInertia(fn (Assert $p) => $p
         ->where('available', ['burnup', 'cumulative_flow', 'cycle_time'])->where('report', 'burnup'));
-    $this->actingAs($this->ann)->get(w('/projects/WEB/reports/velocity'))->assertOk()
-        ->assertInertia(fn (Assert $p) => $p->where('data', null)->where('error', 'WEB has sprints turned off.'));
+    $this->actingAs($this->ann)->get(w('/projects/WEB/reports/velocity'))->assertNotFound();
 });
 
 test('an unknown report is a 404 and bad parameters are refused', function () {
@@ -68,4 +67,49 @@ test('the release page carries the version\'s burnup, the same numbers as the re
 
     $this->actingAs($this->ann)->get(w("/projects/WEB/versions/{$v->id}"))->assertOk()->assertInertia(fn (Assert $p) => $p
         ->where('burnup.report', 'burnup')->where('burnup.meta.version', '1.0')->where('burnup.rows', fn ($rows) => collect($rows)->last()['scope'] === 3));
+});
+
+test('unknown report, version, sprint and sprints-off sprint reports are 404 on the page and the CSV', function () {
+    reportSprintFixture($this->web, $this->ann);
+    foreach (['nope', 'nope.csv', 'burnup?version=9.9', 'burnup.csv?version=9.9', 'burndown?sprint=Nope', 'burndown.csv?sprint=Nope'] as $path) {
+        $this->actingAs($this->ann)->get(w("/projects/WEB/reports/{$path}"))->assertNotFound();
+    }
+    app(ProjectService::class)->updatePlanning($this->web, $this->ann, ['sprints_enabled' => false]);
+    foreach (['burndown', 'burndown.csv', 'velocity.csv'] as $path) {
+        $this->actingAs($this->ann)->get(w("/projects/WEB/reports/{$path}"))->assertNotFound();
+    }
+});
+
+test('the page offers filter options for this project and viewer, and a filter narrows the rows', function () {
+    $this->actingAs($this->ann)->get(w('/projects/WEB/reports/cumulative_flow'))->assertInertia(fn (Assert $p) => $p
+        ->where('filter_options.members.0.email', $this->ann->email)
+        ->has('filter_options.types')->has('filter_options.priorities')->has('filter_options.labels'));
+
+    $this->web->labels()->create(['name' => 'ui', 'color' => '#6b7280']);
+    makeIssue($this->web, $this->ann, ['title' => 'Hot', 'priority' => 'high', 'labels' => ['ui']]);
+    makeIssue($this->web, $this->ann, ['title' => 'Cold', 'priority' => 'low']);
+    $total = fn ($response) => collect($response->viewData('page')['props']['data']['rows'])->last();
+    $count = fn (array $row) => array_sum(array_filter($row, 'is_int'));
+    $day = now()->toDateString();
+    $q = "from={$day}&to={$day}&measure=count";
+
+    expect($count($total($this->actingAs($this->ann)->get(w("/projects/WEB/reports/cumulative_flow?{$q}")))))->toBe(2)
+        ->and($count($total($this->actingAs($this->ann)->get(w("/projects/WEB/reports/cumulative_flow?{$q}&priority=high")))))->toBe(1)
+        ->and($count($total($this->actingAs($this->ann)->get(w("/projects/WEB/reports/cumulative_flow?{$q}&labels[]=ui")))))->toBe(1);
+});
+
+test('the release page burnup spans the version itself: start date to release date', function () {
+    $this->travelTo('2026-06-01 10:00:00');
+    $v = app(VersionService::class)->create($this->web, $this->ann, ['name' => '0.5', 'start_date' => '2026-06-01', 'release_date' => '2026-06-20']);
+    makeIssue($this->web, $this->ann, ['story_points' => 2, 'fix_versions' => ['0.5']]);
+    $this->travelTo('2026-12-15 10:00:00');
+
+    $this->actingAs($this->ann)->get(w("/projects/WEB/versions/{$v->id}"))->assertInertia(fn (Assert $p) => $p
+        ->where('burnup.from', '2026-06-01T00:00:00+00:00')->where('burnup.to', '2026-06-20T23:59:59+00:00')
+        ->where('burnup.rows.0.scope', 0));
+
+    // No dates: from the first scope event; unreleased: to today.
+    $w = app(VersionService::class)->create($this->web, $this->ann, ['name' => '0.6']);
+    $this->actingAs($this->ann)->get(w("/projects/WEB/versions/{$w->id}"))->assertInertia(fn (Assert $p) => $p
+        ->where('burnup.from', fn ($f) => str_starts_with($f, '2026-12-15')));
 });
