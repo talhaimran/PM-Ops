@@ -24,7 +24,7 @@ class ListColumns extends Tool
     {
         $request->validate(['project' => 'required|string']);
         $project = $projects->resolve($request->user(), $request->get('project'));
-        $columns = $project->columns()->with('statuses')->withCount('issues')->get();
+        $columns = $project->columns()->with(['statuses', 'wipLimit'])->withCount('issues')->get();
 
         return $this->result("{$project->key} columns: ".$columns->pluck('name')->implode(', ').'.', ColumnResource::collection($columns)->resolve());
     }

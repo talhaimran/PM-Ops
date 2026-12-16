@@ -2,6 +2,11 @@
 export function detail(m: Record<string, unknown> | null): string | null {
     if (!m) return null;
     if (m.from && m.to) return `${m.from} → ${m.to}`;
+    // 10-R10: project.planning_changed for one column's WIP limit.
+    if (m.wip_limit) {
+        const w = m.wip_limit as { column: string; from: number | null; to: number | null };
+        return `${w.column} WIP limit: ${w.from ?? 'none'} → ${w.to ?? 'none'}`;
+    }
     if (typeof m.before === 'string' && typeof m.after === 'string') return `${m.before} → ${m.after}`;
     if (m.before && m.after) {
         const before = m.before as Record<string, unknown>;

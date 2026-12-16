@@ -1,5 +1,6 @@
 import DangerButton from '@/Components/DangerButton';
 import { selectClass } from '@/Components/IssueFormModal';
+import { moveQuestions } from '@/board';
 import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
@@ -12,7 +13,7 @@ import { PropsWithChildren, useState } from 'react';
 
 type Field = 'status' | 'assignee' | 'group' | 'priority' | 'labels_add' | 'labels_remove' | 'fix_versions_add' | 'fix_versions_remove' | 'affects_versions_add' | 'affects_versions_remove' | 'sprint' | 'estimate' | 'delete';
 type Skip = { key: string; reason: string };
-export type Preview = { items: { key: string; version: number }[]; skipped: Skip[]; unchanged: string[]; warned: { key: string; message: string }[] };
+export type Preview = { items: { key: string; version: number }[]; skipped: Skip[]; unchanged: string[]; warned: { key: string; code: 'confirm' | 'wip_limit'; message: string }[] };
 export type Bulk = { preview?: Preview; result?: { applied: string[]; skipped: Skip[]; unchanged: string[] } };
 
 const FIELDS: { value: Field; label: string; noun: string }[] = [
@@ -48,6 +49,14 @@ const title = (field: Field, n: number) => (field === 'delete' ? `Delete ${issue
  * for the batch. One field per edit. `children` adds actions (Search's "Ask agent"). Stays mounted so the result shows
  * (inline, so the Undo toast stays reachable) after the selection clears.
  */
+/** The confirm's title, by what the warnings are: 2-D4 (`confirm`), WIP limits (`wip_limit`) or both. */
+function confirmTitle(warned: Preview['warned']): string {
+    const n = new Set(warned.map((w) => w.key).filter(Boolean)).size;
+    if (warned.every((w) => w.code === 'wip_limit')) return 'Go over a WIP limit?';
+    if (!n) return 'Apply anyway?';
+    return warned.every((w) => w.code === 'confirm') ? `${issues(n)} not ready to start` : `${issues(n)} with warnings`;
+}
+
 export default function BulkEditBar({
     selected,
     all,
@@ -92,7 +101,7 @@ export default function BulkEditBar({
         return { [field]: value === '' ? null : value };
     };
 
-    const send = (url: string, data: Record<string, unknown>, done: (bulk: Bulk) => void) =>
+    const send = (url: string, data: Record<string, unknown>, done: (bulk: Bulk) => void, refused?: (errors: Record<string, string>) => boolean) =>
         router.post(url, data as never, {
             // The page reloads its list; this bar keeps its state (and the dialog stays open).
             preserveState: true,
@@ -100,7 +109,7 @@ export default function BulkEditBar({
             onStart: () => setBusy(true),
             onFinish: () => setBusy(false),
             onSuccess: (page) => done(((page.props.flash as { bulk?: Bulk } | undefined)?.bulk ?? {}) as Bulk),
-            onError: (errors) => setError(Object.values(errors)[0] ?? 'Something went wrong. Try again.'),
+            onError: (errors) => refused?.(errors) || setError(Object.values(errors)[0] ?? 'Something went wrong. Try again.'),
         });
 
     const runPreview = () => {
@@ -124,6 +133,13 @@ export default function BulkEditBar({
             });
             setPreview(null);
             onClear();
+        }, (errors) => {
+            // A warning that appeared after the preview (2-D4 `confirm`, 10-R10 `wip_limit`): ask with it, then apply with confirm.
+            const questions = moveQuestions(errors);
+            if (!questions.length) return false;
+            setPreview({ ...preview, warned: questions.map((message) => ({ key: '', code: errors.wip_limit === message ? 'wip_limit' : 'confirm', message })) });
+            setConfirming(true);
+            return true;
         });
     };
 
@@ -245,10 +261,10 @@ export default function BulkEditBar({
                 </div>
             </Modal>
 
-            {/* 2-D4: issues moving into In Progress while blocked or before a predecessor resolves. */}
+            {/* 2-D4: issues moving into In Progress while blocked or before a predecessor resolves; 10-R10: columns going over their WIP limit. */}
             <WarningConfirm
                 open={confirming && !!preview}
-                title={`${issues(preview?.warned.length ?? 0)} not ready to start`}
+                title={confirmTitle(preview?.warned ?? [])}
                 warnings={(preview?.warned ?? []).map((w) => ({ text: w.message }))}
                 confirmLabel="Apply anyway"
                 processing={busy}

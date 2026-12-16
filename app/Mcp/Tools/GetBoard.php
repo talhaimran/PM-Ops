@@ -20,7 +20,7 @@ use Laravel\Mcp\Server\Tool;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('get_board')]
-#[Description('Show a project board: columns in order with issue cards sorted by rank (epics and initiatives hidden), optionally filtered with a JSON filter (or the flat params).')]
+#[Description('Show a project board: columns in order with issue cards sorted by rank (epics and initiatives hidden), optionally filtered with a JSON filter (or the flat params). Columns carry wip_limit, wip_count, estimate_total (in the project\'s unit), issue_count and cleared (Done issues left off the board; they stay in search_issues).')]
 #[IsReadOnly]
 class GetBoard extends Tool
 {

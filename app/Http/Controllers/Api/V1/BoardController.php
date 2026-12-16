@@ -23,6 +23,11 @@ class BoardController extends Controller
      *
      * Filters: `assignee` (email or "unassigned"), `type`, `priority`, `label` (name), `q` (title text or key),
      * `blocked` (true/false), `blocked_by` (an issue key). Cards carry `blocked`.
+     *
+     * Each column has `wip_limit` (null: none) and `wip_count` (its board issues, unfiltered), `estimate_total` (in the
+     * project's `estimate_unit`) and `issue_count` over its cards, and `cleared`: Done issues resolved before the latest
+     * completed sprint ended (sprints on) or more than `done_clear_days` ago (sprints off) are left off the board and
+     * counted here; search, lists and reports still have them.
      */
     public function show(BoardFilterRequest $request, string $key): BoardResource
     {
@@ -41,6 +46,7 @@ class BoardController extends Controller
      * and the issue stays where it is until a person approves. `reason` (optional, max 200) says why.
      * A blocked issue (or one whose predecessor isn't resolved) entering an In Progress-category status is a 422 with
      * `errors.confirm`; resend with `confirm: true` to move it anyway.
+     * A column over its WIP limit still takes the issue: the answer carries `warnings: [{"code": "wip_limit", "message": …}]`.
      */
     public function move(MoveIssueRequest $request, string $key): IssueResource|JsonResponse
     {

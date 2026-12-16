@@ -59,7 +59,7 @@ test('Review Focus 1: mixed issues preview, apply with confirm, then a batch Und
             'OPS-1' => 'OPS has no status "Review".',
             'DOC-1' => "You can't edit DOC-1.",
         ])
-        ->and($preview['warned'])->toEqual([['key' => 'WEB-4', 'message' => "WEB-4 is blocked by WEB-5 (To Do), which isn't resolved."]]);
+        ->and($preview['warned'])->toEqual([['key' => 'WEB-4', 'code' => 'confirm', 'message' => "WEB-4 is blocked by WEB-5 (To Do), which isn't resolved."]]);
 
     // Edited after the preview.
     app(IssueService::class)->update(($this->issue)('WEB-1'), $this->bob, ['title' => 'Edited by Bob']);

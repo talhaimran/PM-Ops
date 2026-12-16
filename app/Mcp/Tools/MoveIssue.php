@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tool;
 
 #[Name('move_issue')]
-#[Description('Move an issue to a status and/or a position in its board column. Moving to a Done-category status waits for a person\'s approval; give a reason.')]
+#[Description('Move an issue to a status and/or a position in its board column. Moving to a Done-category status waits for a person\'s approval; give a reason. A column over its WIP limit still takes the issue; the answer carries `warnings` with code `wip_limit`.')]
 class MoveIssue extends Tool
 {
     use RespondsWithJson;
@@ -33,7 +33,7 @@ class MoveIssue extends Tool
             return $this->held($issue);
         }
 
-        return $this->result("Moved {$issue->key} to {$issue->status->name}.", new IssueResource($issue));
+        return $this->result(trim("Moved {$issue->key} to {$issue->status->name}. ".$this->wipWarnings($issue)), new IssueResource($issue));
     }
 
     public function schema(JsonSchema $schema): array

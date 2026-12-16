@@ -22,7 +22,7 @@ class ColumnController extends Controller
     {
         $project = $this->projects->resolve($request->user(), $key);
 
-        return ColumnResource::collection($project->columns()->with('statuses')->withCount('issues')->get());
+        return ColumnResource::collection($project->columns()->with(['statuses', 'wipLimit'])->withCount('issues')->get());
     }
 
     /**

@@ -60,6 +60,7 @@ class BulkEditService
 
         $out = ['items' => [], 'skipped' => [], 'unchanged' => [], 'warned' => []];
         $check = $this->checker($user, $changes);
+        $wip = $this->wipCheck();
         foreach ($query->with(['project', 'status', 'labels', 'fixVersions', 'affectsVersions', 'assignee', 'group', 'sprint'])->get() as $issue) {
             [$reason, $status] = $check($issue);
             if ($reason) {
@@ -73,8 +74,12 @@ class BulkEditService
                 continue;
             }
             $out['items'][] = ['key' => $issue->key, 'version' => $issue->version];
-            if ($status && $warnings = $this->links->warnings($issue, $status, $user)) {
-                $out['warned'][] = ['key' => $issue->key, 'message' => implode(' ', $warnings)];
+            // One entry per kind, coded as the apply's refusal is keyed: `confirm` (2-D4), `wip_limit` (10-R10).
+            if ($status && $links = $this->links->warnings($issue, $status, $user)) {
+                $out['warned'][] = ['key' => $issue->key, 'code' => 'confirm', 'message' => implode(' ', $links)];
+            }
+            if ($status && $question = $wip($issue, $status)) {
+                $out['warned'][] = ['key' => $issue->key, 'code' => 'wip_limit', 'message' => $question];
             }
         }
 
@@ -105,10 +110,15 @@ class BulkEditService
         if (! $confirm && isset($changes['status'])) {
             // Only issues still at their previewed version: a stale one is skipped below, not named.
             $versions = collect($items)->mapWithKeys(fn ($i) => [strtoupper($i['key']) => (int) $i['version']]);
-            $warned = $found->filter(fn (Issue $issue, string $key) => $issue->version === $versions[$key])
-                ->map(fn (Issue $issue) => ($c = $check($issue)) && ! $c[0] && $c[1] ? $this->links->warnings($issue, $c[1], $user) : [])->flatten();
-            if ($warned->isNotEmpty()) {
-                throw ValidationException::withMessages(['confirm' => $warned->implode(' ')]);
+            $wip = $this->wipCheck();
+            $targets = $found->filter(fn (Issue $issue, string $key) => $issue->version === $versions[$key])
+                ->map(fn (Issue $issue) => [$issue, ($c = $check($issue)) && ! $c[0] ? $c[1] : null])->filter(fn ($t) => $t[1]);
+            $refusal = array_filter([
+                'confirm' => $targets->flatMap(fn ($t) => $this->links->warnings($t[0], $t[1], $user))->implode(' '),
+                'wip_limit' => $targets->map(fn ($t) => $wip($t[0], $t[1]))->filter()->implode(' '),
+            ]);
+            if ($refusal) {
+                throw ValidationException::withMessages($refusal);
             }
         }
 
@@ -285,6 +295,31 @@ class BulkEditService
 
             return null;
         });
+    }
+
+    /**
+     * 10-R10: fn (Issue, Status) => the WIP question for that issue, or null. Counts the batch's earlier moves into the same
+     * column, so each issue that would go over is named. Read without a lock: apply's own moves check again under it.
+     */
+    private function wipCheck(): \Closure
+    {
+        $projects = $limits = $added = [];
+
+        return function (Issue $issue, Status $to) use (&$projects, &$limits, &$added): ?string {
+            // One query per project with no limits; a null lookup is cached too (array_key_exists, not ??=).
+            if (! ($projects[$issue->project_id] ??= $this->issues->hasWipLimits($issue->project))) {
+                return null;
+            }
+            $key = "{$issue->project_id}:{$issue->status_id}:{$to->id}";
+            $wip = array_key_exists($key, $limits) ? $limits[$key] : $limits[$key] = $this->issues->wipLimit($issue, $to);
+            if (! $wip) {
+                return null;
+            }
+            $wip['count'] += $added[$wip['column_id']] ?? 0;
+            $added[$wip['column_id']] = ($added[$wip['column_id']] ?? 0) + 1;
+
+            return $wip['count'] >= $wip['limit'] ? IssueService::wipQuestion($wip, $issue->key) : null;
+        };
     }
 
     /** Run one issue's change; a refusal becomes its skip reason ($stale for a version conflict). */

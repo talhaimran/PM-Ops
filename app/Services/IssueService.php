@@ -13,6 +13,7 @@ use App\Exceptions\PlanLimitReached;
 use App\Models\Activity;
 use App\Models\Attachment;
 use App\Models\Column;
+use App\Models\ColumnWipLimit;
 use App\Models\DevLink;
 use App\Models\Group;
 use App\Models\Issue;
@@ -305,14 +306,27 @@ class IssueService
             [$attributes, $labelIds, $status, $versionIds] = $this->resolveInput($issue->project, $actor, $data, $issue, restoring: $action === 'undid');
             [$resolution, $original] = $this->resolution($issue->project, $issue, $status, $data, $actor);
             $this->checkDates($attributes, $issue);
-            if ($action === 'updated' && $status && empty($data['confirm']) && $warnings = $this->links->warnings($issue, $status, $actor)) {
-                // The web confirm dialog shows the sentences; API and MCP callers are told how to go ahead.
-                throw ValidationException::withMessages(['confirm' => implode(' ', $warnings).(ActivityLogger::via($actor) === 'web' ? '' : ' Send confirm: true to move it anyway.')]);
+            // 10-R10: a person's or agent's own move into a column at its WIP limit warns; Undo, overwrite and approvals don't.
+            $wip = $action === 'updated' && $status ? $this->wipLimit($issue, $status) : null;
+            $wip = $wip && $wip['count'] >= $wip['limit'] ? $wip : null;
+            $web = ActivityLogger::via($actor) === 'web';
+            if ($action === 'updated' && $status && empty($data['confirm'])) {
+                // 2-D4 under `confirm`, a WIP limit (web only: API and MCP callers just get a warning) under `wip_limit`;
+                // one confirm: true answers both. The web confirm dialog shows the sentences; API and MCP callers are told how to go ahead.
+                $refusal = array_filter([
+                    'confirm' => ($links = $this->links->warnings($issue, $status, $actor)) ? implode(' ', $links).($web ? '' : ' Send confirm: true to move it anyway.') : null,
+                    'wip_limit' => $wip && $web ? self::wipQuestion($wip, $issue->key) : null,
+                ]);
+                if ($refusal) {
+                    throw ValidationException::withMessages($refusal);
+                }
             }
 
             $issue->heldApproval = null;
             $held = $status && $this->approvals->needsApproval($issue, $status, $agent = $actor->agent());
             if ($held) {
+                // The issue doesn't move, so it doesn't count toward the limit.
+                $wip = null;
                 unset($attributes['status_id']);
                 // The issue stays where it is, so its resolution does too; the request carries the new one.
                 $resolution = [];
@@ -379,9 +393,50 @@ class IssueService
             // The full texts, not the shortened ones in the log.
             // Only a person's or agent's own write of the text mentions: not an approval. An Undo takes back the rows the edit added but never notifies.
             $issue->warnings = isset($changes['description']) && in_array($action, ['updated', 'overwrote', 'undid'], true) ? $this->mentions->sync($issue, null, $before['description'], $after['description'] ?? '', $actor, notify: $action !== 'undid') : [];
+            if ($wip && isset($changes['status'])) {
+                $issue->warnings[] = ['code' => 'wip_limit', 'message' => "{$wip['column']} is over its WIP limit (".($wip['count'] + 1)." of {$wip['limit']}) with {$issue->key}."];
+            }
 
             return $issue;
         });
+    }
+
+    /**
+     * 10-R10: when moving $issue into $to enters another column that has a WIP limit, that column's name, its limit and
+     * how many board issues (level 0/−1, live, not cleared by 10-R9) are in it besides $issue; else null. Inside a move it
+     * is read under the project row lock the save takes (10-R18), so two moves into a full column run in turn.
+     *
+     * shortcut: creating an issue straight into a full column doesn't warn (10-R10 checks moves only), add it if owners ask.
+     *
+     * @return ?array{column: string, column_id: int, count: int, limit: int}
+     */
+    public function wipLimit(Issue $issue, Status $to): ?array
+    {
+        // Cheap exits first: most moves are in projects without limits (one exists() query, BulkEditService caches it per project).
+        if ($issue->issueType->level >= 1 || $to->id === $issue->status_id || ! $this->hasWipLimits($issue->project)) {
+            return null;
+        }
+        $columns = $issue->project->columns()->with(['statuses', 'wipLimit'])->get();
+        $target = $columns->first(fn (Column $c) => $c->statuses->contains($to->id));
+        if (! $target?->wipLimit || $target->statuses->contains($issue->status_id)) {
+            return null;
+        }
+        $count = Issue::where('project_id', $issue->project_id)->onBoard()->whereIn('status_id', $target->statuses->modelKeys())
+            ->whereKeyNot($issue->id)->tap(fn ($q) => BoardService::notCleared($q, BoardService::cutoff($issue->project)))->count();
+
+        return ['column' => $target->name, 'column_id' => $target->id, 'count' => $count, 'limit' => $target->wipLimit->limit];
+    }
+
+    /** 10-R10: whether any column of $project has a WIP limit (one query). */
+    public function hasWipLimits(Project $project): bool
+    {
+        return ColumnWipLimit::whereIn('column_id', $project->columns()->select('id'))->exists();
+    }
+
+    /** 10-R10: the web confirm's sentence for $key going into a column already holding $wip['count'] issues. */
+    public static function wipQuestion(array $wip, string $key): string
+    {
+        return "{$wip['column']} is ".($wip['count'] > $wip['limit'] ? 'over' : 'at')." its limit ({$wip['count']} of {$wip['limit']}). Move {$key} anyway?";
     }
 
     /**
@@ -505,7 +560,8 @@ class IssueService
                 try {
                     return $this->forItem("updates.{$i}", fn () => $this->update($issue, $actor, [...collect($items[$i])->except(['key', 'version'])->all(), 'shift_mode' => 'ask']));
                 } catch (ValidationException $e) {
-                    if (array_keys($e->errors()) !== ["updates.{$i}.confirm"]) {
+                    // Only the asks (2-D4, and a WIP limit for a web session caller) are gathered; anything else stops here.
+                    if (array_diff(array_keys($e->errors()), ["updates.{$i}.confirm", "updates.{$i}.wip_limit"])) {
                         throw $e;
                     }
                     $warned += $e->errors();
