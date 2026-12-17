@@ -41,7 +41,8 @@ export type Step = 'left' | 'right' | 'up' | 'down' | 'wider' | 'narrower' | 'ta
 
 /** The widget menu's moves; null when the step would leave the grid (the item is disabled). */
 export function step(cells: Cell[], id: number, how: Step): Cell[] | null {
-    const c = cells.find((x) => x.id === id)!;
+    const c = cells.find((x) => x.id === id);
+    if (!c) return null;
     const to = {
         left: { x: c.x - 1 }, right: { x: c.x + 1 }, up: { y: c.y - 1 }, down: { y: c.y + 1 },
         wider: { w: c.w + 1 }, narrower: { w: c.w - 1 }, taller: { h: c.h + 1 }, shorter: { h: c.h - 1 },

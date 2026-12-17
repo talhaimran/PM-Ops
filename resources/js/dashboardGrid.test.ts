@@ -53,3 +53,8 @@ test('changed sends the whole layout only when something moved', () => {
     assert.equal(changed(before, [cell(1, 0, 0), cell(2, 1, 0)]), null);
     assert.deepEqual(changed(before, [cell(1, 0, 0), cell(2, 2, 0)]), [cell(1, 0, 0), cell(2, 2, 0)]);
 });
+
+test('a step on a widget the layout doesn\'t hold yet (just added) is refused, not thrown', () => {
+    assert.equal(step([cell(1, 0, 0)], 99, 'right'), null);
+    assert.equal(step([], 1, 'down'), null);
+});

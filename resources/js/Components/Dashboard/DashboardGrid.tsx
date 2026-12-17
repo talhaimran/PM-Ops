@@ -44,6 +44,9 @@ export default function DashboardGrid({ dashboardId, widgets, edit, onDragging }
     // The server's layout wins whenever it arrives (a reload, a save, another tab's change).
     const server = JSON.stringify(widgets.map(cellOf));
     useEffect(() => setLayout(JSON.parse(server)), [server]);
+    // What is on screen now: the state lags the props by a render (a widget just added or removed), so every handler works from this.
+    const known = new Map(layout.map((c) => [c.id, c]));
+    const current = widgets.map((w) => known.get(w.id) ?? cellOf(w));
 
     const save = (next: Cell[]) => {
         const body = changed(widgets.map(cellOf), next);
@@ -53,7 +56,7 @@ export default function DashboardGrid({ dashboardId, widgets, edit, onDragging }
         }
     };
     const onStep = (id: number, how: Step) => {
-        const next = step(layout, id, how);
+        const next = step(current, id, how);
         if (next) save(next);
     };
     const [removing, setRemoving] = useState<WidgetData | null>(null);
@@ -63,24 +66,24 @@ export default function DashboardGrid({ dashboardId, widgets, edit, onDragging }
         onDragging(false);
         const el = grid.current;
         const [kind, raw] = String(active.id).split(':');
-        const cell = layout.find((c) => c.id === Number(raw));
+        const cell = current.find((c) => c.id === Number(raw));
         if (!el || !cell) return;
         const css = getComputedStyle(el);
         const gap = parseFloat(css.columnGap) || 0;
         const colPx = (el.clientWidth + gap) / 3;
         const rowPx = parseFloat(css.gridAutoRows) + (parseFloat(css.rowGap) || 0);
         const to = dropAt(cell, delta.x, delta.y, colPx, rowPx);
-        save(place(layout, cell.id, kind === 'm' ? to : { w: cell.w + (to.x! - cell.x), h: cell.h + (to.y! - cell.y) }));
+        save(place(current, cell.id, kind === 'm' ? to : { w: cell.w + (to.x! - cell.x), h: cell.h + (to.y! - cell.y) }));
     };
 
-    const cells = new Map(layout.map((c) => [c.id, c]));
-    const shown = [...widgets].sort((a, b) => byPlace(cells.get(a.id) ?? cellOf(a), cells.get(b.id) ?? cellOf(b)));
+    const cells = new Map(current.map((c) => [c.id, c]));
+    const shown = [...widgets].sort((a, b) => byPlace(cells.get(a.id)!, cells.get(b.id)!));
 
     return (
         <DndContext sensors={sensors} onDragStart={() => onDragging(true)} onDragEnd={end} onDragCancel={() => onDragging(false)}>
             <div ref={grid} className="grid grid-cols-1 gap-4 md:grid-cols-3 md:auto-rows-[11rem]">
                 {shown.map((w) => (
-                    <Item key={w.id} widget={w} cell={cells.get(w.id) ?? cellOf(w)} edit={edit} onStep={(s) => onStep(w.id, s)} onRemove={() => setRemoving(w)} can={(s) => step(layout, w.id, s) !== null} />
+                    <Item key={w.id} widget={w} cell={cells.get(w.id)!} edit={edit} onStep={(s) => onStep(w.id, s)} onRemove={() => setRemoving(w)} can={(s) => step(current, w.id, s) !== null} />
                 ))}
             </div>
             <WarningConfirm
