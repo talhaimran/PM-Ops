@@ -34,6 +34,7 @@ use App\Http\Controllers\Web\SavedFilterController;
 use App\Http\Controllers\Web\SprintController;
 use App\Http\Controllers\Web\StatusController;
 use App\Http\Controllers\Web\SupportSessionController;
+use App\Http\Controllers\Web\TimelineController;
 use App\Http\Controllers\Web\UsageController;
 use App\Http\Controllers\Web\VersionController;
 use App\Http\Controllers\Web\WebhookController;
@@ -239,6 +240,8 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
         // 10-R6, 10-R16: reports and their CSV (the .csv route first: report names have no dot).
         Route::get('/reports/{report}.csv', [ReportController::class, 'csv'])->name('reports.csv')->where('report', '[a-z_]+')->middleware('throttle:30,1,report-csv');
         Route::get('/reports/{report?}', [ReportController::class, 'show'])->name('reports.show')->where('report', '[a-z_]+');
+        // 10-R12: the timeline (drags use issues.update).
+        Route::get('/timeline', [TimelineController::class, 'show'])->name('timeline');
         Route::get('/settings', [ProjectController::class, 'settings'])->name('settings');
         // 10-R1: planning settings (web, people, project Admins).
         Route::patch('/planning', [ProjectController::class, 'updatePlanning'])->name('planning.update');

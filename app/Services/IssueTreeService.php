@@ -143,8 +143,8 @@ class IssueTreeService
         return ['key' => $issue->key, 'title' => $issue->title, 'type' => $issue->issueType->name, 'level' => $issue->issueType->level];
     }
 
-    /** @param  list<int>  $parentIds */
-    private function childrenOf(array $parentIds, User $viewer, int $limit): Collection
+    /** Visible direct children of $parentIds by project, then rank: at most $limit in all (the timeline's expand, 10-R12). @param  list<int>  $parentIds */
+    public function childrenOf(array $parentIds, User $viewer, int $limit): Collection
     {
         return Issue::visibleTo($viewer)->whereIn('parent_id', $parentIds)->with(['project', 'status', 'assignee'])
             // Rank compares only inside one project (an Initiative's children can span several), so group by project first.
@@ -159,7 +159,7 @@ class IssueTreeService
      * @param  list<int>  $parentIds
      * @return array<int, array>
      */
-    private function rollups(array $parentIds, User $viewer, Project $project): array
+    public function rollups(array $parentIds, User $viewer, Project $project): array
     {
         $done = Resolution::Done->value;
         $column = $project->estimateColumn();

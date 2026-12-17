@@ -33,6 +33,7 @@ use App\Mcp\Tools\GetIssueActivity;
 use App\Mcp\Tools\GetIssueTree;
 use App\Mcp\Tools\GetProject;
 use App\Mcp\Tools\GetReport;
+use App\Mcp\Tools\GetTimeline;
 use App\Mcp\Tools\GetUpdates;
 use App\Mcp\Tools\LinkIssues;
 use App\Mcp\Tools\ListColumns;
@@ -147,6 +148,7 @@ class PmServer extends Server
         MyIssues::class,
         ProjectSummary::class,
         GetReport::class,
+        GetTimeline::class,
         BulkCreateIssues::class,
         BulkUpdateIssues::class,
         Whoami::class,

@@ -206,6 +206,20 @@ class LinkService
         return array_filter(array_map(fn ($name) => $grouped[$name] ?? null, array_combine(LinkType::names(), LinkType::names())));
     }
 
+    /**
+     * $issueIds must already be filtered to issues the viewer can see: this method takes no viewer and checks nothing.
+     * 10-R12: the precedes links whose both ends are in $issueIds, as [source id, target id] in link order. The caller passes
+     * only issues the viewer sees (never deleted ones), so a link to anything else is never returned or hinted.
+     *
+     * @param  list<int>  $issueIds
+     * @return list<array{int, int}>
+     */
+    public function precedesAmong(array $issueIds): array
+    {
+        return $issueIds ? IssueLink::where('type', LinkType::Precedes)->whereIn('source_issue_id', $issueIds)->whereIn('target_issue_id', $issueIds)
+            ->orderBy('id')->get(['source_issue_id', 'target_issue_id'])->map(fn ($l) => [$l->source_issue_id, $l->target_issue_id])->all() : [];
+    }
+
     /** Unresolved (not Done-category) issues blocking $issue that $viewer can see. @return Collection<int, Issue> */
     public function blockers(Issue $issue, User $viewer): Collection
     {
