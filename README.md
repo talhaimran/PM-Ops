@@ -7,7 +7,7 @@ A lightweight, self-hosted, Jira-like project tracker that people use through a 
 - **Issues:** workspace issue types (Initiative, Epic, Story, Task, Bug and Sub-task built in), priorities, assignee, labels, story points, due dates, a parent hierarchy (Initiative, Epic, Story/Task/Bug, Sub-task). Descriptions and comments are Markdown, and an activity log records who changed what and whether it came via web, API or MCP (with the token name).
 - **Kanban board** with drag and drop and per-project columns. Each column shows one or more **statuses** from the workspace's status library; a status has a category (To do, In progress, Done), and Done means "category Done", wherever its column sits. **Backlog** with drag-to-rank. **Sprints:** create, start and complete, with unfinished issues moved to the backlog or the next sprint.
 - **List view**, cross-project **search**, and **dashboards** (a personal default plus shared ones) of widgets such as my issues, sprint progress and charts, plus **reports** and a **timeline** (see Planning and reporting).
-- **For agents:** 38 MCP tools over HTTP or stdio, a REST API with OpenAPI docs, agents with read, write or delete levels and project-scoped tokens, Idempotency-Key, per-agent rate limits, bulk create/update, and errors that list the valid options.
+- **For agents:** 61 MCP tools over HTTP or stdio, a REST API with OpenAPI docs, agents with read, write or delete levels and project-scoped tokens, Idempotency-Key, per-agent rate limits, bulk create/update, and errors that list the valid options.
 
 See [AGENTS.md](AGENTS.md) for how agents should use it. [SPEC.md](SPEC.md) is the product spec, and [PROGRESS.md](PROGRESS.md) logs the decisions made while building it.
 
