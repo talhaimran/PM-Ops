@@ -139,3 +139,26 @@ test('a connected socket whose channel subscription fails keeps polling; a succe
     assert.equal(calls.n, 3);
     stop2();
 });
+
+test('several channels (a dashboard\'s projects) share one reload; polling stops only while every one is subscribed', (t) => {
+    t.mock.timers.enable({ apis: ['setInterval'] });
+    const { calls, reload } = counter();
+    const ups: Record<string, boolean> = { a: true, b: true };
+    const sends: Record<string, () => void> = {};
+    const stopped: string[] = [];
+    const connect: Connect = (channel, onEvent) => {
+        sends[channel] = onEvent;
+        return { connected: () => ups[channel], stop: () => void stopped.push(channel) };
+    };
+    const stop = liveReload(['a', 'b'], reload, () => false, connect);
+
+    sends.b();
+    assert.equal(calls.n, 1);
+    t.mock.timers.tick(POLL_MS);
+    assert.equal(calls.n, 1);
+    ups.b = false;
+    t.mock.timers.tick(POLL_MS);
+    assert.equal(calls.n, 2);
+    stop();
+    assert.deepEqual(stopped, ['a', 'b']);
+});
