@@ -140,6 +140,23 @@ class BoardService
         $query->whereIn('issues.status_id', self::doneStatuses())->whereRaw('coalesce(issues.resolved_at, issues.updated_at) < ?', [$cutoff]);
     }
 
+    /**
+     * 10-R9 for lists (`cleared` filter): board issues each project's board has cleared (true) or not (false), using
+     * cutoff()'s rule in SQL so it works across projects. shortcut: a subquery over every Done board issue in the
+     * workspace, add a column or an index on resolved_at when lists get slow.
+     */
+    public static function filterCleared(Builder $query, bool $cleared): void
+    {
+        $cutoff = 'case when p.sprints_enabled then (select max(s.completed_at) from sprints s where s.project_id = i.project_id and s.state = ?)'
+            .' else date_sub(?, interval p.done_clear_days day) end';
+        $ids = DB::table('issues', 'i')->join('projects as p', 'p.id', '=', 'i.project_id')
+            ->whereIn('i.issue_type_id', IssueType::where('level', '<', 1)->select('id'))
+            ->whereIn('i.status_id', self::doneStatuses())
+            ->whereRaw("coalesce(i.resolved_at, i.updated_at) < {$cutoff}", [SprintState::Completed->value, CarbonImmutable::now()])
+            ->select('i.id');
+        $cleared ? $query->whereIn('issues.id', $ids) : $query->whereNotIn('issues.id', $ids);
+    }
+
     private static function doneStatuses(): Builder
     {
         return Status::where('category', StatusCategory::Done)->select('id');

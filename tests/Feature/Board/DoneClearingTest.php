@@ -92,3 +92,48 @@ test('a filtered board counts only cleared issues that match the filter', functi
     });
     expect(collect($board['columns'])->firstWhere('name', 'Done')['cleared'])->toBe(1);
 });
+
+/** Titles the web list view shows for $query. */
+function listTitles(User $as, string $query): array
+{
+    $titles = null;
+    test()->actingAs($as)->get(w("/projects/WEB/issues?{$query}"))->assertOk()->assertInertia(function (Assert $page) use (&$titles) {
+        $titles = collect($page->toArray()['props']['issues']['data'])->pluck('title')->sort()->values()->all();
+    });
+
+    return $titles;
+}
+
+test('cleared=true lists exactly the Done issues the board cleared, with the board filters kept (Kanban)', function () {
+    app(ProjectService::class)->updatePlanning($this->web, $this->ann, ['sprints_enabled' => false, 'done_clear_days' => 7]);
+    $this->travelTo(CarbonImmutable::parse('2026-12-01 10:00:00', 'UTC'));
+    makeIssue($this->web, $this->ann, ['title' => 'Old mine', 'status' => 'Done', 'assignee' => $this->ann->email]);
+    makeIssue($this->web, $this->ann, ['title' => 'Old other', 'status' => 'Done']);
+    makeIssue($this->web, $this->ann, ['title' => 'Old epic', 'status' => 'Done', 'type' => 'epic']);
+    $this->travelTo(CarbonImmutable::parse('2026-12-07 10:00:00', 'UTC'));
+    makeIssue($this->web, $this->ann, ['title' => 'Recent mine', 'status' => 'Done', 'assignee' => $this->ann->email]);
+    $this->travelTo(CarbonImmutable::parse('2026-12-09 10:00:00', 'UTC'));
+
+    $mine = 'assignee[]='.urlencode($this->ann->email);
+    $board = null;
+    $this->actingAs($this->ann)->get(w("/projects/WEB?{$mine}"))->assertInertia(function (Assert $page) use (&$board) {
+        $board = collect($page->toArray()['props']['board']['columns'])->firstWhere('name', 'Done');
+    });
+
+    expect($board['cleared'])->toBe(1)
+        ->and(listTitles($this->ann, "status[]=Done&cleared=true&{$mine}"))->toBe(['Old mine'])
+        ->and(listTitles($this->ann, 'status[]=Done&cleared=true'))->toBe(['Old mine', 'Old other'])
+        ->and(listTitles($this->ann, 'status[]=Done&cleared=false'))->toBe(['Old epic', 'Recent mine']);
+});
+
+test('cleared=true follows the latest completed sprint (Scrum) and is empty with none', function () {
+    makeIssue($this->web, $this->ann, ['title' => 'Before any sprint', 'status' => 'Done']);
+    expect(listTitles($this->ann, 'cleared=true'))->toBe([]);
+
+    reportSprintFixture($this->web, $this->ann);
+    makeIssue($this->web, $this->ann, ['title' => 'After', 'status' => 'Done']);
+
+    $done = doneColumn($this->ann);
+    $cleared = listTitles($this->ann, 'cleared=true');
+    expect($cleared)->toHaveCount($done['cleared'])->and($cleared)->not->toContain('After');
+});

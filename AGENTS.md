@@ -132,6 +132,7 @@ Permissions: **Admins** manage settings, members, columns and the project itself
 | `estimate` | `{min, max}` in each issue's project unit (story points or hours) |
 | `blocked`, `predecessors_open` | true/false: an unresolved blocker / predecessor you can see |
 | `blocked_by`, `linked_to` | issue keys: issues they block / linked either way, any type |
+| `cleared` | true: Done issues their project's board has cleared (resolved before the latest completed sprint ended, or more than `done_clear_days` ago with sprints off); false: the rest |
 | `q` | text in the title, description or comments (words of 3+ letters match as prefixes), or a key; without `sort` results rank by relevance |
 | `changed_by_agent`, `via` (`web`, `api`, `mcp`, `agent_run`), `by_agent` (agent name) | from the activity log |
 

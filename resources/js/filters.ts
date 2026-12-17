@@ -97,6 +97,7 @@ export const FIELD_DEFS: FieldDef[] = [
     bool('has_open_pr', 'Has open PR'),
     bool('pr_merged', 'PR merged'),
     bool('has_branch', 'Has branch'),
+    bool('cleared', 'Cleared from board'),
 ];
 
 export const def = (name: string) => FIELD_DEFS.find((d) => d.name === name);
