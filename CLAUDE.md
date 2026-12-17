@@ -142,6 +142,18 @@ Spec section 5 lists the conventions for all new code; these are how step 0 buil
 - Delete, restore and purge cascade to level −1 children only; `parent_id`'s FK is `nullOnDelete`, so other children keep living with no parent.
 - Old names `epic`, `subtasks`, `epic_issues` are aliases (9-D2); output `type` is the type's name.
 
+## Planning and reporting (step 10)
+- `ReportService` is the only report reader (reports, report CSV, widgets, version burnup, `get_report` all call it) and `HistoryWindow::start($workspace)` the one `history_days` rule (reports, widgets, CSV, activity lists clip to it and say `history_limited`). Reports read the history tables (`issue_status_history`, `sprint_scope_events`, `estimate_history`, `issue_scope_events`), never `activities.changes`, and start from `Issue::visibleTo($viewer)`.
+- `issue_scope_events` is written only by `HistoryRecorder::scopeChanged` (fix versions and parent changes, from `IssueService`, inside the change's transaction). No backfill: burnup scope before the first event is the approximate baseline (10-D2, 10-R19).
+- Estimates: `estimate` writes the project's unit; both values are kept (`story_points`, `estimate_hours`); history rows carry the unit. Planning settings (`estimate_unit`, `sprints_enabled`, `done_clear_days`) go through `ProjectService::updatePlanning` (project row lock, audited), web and people only.
+- WIP check: `IssueService::update` next to the 2-D4 gate, read under the project row lock. Web asks (`wip_limit` 422, `confirm`), REST/MCP/agents save with a warning, Undo and approvals neither ask nor warn. `BoardService::setWipLimit` is the only writer of `column_wip_limits`.
+- Done clearing is a read filter, never a write: the board's `cleared` is the FilterService boolean applied by `BoardService::filterCleared`. The cutoff rule is in both PHP (the board) and SQL (the filter): change one, change both. Search, lists, reports, timeline and exports never apply it.
+- `TimelineService::timeline` feeds the page, REST and `get_timeline`; hidden issues are never rows, arrows or counts.
+- Dashboards: `DashboardService` is the only writer and `Dashboard::visibleTo` the one read rule. `addWidget` locks the dashboard row as a leaf lock, after any project or workspace row (adds to 10-R18). `ensureDefault` takes the workspace row lock and only when the person has no dashboard yet: callers do an unlocked `own()` read first; never call it inside a transaction that has already read, nor on a partial reload (`tests/Integration/DefaultDashboardConcurrencyTest.php`). The pending approvals widget returns `{requests, more}`, at most 10, from `ApprovalService::decidable()`.
+- `resources/js/useLiveReload.ts`: a hidden tab pauses polling; events within 500 ms make one reload; a polling page reloads once when its tab is shown again; `alwaysPoll` is for data no channel announces.
+- `resources/js/Pages/Dashboard.tsx` is no longer routed (the owner decides when to delete it).
+- Demo seed: history (a completed sprint, the active sprint's moves, OPS) is made through the services with `Carbon::setTestNow`, always reset in `finally`; never insert history rows directly.
+
 ## UI rules (step U)
 - Tokens: `tailwind.config.js` reads `docs/design-system/tokens.json`; use the token classes (`bg-card`, `text-muted`, `tint-amber`, `rounded-ctl`, `h-control-h`…). No hex colours, no default Tailwind colours, no `/40`-style opacity on token colours (they are CSS variables). `tests/Feature/Ui/DesignTokensTest.php` enforces this.
 - Motion: timings only from `resources/js/motion.ts` (`transition('drawerIn')`), never number literals in components. Reduced motion is handled there and in `app.css`.

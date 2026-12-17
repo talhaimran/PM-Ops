@@ -20,8 +20,11 @@ use App\Services\AiRequestGuard;
 use App\Services\AiSettingsService;
 use App\Services\ApprovalService;
 use App\Services\AttachmentService;
+use App\Services\BoardService;
+use App\Services\ColumnService;
 use App\Services\CommentService;
 use App\Services\CurrentWorkspace;
+use App\Services\DashboardService;
 use App\Services\DevLinkService;
 use App\Services\GithubService;
 use App\Services\GroupService;
@@ -39,6 +42,8 @@ use App\Services\VersionService;
 use App\Services\WatcherService;
 use App\Services\WebhookService;
 use App\Services\WorkspaceService;
+use Carbon\Carbon;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Seeder;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\Http;
@@ -50,7 +55,26 @@ use Illuminate\Support\Facades\Http;
  */
 class DemoSeeder extends Seeder
 {
+    /** Seeding moves the clock for the history (step 10); it is always put back. */
     public function run(
+        ProjectService $projects,
+        IssueService $issues,
+        LabelService $labels,
+        SprintService $sprints,
+        CommentService $comments,
+        AgentService $agents,
+        ApprovalService $approvals,
+        WorkspaceService $workspaces,
+        CurrentWorkspace $current,
+    ): void {
+        try {
+            $this->seed($projects, $issues, $labels, $sprints, $comments, $agents, $approvals, $workspaces, $current);
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    private function seed(
         ProjectService $projects,
         IssueService $issues,
         LabelService $labels,
@@ -100,7 +124,10 @@ class DemoSeeder extends Seeder
         $sprint1 = $sprints->create($project, ['goal' => 'Ship the new checkout behind a feature flag.']);
         $sprint2 = $sprints->create($project, ['goal' => 'Accessibility pass and performance budget.']);
 
-        $d = fn (int $days) => now()->addDays($days)->toDateString();
+        $base = now()->toImmutable();
+        $d = fn (int $days) => $base->addDays($days)->toDateString();
+        // Step 10: the history is made by the services with the clock moved back, so reports have real past dates.
+        $ago = fn (int $days) => Carbon::setTestNow($base->subDays($days));
         $me = 'demo@example.com';
         $al = 'alex@example.com';
 
@@ -109,14 +136,14 @@ class DemoSeeder extends Seeder
             ['Design system', 'epic', 'high', 'In Progress', $me, null, ['ux'], null, null, null, 'Tokens, components and docs shared by marketing and portal.'],
             ['Checkout redesign', 'epic', 'highest', 'In Progress', $al, null, ['frontend', 'backend'], null, null, null, 'Fewer steps, saved addresses, Apple Pay.'],
             ['Performance & accessibility', 'epic', 'medium', 'To Do', null, null, [], null, null, null, 'Hit Lighthouse 90+ and WCAG AA.'],
-            ['Define color and spacing tokens', 'story', 'high', 'Done', $me, 3, ['ux'], 'WEB-1', $sprint1, null, null],
+            ['Define color and spacing tokens', 'story', 'high', 'In Progress', $me, 3, ['ux'], 'WEB-1', $sprint1, null, null],
             ['Button and input components', 'story', 'high', 'In Review', $me, 5, ['frontend', 'ux'], 'WEB-1', $sprint1, $d(3), 'All states: hover, focus, disabled, loading.'],
             ['Modal and dropdown components', 'story', 'medium', 'In Progress', $al, 5, ['frontend'], 'WEB-1', $sprint1, $d(6), null],
             ['Single-page checkout layout', 'story', 'highest', 'In Progress', $al, 8, ['frontend'], 'WEB-2', $sprint1, $d(5), "Collapse shipping + payment into one page.\n\n**Acceptance:** completes in under 60 seconds on mobile."],
-            ['Saved addresses API', 'story', 'high', 'Done', $me, 5, ['backend'], 'WEB-2', $sprint1, null, null],
+            ['Saved addresses API', 'story', 'high', 'In Progress', $me, 5, ['backend'], 'WEB-2', $sprint1, null, null],
             ['Apple Pay integration', 'story', 'high', 'To Do', $me, 8, ['backend', 'frontend'], 'WEB-2', $sprint1, $d(9), null],
             ['Cart total rounds wrong with 3+ discounts', 'bug', 'highest', 'In Progress', $me, 2, ['backend', 'bug-bash'], 'WEB-2', $sprint1, $d(1), "Steps: add three 10% codes, total is off by one cent.\n\n```\nexpected 72.90, got 72.91\n```"],
-            ['Feature flag for new checkout', 'task', 'medium', 'Done', $al, 1, ['devops'], 'WEB-2', $sprint1, null, null],
+            ['Feature flag for new checkout', 'task', 'medium', 'In Progress', $al, 1, ['devops'], 'WEB-2', $sprint1, null, null],
             ['Checkout analytics events', 'task', 'low', 'To Do', null, 2, ['frontend'], 'WEB-2', $sprint1, null, null],
             ['Focus ring missing on dark buttons', 'bug', 'medium', 'To Do', $al, 1, ['ux', 'bug-bash'], 'WEB-1', $sprint1, null, null],
             ['Audit color contrast', 'task', 'medium', 'To Do', null, 3, ['ux'], 'WEB-3', $sprint2, null, null],
@@ -132,6 +159,7 @@ class DemoSeeder extends Seeder
             ['Old order emails show wrong logo', 'bug', 'lowest', 'Done', $al, 1, ['bug-bash'], null, null, null, null],
         ];
 
+        $ago(6);
         foreach ($rows as [$title, $type, $priority, $status, $assignee, $points, $labelNames, $epic, $sprint, $due, $description]) {
             $issues->create($project, $demo, array_filter([
                 'title' => $title, 'type' => $type, 'priority' => $priority, 'status' => $status,
@@ -191,7 +219,18 @@ class DemoSeeder extends Seeder
             $issues->update($issues->resolve($demo, $key), $demo, ['parent' => $initiative->key]);
         }
 
-        $sprints->start($sprint1, ['start_date' => now()->subDays(4)->toDateString(), 'end_date' => now()->addDays(10)->toDateString()]);
+        $this->seedCompletedSprint($project, $demo, $sprints, $issues, $base);
+
+        $ago(4);
+        $sprints->start($sprint1, ['start_date' => $base->subDays(4)->toDateString(), 'end_date' => $d(10)]);
+        // The sprint's progress: three stories finish, one is re-estimated, after it started.
+        foreach ([[3, 'Define color and spacing tokens'], [2, 'Saved addresses API'], [1, 'Feature flag for new checkout']] as [$days, $title]) {
+            $ago($days);
+            $issues->update($this->issueTitled($project, $title), $demo, ['status' => 'Done']);
+        }
+        $ago(2);
+        $issues->update($this->issueTitled($project, 'Apple Pay integration'), $demo, ['story_points' => 5]);
+        Carbon::setTestNow();
 
         $comment = fn (string $key, User $who, string $body) => $comments->add($issues->resolve($demo, $key), $who, $body);
         $comment('WEB-10', $alex, 'Reproduced on staging. Looks like we round each discount instead of the total.');
@@ -229,6 +268,8 @@ class DemoSeeder extends Seeder
             app(StatusService::class)->resolveFor($project, 'Done'), 'Review notes are addressed and checks are green.',
         );
 
+        $this->seedOps($demo, $alex, $issues, $base);
+        $this->seedDashboards($workspace, $demo, $project);
         $this->seedVersions($project, $demo);
         $this->seedIntegrations($project, $demo);
         $this->seedRun($workspace, $demo, $agent, $issues->resolve($demo, 'WEB-19'));
@@ -241,6 +282,78 @@ class DemoSeeder extends Seeder
         $this->command?->line('  MCP over HTTP: '.url('/mcp').' (Authorization: Bearer <token>)');
         $this->command?->line('  MCP over stdio: PM_MCP_TOKEN=<token> php artisan mcp:start pm');
         $this->command?->warn('  The token is shown only now. Revoke it at '.url('/demo/settings/agents').' when you are done.');
+    }
+
+    /**
+     * Step 10: "WEB Sprint 0", completed five days ago: four issues, one re-estimated, one added after the start, one left
+     * unfinished (it goes back to the backlog at completion). Every change is a service call made with the clock moved back.
+     */
+    private function seedCompletedSprint(Project $project, User $demo, SprintService $sprints, IssueService $issues, CarbonImmutable $base): void
+    {
+        $at = fn (int $days) => Carbon::setTestNow($base->subDays($days));
+        $at(21);
+        $sprint = $sprints->create($project, ['name' => 'WEB Sprint 0', 'goal' => 'Audit the old site and agree the design direction.']);
+        foreach ([['Inventory legacy pages', 3], ['Interview five customers', 5], ['Pick a design direction', 2], ['Draft the information architecture', 5]] as [$title, $points]) {
+            $issues->create($project, $demo, ['title' => $title, 'type' => 'story', 'status' => 'To Do', 'story_points' => $points, 'sprint' => $sprint->name, 'assignee' => 'demo@example.com']);
+        }
+        $at(20);
+        $sprints->start($sprint, ['start_date' => $base->subDays(20)->toDateString(), 'end_date' => $base->subDays(6)->toDateString()], $demo);
+        foreach ([[19, 'Inventory legacy pages', 'In Progress'], [16, 'Inventory legacy pages', 'Done'], [15, 'Interview five customers', 'In Progress'], [12, 'Pick a design direction', 'Done']] as [$days, $title, $status]) {
+            $at($days);
+            $issues->update($this->issueTitled($project, $title), $demo, ['status' => $status]);
+        }
+        $at(14);
+        $issues->create($project, $demo, ['title' => 'Fix broken links on the pricing page', 'type' => 'bug', 'status' => 'Done', 'story_points' => 1, 'sprint' => $sprint->name]);
+        $at(10);
+        $issues->update($this->issueTitled($project, 'Interview five customers'), $demo, ['story_points' => 8]);
+        $at(5);
+        $sprints->complete($sprint, $demo, 'backlog');
+        Carbon::setTestNow();
+    }
+
+    /**
+     * Step 10: OPS, a Kanban project counted in hours with no sprints: "In Progress" holds three issues and its WIP limit is 3.
+     * Two Done issues are old enough for the board to clear them.
+     */
+    private function seedOps(User $demo, User $alex, IssueService $issues, CarbonImmutable $base): void
+    {
+        $projects = app(ProjectService::class);
+        $ops = $projects->create($demo, ['key' => 'OPS', 'name' => 'Operations', 'description' => 'Platform upkeep and incident follow-ups.', 'template' => 'kanban']);
+        $ops->members()->attach($alex, ['role' => ProjectRole::Member->value, 'direct_role' => ProjectRole::Member->value]);
+        $projects->updatePlanning($ops, $demo, ['estimate_unit' => 'hours', 'sprints_enabled' => false, 'done_clear_days' => 14]);
+
+        $make = fn (string $title, string $status, float $hours) => $issues->create($ops, $demo, ['title' => $title, 'type' => 'task', 'status' => $status, 'estimate' => $hours, 'assignee' => 'alex@example.com']);
+        foreach ([['Rotate TLS certificates', 4.0, 30, 20], ['Archive 2024 audit logs', 2.5, 28, 18]] as [$title, $hours, $created, $finished]) {
+            Carbon::setTestNow($base->subDays($created));
+            $issue = $make($title, 'In Progress', $hours);
+            Carbon::setTestNow($base->subDays($finished));
+            $issues->update($issue, $demo, ['status' => 'Done']);
+        }
+        Carbon::setTestNow($base->subDays(9));
+        $recent = $make('Move cron jobs to the queue', 'In Progress', 6.0);
+        Carbon::setTestNow($base->subDays(2));
+        $issues->update($recent, $demo, ['status' => 'Done']);
+        Carbon::setTestNow($base->subDays(3));
+        foreach ([['Upgrade MySQL minor version', 3.0], ['Add disk alerts to the dashboard', 1.5], ['Document the restore runbook', 2.0]] as [$title, $hours]) {
+            $make($title, 'In Progress', $hours);
+        }
+        foreach ([['Review the backup retention policy', 'Ready', 1.0], ['Clean up unused DNS records', 'Backlog', 0.5]] as [$title, $status, $hours]) {
+            $make($title, $status, $hours);
+        }
+        Carbon::setTestNow();
+        app(BoardService::class)->setWipLimit(app(ColumnService::class)->resolve($ops, 'In Progress'), $demo, 3);
+    }
+
+    /** Step 10 (10-D3, 10-R13): demo's default dashboard (made first, so it is their own one), then one shared with WEB. */
+    private function seedDashboards(Workspace $workspace, User $demo, Project $web): void
+    {
+        $dashboards = app(DashboardService::class);
+        $dashboards->ensureDefault($demo, $workspace);
+        $shared = $dashboards->create($demo, ['name' => 'WEB delivery', 'visibility' => 'project', 'project' => $web->key]);
+        foreach (['sprint_progress', 'burndown', 'velocity', 'cumulative_flow'] as $type) {
+            $dashboards->addWidget($shared, $demo, $type, ['project' => $web->key]);
+        }
+        $dashboards->addWidget($shared, $demo, 'breakdown', ['project' => $web->key, 'by' => 'priority', 'chart' => 'bar']);
     }
 
     /**
