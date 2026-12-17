@@ -78,7 +78,7 @@ function Sidebar({ project, searchId, create }: { project?: { key: string; name:
                     <GlobalSearch id={searchId} />
 
                     <nav aria-label="Main" className="mt-2 flex flex-col gap-0.5">
-                        <NavItem href={route('dashboard')} icon={LayoutDashboard} current={route().current('dashboard')}>
+                        <NavItem href={route('dashboard')} icon={LayoutDashboard} current={route().current('dashboard') || route().current('dashboards.*')}>
                             Your work
                         </NavItem>
                         <NavItem href={route('projects.index')} icon={FolderKanban} current={route().current('projects.index')}>

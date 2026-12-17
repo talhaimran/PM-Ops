@@ -223,6 +223,7 @@ function isolationRouteCases(): array
         'GET {workspace}/projects/{project}/reports/{report}.csv' => ['alpha/projects/{P}/reports/cycle_time.csv', []],
         'GET {workspace}/projects/{project}/timeline' => ['alpha/projects/{P}/timeline?expand[]={I}', []],
         // 10-R13: B's dashboard and widget (ann owns both) answer like missing ones; B's project can't be shared into or named by a widget.
+        'GET {workspace}/dashboards/{dashboard}' => ['alpha/dashboards/{DB}', []],
         'POST {workspace}/dashboards' => ['alpha/dashboards', ['name' => 'x', 'visibility' => 'project', 'project' => '{P}']],
         'PATCH {workspace}/dashboards/{dashboard}' => ['alpha/dashboards/{DB}', ['name' => 'x']],
         'DELETE {workspace}/dashboards/{dashboard}' => ['alpha/dashboards/{DB}', []],

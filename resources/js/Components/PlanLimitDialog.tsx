@@ -8,7 +8,7 @@ import SecondaryButton from './SecondaryButton';
 
 export type PlanLimit = { error: 'plan_limit'; limit: string; allowed: number; current: number; message: string; upgrade_url: string | null };
 
-const titles: Record<string, string> = { billed_users: 'Billed user limit reached', viewers: 'Viewer limit reached', projects: 'Project limit reached', max_file_mb: 'File too large for your plan', storage_mb: 'Storage limit reached', webhooks: 'Webhooks aren’t in your plan', github: 'GitHub isn’t in your plan' };
+const titles: Record<string, string> = { billed_users: 'Billed user limit reached', viewers: 'Viewer limit reached', projects: 'Project limit reached', max_file_mb: 'File too large for your plan', storage_mb: 'Storage limit reached', dashboards_per_user: 'Dashboard limit reached', webhooks: 'Webhooks aren’t in your plan', github: 'GitHub isn’t in your plan' };
 // Feature switches (7-R3): the message says it all, so there is no "0 of 0" bar.
 const switches = ['webhooks', 'github'];
 

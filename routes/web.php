@@ -89,7 +89,7 @@ Route::middleware('auth')->group(function () {
 });
 
 Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middleware(['auth', 'workspace', 'require-2fa'])->group(function () {
-    Route::get('/dashboard', [IssueListController::class, 'dashboard'])->middleware('verified')->name('dashboard');
+    Route::get('/dashboard', [DashboardController::class, 'index'])->middleware('verified')->name('dashboard');
     Route::post('/approvals/{approval}/approve', [ApprovalController::class, 'approve'])->name('approvals.approve')->whereNumber('approval');
     Route::post('/approvals/{approval}/reject', [ApprovalController::class, 'reject'])->name('approvals.reject')->whereNumber('approval');
 
@@ -173,7 +173,8 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
     Route::delete('/saved-filters/{savedFilter}', [SavedFilterController::class, 'destroy'])->name('saved-filters.destroy')->whereNumber('savedFilter');
     Route::post('/saved-filters/{savedFilter}/star', [SavedFilterController::class, 'star'])->name('saved-filters.star')->whereNumber('savedFilter');
     Route::delete('/saved-filters/{savedFilter}/star', [SavedFilterController::class, 'unstar'])->name('saved-filters.unstar')->whereNumber('savedFilter');
-    // 10-R13: dashboards, people only (the page is PR 7's).
+    // 10-R13: dashboards, people only.
+    Route::get('/dashboards/{dashboard}', [DashboardController::class, 'show'])->middleware('verified')->name('dashboards.show')->whereNumber('dashboard');
     Route::post('/dashboards', [DashboardController::class, 'store'])->name('dashboards.store');
     Route::patch('/dashboards/{dashboard}', [DashboardController::class, 'update'])->name('dashboards.update')->whereNumber('dashboard');
     Route::delete('/dashboards/{dashboard}', [DashboardController::class, 'destroy'])->name('dashboards.destroy')->whereNumber('dashboard');

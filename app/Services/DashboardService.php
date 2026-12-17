@@ -415,6 +415,12 @@ class DashboardService
         });
     }
 
+    /** The person's own first dashboard in the workspace, read without a lock (the page's read path); null when they have none. */
+    public function own(User $user, Workspace $workspace): ?Dashboard
+    {
+        return Dashboard::where('workspace_id', $workspace->id)->where('user_id', $user->id)->orderBy('id')->first();
+    }
+
     /** get_dashboard with no id: the caller's first own dashboard they can open, else the default layout, unsaved (reads never write). */
     public function defaultFor(User $user, Workspace $workspace): Dashboard
     {
@@ -479,7 +485,7 @@ class DashboardService
         try {
             [$data, $limited] = match ($widget->type) {
                 'saved_filter' => [$this->savedFilterData($s, $viewer), false],
-                'assigned_to_me' => [['open' => $this->openAssignedCount($viewer), 'issues' => $this->cards($this->myIssues($viewer, self::ROWS))], false],
+                'assigned_to_me' => [['open' => $this->openAssignedCount($viewer), 'group' => $viewer->my_issues_group ?? 'focus', 'issues' => $this->cards($this->myIssues($viewer, self::ROWS))], false],
                 'watching' => [$this->cards($this->watching($viewer, self::ROWS)), false],
                 'my_mentions' => [$this->myMentions($viewer), false],
                 'sprint_progress' => [$this->sprintProgress($project, $viewer), false],
