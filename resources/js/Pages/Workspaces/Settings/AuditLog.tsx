@@ -61,6 +61,8 @@ const sentences: Record<string, string> = {
     'project.created': 'Created project',
     'project.deleted': 'Deleted project',
     'project.planning_changed': 'Changed planning settings of project',
+    'dashboard.shared': 'Shared dashboard',
+    'dashboard.unshared': 'Stopped sharing dashboard',
     'project.admin_joined': 'Joined as Admin:',
     'issue_type.created': 'Created issue type',
     'issue_type.updated': 'Changed issue type',

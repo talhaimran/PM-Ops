@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cellKey, dropAnnouncement, isCompact, moveQuestions, splitCell, wipNote } from './board.ts';
+import { cellKey, clearedQuery, dropAnnouncement, isCompact, moveQuestions, splitCell, wipNote } from './board.ts';
 
 test('a drop is announced as a move only once the server took it', () => {
     assert.equal(dropAnnouncement('WEB-20', 'In Progress', 2, 10, 'moved'), 'WEB-20 moved to In Progress, position 3 of 10');
@@ -30,4 +30,14 @@ test('a refused move asks about blocked links and WIP limits, and nothing else',
     assert.deepEqual(moveQuestions({ wip_limit: 'In Review is at its limit (3 of 3). Move WEB-1 anyway?' }), ['In Review is at its limit (3 of 3). Move WEB-1 anyway?']);
     assert.deepEqual(moveQuestions({ confirm: 'WEB-1 is blocked.', wip_limit: 'At its limit.' }), ['WEB-1 is blocked.', 'At its limit.']);
     assert.deepEqual(moveQuestions({ status: 'Unknown status.' }), []);
+});
+
+test('the cleared link keeps the board filters and asks for cleared issues in the column statuses', () => {
+    assert.deepEqual(clearedQuery({ assignee: ['ann@example.com'], status: ['Done', 'To Do'], sprint: ['current'] }, ['Done', 'Closed']), {
+        assignee: ['ann@example.com'],
+        status: ['Done', 'Closed'],
+        sprint: ['current'],
+        cleared: true,
+    });
+    assert.deepEqual(clearedQuery({}, ['Done']), { status: ['Done'], cleared: true });
 });

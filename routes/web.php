@@ -13,6 +13,7 @@ use App\Http\Controllers\Web\AuditLogController;
 use App\Http\Controllers\Web\BillingController;
 use App\Http\Controllers\Web\BoardController;
 use App\Http\Controllers\Web\BulkEditController;
+use App\Http\Controllers\Web\DashboardController;
 use App\Http\Controllers\Web\GithubConnectionController;
 use App\Http\Controllers\Web\GroupController;
 use App\Http\Controllers\Web\ImportController;
@@ -172,6 +173,15 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
     Route::delete('/saved-filters/{savedFilter}', [SavedFilterController::class, 'destroy'])->name('saved-filters.destroy')->whereNumber('savedFilter');
     Route::post('/saved-filters/{savedFilter}/star', [SavedFilterController::class, 'star'])->name('saved-filters.star')->whereNumber('savedFilter');
     Route::delete('/saved-filters/{savedFilter}/star', [SavedFilterController::class, 'unstar'])->name('saved-filters.unstar')->whereNumber('savedFilter');
+    // 10-R13: dashboards, people only (the page is PR 7's).
+    Route::post('/dashboards', [DashboardController::class, 'store'])->name('dashboards.store');
+    Route::patch('/dashboards/{dashboard}', [DashboardController::class, 'update'])->name('dashboards.update')->whereNumber('dashboard');
+    Route::delete('/dashboards/{dashboard}', [DashboardController::class, 'destroy'])->name('dashboards.destroy')->whereNumber('dashboard');
+    Route::post('/dashboards/{dashboard}/copy', [DashboardController::class, 'copy'])->name('dashboards.copy')->whereNumber('dashboard');
+    Route::put('/dashboards/{dashboard}/layout', [DashboardController::class, 'layout'])->name('dashboards.layout')->whereNumber('dashboard');
+    Route::post('/dashboards/{dashboard}/widgets', [DashboardController::class, 'storeWidget'])->name('dashboards.widgets.store')->whereNumber('dashboard');
+    Route::patch('/dashboards/{dashboard}/widgets/{widget}', [DashboardController::class, 'updateWidget'])->name('dashboards.widgets.update')->whereNumber(['dashboard', 'widget']);
+    Route::delete('/dashboards/{dashboard}/widgets/{widget}', [DashboardController::class, 'destroyWidget'])->name('dashboards.widgets.destroy')->whereNumber(['dashboard', 'widget']);
     // 4-R16, 4-R17: web bulk edit (Search and the project list). Apply and Undo share one bucket (up to 500 updates each).
     Route::post('/bulk-edit/preview', [BulkEditController::class, 'preview'])->name('bulk-edit.preview');
     Route::post('/bulk-edit/apply', [BulkEditController::class, 'apply'])->name('bulk-edit.apply')->middleware('throttle:10,1,bulk');

@@ -179,14 +179,14 @@ class SavedFilterService
         return $filter;
     }
 
-    /** The project a filter is shared with, or null when private; the person needs Member or Admin there. */
-    private function shareTarget(User $user, string $visibility, ?string $key): ?Project
+    /** The project a filter (or a dashboard, 10-R13) is shared with, or null when private; the person needs Member or Admin there. */
+    public function shareTarget(User $user, string $visibility, ?string $key, string $thing = 'filter'): ?Project
     {
         if ($visibility !== FilterVisibility::Project->value) {
             return null;
         }
         if ($key === null || $key === '') {
-            throw ValidationException::withMessages(['project' => 'Choose the project to share this filter with.']);
+            throw ValidationException::withMessages(['project' => "Choose the project to share this {$thing} with."]);
         }
         $project = $this->projects->resolve($user, $key);
         Gate::forUser($user)->authorize('contribute', $project);

@@ -109,6 +109,7 @@ enum Entitlement: string
             self::Projects => 'project',
             self::AgentsPerUser => 'agent',
             self::SavedFiltersPerUser => 'saved filter',
+            self::DashboardsPerUser => 'dashboard',
             default => str_replace('_', ' ', $this->value),
         };
 

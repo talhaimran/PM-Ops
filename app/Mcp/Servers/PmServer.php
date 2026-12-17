@@ -28,6 +28,7 @@ use App\Mcp\Tools\DraftReleaseNotes;
 use App\Mcp\Tools\GetAttachment;
 use App\Mcp\Tools\GetBacklog;
 use App\Mcp\Tools\GetBoard;
+use App\Mcp\Tools\GetDashboard;
 use App\Mcp\Tools\GetIssue;
 use App\Mcp\Tools\GetIssueActivity;
 use App\Mcp\Tools\GetIssueTree;
@@ -149,6 +150,7 @@ class PmServer extends Server
         ProjectSummary::class,
         GetReport::class,
         GetTimeline::class,
+        GetDashboard::class,
         BulkCreateIssues::class,
         BulkUpdateIssues::class,
         Whoami::class,

@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\V1\BacklogController;
 use App\Http\Controllers\Api\V1\BoardController;
 use App\Http\Controllers\Api\V1\ColumnController;
 use App\Http\Controllers\Api\V1\CommentController;
+use App\Http\Controllers\Api\V1\DashboardController;
 use App\Http\Controllers\Api\V1\IssueController;
 use App\Http\Controllers\Api\V1\IssueListController;
 use App\Http\Controllers\Api\V1\LabelController;
@@ -67,6 +68,9 @@ Route::prefix('v1')->middleware(['auth:sanctum', ResolveTokenWorkspace::class, '
     Route::get('issues', [IssueListController::class, 'search']);
     Route::get('saved-filters', [SavedFilterController::class, 'index']);
     Route::get('saved-filters/{savedFilter}/issues', [SavedFilterController::class, 'issues'])->whereNumber('savedFilter');
+    // 10-R15: read-only; dashboards are written in the web app.
+    Route::get('dashboards', [DashboardController::class, 'index']);
+    Route::get('dashboards/{dashboard}', [DashboardController::class, 'show'])->whereNumber('dashboard');
     Route::get('me', [MeController::class, 'show']);
     Route::get('me/updates', [MeController::class, 'updates']);
     Route::get('me/issues', [IssueListController::class, 'mine']);

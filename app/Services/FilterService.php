@@ -46,7 +46,7 @@ class FilterService
         'sprint', 'parent', 'epic', 'estimate',
         'blocked', 'blocked_by', 'predecessors_open', 'linked_to',
         'q', 'changed_by_agent', 'via', 'by_agent', 'has_attachments',
-        'has_open_pr', 'pr_merged', 'has_branch',
+        'has_open_pr', 'pr_merged', 'has_branch', 'cleared',
     ];
 
     /** Activity `via` values (ActivityLogger::via). */
@@ -60,7 +60,7 @@ class FilterService
     /** Date field => column; "today" is UTC (4-R5). shortcut: UTC days, switch to the viewer's timezone when users get one. */
     private const DATES = ['created' => 'created_at', 'updated' => 'updated_at', 'resolved' => 'resolved_at', 'due' => 'due_date', 'start' => 'start_date'];
 
-    private const BOOLEANS = ['overdue', 'blocked', 'predecessors_open', 'changed_by_agent', 'has_attachments', 'has_open_pr', 'pr_merged', 'has_branch'];
+    private const BOOLEANS = ['overdue', 'blocked', 'predecessors_open', 'changed_by_agent', 'has_attachments', 'has_open_pr', 'pr_merged', 'has_branch', 'cleared'];
 
     private const KEY = '/^([A-Za-z][A-Za-z0-9]{1,9})-(\d+)$/';
 
@@ -203,6 +203,7 @@ class FilterService
             ->when(isset($f['has_open_pr']), fn ($q) => $this->devLinked($q, $f['has_open_pr'], 'pr', ['open', 'draft']))
             ->when(isset($f['pr_merged']), fn ($q) => $this->devLinked($q, $f['pr_merged'], 'pr', ['merged']))
             ->when(isset($f['has_branch']), fn ($q) => $this->devLinked($q, $f['has_branch'], 'branch'))
+            ->when(isset($f['cleared']), fn ($q) => BoardService::filterCleared($q, $f['cleared']))
             ->when($f['via'] ?? null, fn ($q, $v) => $q->whereIn('issues.id', $activity()->whereIn('via', $v)))
             ->when($f['by_agent'] ?? null, fn ($q, $v) => $q->whereIn('issues.id', $activity()->whereIn('agent_id', Agent::whereIn('name', $v)->select('id'))));
     }
@@ -287,6 +288,7 @@ class FilterService
                 'has_open_pr' => $bool('true: has an open or draft GitHub pull request linked; false: none.'),
                 'pr_merged' => $bool('true: has a merged GitHub pull request linked; false: none.'),
                 'has_branch' => $bool('true: has a GitHub branch linked; false: none.'),
+                'cleared' => $bool('true: Done issues cleared from their project\'s board (before the latest completed sprint, or done_clear_days ago with sprints off); false: the rest.'),
             ],
         ];
     }

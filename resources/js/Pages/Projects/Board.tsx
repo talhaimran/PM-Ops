@@ -27,7 +27,7 @@ import { DialogTitle } from '@headlessui/react';
 import { motion } from 'motion/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { UNDO_LIFETIME } from '@/undo';
-import { cellKey, dropAnnouncement, isCompact, moveQuestions, SHOW_FIRST, splitCell, wipNote } from '@/board';
+import { cellKey, clearedQuery, dropAnnouncement, isCompact, moveQuestions, SHOW_FIRST, splitCell, wipNote } from '@/board';
 import { useLiveReload, useProjectChannel } from '@/useLiveReload';
 import { Filter, FilterOptions, queryFor, SavedFilterItem } from '@/filters';
 import { EstimateUnit, IssueOptions, PageProps, Project, Resolution, StatusCategory } from '@/types';
@@ -269,7 +269,7 @@ export default function Board({
                                     column={column}
                                     cards={cardsOf(column.name)}
                                     unit={project.estimate_unit ?? 'points'}
-                                    clearedUrl={route('projects.issues.index', [project.key, { status: column.statuses.map((st) => st.name) }])}
+                                    clearedUrl={route('projects.issues.index', [project.key, clearedQuery(filter, column.statuses.map((st) => st.name))])}
                                     onLimit={can.manage ? () => setLimiting(column) : undefined}
                                 />
                             );

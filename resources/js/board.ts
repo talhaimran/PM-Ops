@@ -26,3 +26,6 @@ export const wipNote = (count: number, limit: number | null) => (limit === null 
 
 /** What a refused web move asks about: 2-D4 under `confirm`, a WIP limit (10-R10) under `wip_limit`. Empty: not a question. */
 export const moveQuestions = (errors: Record<string, string | undefined>) => [errors.confirm, errors.wip_limit].filter((t): t is string => !!t);
+
+/** 10-R9: the list query behind "N cleared · Show": the board's filters, the column's statuses and only cleared issues. */
+export const clearedQuery = (filter: Record<string, unknown>, statuses: string[]) => ({ ...filter, status: statuses, cleared: true });
