@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 /** 10-R13: dashboards are made and changed by people in the web app; agents only read (REST and MCP). The pages are 10-D3's. */
 class DashboardController extends Controller
@@ -22,9 +23,20 @@ class DashboardController extends Controller
     public function __construct(private DashboardService $dashboards) {}
 
     /** /dashboard: the person's own (made from the default layout the first time). Not inside a transaction: see ensureDefault. */
-    public function index(Request $request): Response
+    public function index(Request $request): Response|SymfonyResponse
     {
-        return $this->page($request, $this->dashboards->ensureDefault($request->user(), app(CurrentWorkspace::class)->get())->load(['project', 'user:id,name']));
+        $workspace = app(CurrentWorkspace::class)->get();
+        // Most visits (and every live reload) have a dashboard already: read it without the workspace row lock.
+        $own = $this->dashboards->own($request->user(), $workspace);
+        if (! $own) {
+            // A live reload never makes the default (a GET that writes while the page shows another dashboard): visit it in full.
+            if ($request->header('X-Inertia-Partial-Data')) {
+                return Inertia::location(route('dashboard'));
+            }
+            $own = $this->dashboards->ensureDefault($request->user(), $workspace);
+        }
+
+        return $this->page($request, $own->load(['project', 'user:id,name']));
     }
 
     public function show(Request $request, int $dashboard): Response
@@ -49,7 +61,7 @@ class DashboardController extends Controller
                 // The same rule the edit routes use (DashboardPolicy::update): the owner, or an Admin of the shared project.
                 'can_edit' => Gate::forUser($user)->allows('update', $dashboard),
             ],
-            'dashboards' => $this->dashboards->forUser($user)->map(fn (Dashboard $d) => ['id' => $d->id, 'name' => $d->name, 'project' => $d->project?->key, 'mine' => $d->user_id === $user->id])->values()->all(),
+            'dashboards' => fn () => $this->dashboards->forUser($user)->map(fn (Dashboard $d) => ['id' => $d->id, 'name' => $d->name, 'project' => $d->project?->key, 'mine' => $d->user_id === $user->id])->values()->all(),
             // A closure: a live reload asks for `widgets` only.
             'widgets' => fn () => $this->dashboards->widgets($dashboard, $user),
             'types' => DashboardService::TYPES,

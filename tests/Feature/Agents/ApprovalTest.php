@@ -391,7 +391,12 @@ test('the dashboard lists exactly the requests the viewer can decide, in this wo
     app(ApprovalService::class)->requestDone($ops->issues()->sole()->setRelation('project', $ops), $this->owner, $otherAgent, app(StatusService::class)->resolveFor($ops, 'Done'), null);
     useWorkspace($this->ws, $this->owner);
 
-    $ids = fn (User $user) => collect($this->actingAs($user)->get(w('/dashboard'))->viewData('page')['props']['widgets'][0]['data']['requests'])->pluck('id')->all();
+    $ids = fn (User $user) => (function () use ($user) {
+        $widget = $this->actingAs($user)->get(w('/dashboard'))->viewData('page')['props']['widgets'][0];
+        expect($widget['type'])->toBe('pending_approvals');
+
+        return collect($widget['data']['requests'])->pluck('id')->all();
+    })();
 
     expect($ids($this->owner))->toEqualCanonicalizing([$own, $samRequest])
         ->and($ids($sam))->toBe([$samRequest])

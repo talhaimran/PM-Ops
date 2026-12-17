@@ -115,15 +115,18 @@ test('computing focus costs the same queries for 5 issues as for 50', function (
 });
 
 test('the grouping choice is remembered per person and validated', function () {
-    // The grouping is stored on the person (the Assigned to me widget lists by Focus; 10-D3), so the choice is checked on the user.
+    // The choice is stored on the person and the Assigned to me widget carries it, so the page groups by it.
     $this->actingAs($this->me);
+    ($this->mine)(['priority' => 'low']);
+    $group = fn () => $this->get(w('/dashboard'))->viewData('page')['props']['widgets'][1]['data'];
 
-    expect($this->me->fresh()->my_issues_group)->toBeNull();
-    foreach (['status', 'priority', 'project', 'sprint'] as $group) {
-        $this->patch('/profile', ['my_issues_group' => $group])->assertSessionHasNoErrors();
-        expect($this->me->fresh()->my_issues_group)->toBe($group);
+    expect($this->me->fresh()->my_issues_group)->toBeNull()->and($group()['group'])->toBe('focus')->and($group()['issues'][0]['focus'])->toBe('to_do');
+    foreach (['status', 'priority', 'project', 'sprint'] as $choice) {
+        $this->patch('/profile', ['my_issues_group' => $choice])->assertSessionHasNoErrors();
+        expect($this->me->fresh()->my_issues_group)->toBe($choice)->and($group()['group'])->toBe($choice);
     }
     $this->patch('/profile', ['my_issues_group' => 'nope'])->assertSessionHasErrors('my_issues_group');
+    expect($group()['group'])->toBe('sprint');
     $this->patch('/profile', ['my_issues_group' => 'focus'])->assertSessionHasNoErrors();
-    expect($this->me->fresh()->my_issues_group)->toBeNull();
+    expect($this->me->fresh()->my_issues_group)->toBeNull()->and($group()['group'])->toBe('focus');
 });

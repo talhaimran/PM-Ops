@@ -8,9 +8,11 @@ import KpiTile from '@/Components/Dashboard/KpiTile';
 import EmptyState from '@/Components/EmptyState';
 import StatusLozenge from '@/Components/StatusLozenge';
 import { issueUrl } from '@/issueUrl';
+import { groupings, sections } from '@/myIssuesGroups';
 import { unitLabel } from '@/rollup';
 import { ApprovalRequest, EstimateUnit, StatusCategory } from '@/types';
-import { Link } from '@inertiajs/react';
+import { selectClass } from '@/Components/IssueFormModal';
+import { Link, router } from '@inertiajs/react';
 import { ReactNode, useState } from 'react';
 
 /** What the server sends per widget (DashboardService::widgets): `data` is null when `unavailable` says why. */
@@ -125,7 +127,31 @@ export default function WidgetBody({ widget: w }: { widget: WidgetData }) {
             return (
                 <div className="grid gap-3">
                     <KpiTile label="Open issues" value={`${d.open} ${d.open === 1 ? 'issue' : 'issues'}`} />
-                    <IssueRows issues={d.issues} empty="You're all caught up." />
+                    <select
+                        aria-label="Group by"
+                        className={`${selectClass} !h-control-h-sm w-auto`}
+                        value={d.group}
+                        // Remembered on the profile, as on the old page.
+                        onChange={(e) => router.patch(route('profile.update'), { my_issues_group: e.target.value }, { preserveState: true, preserveScroll: true, only: ['widgets', 'flash', 'errors'] })}
+                    >
+                        {groupings.map((g) => (
+                            <option key={g.value} value={g.value}>
+                                Group by {g.label.toLowerCase()}
+                            </option>
+                        ))}
+                    </select>
+                    {d.issues.length === 0 ? (
+                        <EmptyState compact title="You're all caught up." />
+                    ) : (
+                        sections<Card & { priority: string; sprint?: string | null; focus?: string }>(d.issues, d.group).map((s) => (
+                            <div key={s.name}>
+                                <h3 className="mb-1 text-sm font-semibold text-text">
+                                    {s.name} <span className="font-normal text-muted">{s.issues.length}</span>
+                                </h3>
+                                <IssueRows issues={s.issues} empty="" />
+                            </div>
+                        ))
+                    )}
                 </div>
             );
         case 'watching':

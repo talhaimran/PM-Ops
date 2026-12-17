@@ -162,3 +162,14 @@ test('several channels (a dashboard\'s projects) share one reload; polling stops
     stop();
     assert.deepEqual(stopped, ['a', 'b']);
 });
+
+test('alwaysPoll keeps polling while every channel is subscribed (data no channel announces)', (t) => {
+    t.mock.timers.enable({ apis: ['setInterval'] });
+    const { calls, reload } = counter();
+    const { connect } = fakeEcho();
+    const stop = liveReload(['a', 'b'], reload, () => false, connect, true);
+
+    t.mock.timers.tick(POLL_MS);
+    assert.equal(calls.n, 1);
+    stop();
+});

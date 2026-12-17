@@ -1,4 +1,5 @@
 import WidgetBody, { subtitle, titles, WidgetData } from '@/Components/Dashboard/WidgetBody';
+import WarningConfirm from '@/Components/WarningConfirm';
 import WidgetFrame from '@/Components/Dashboard/WidgetFrame';
 import { Cell, changed, dropAt, place, step, Step } from '@/dashboardGrid';
 import { DndContext, DragEndEvent, PointerSensor, useDraggable, useSensor, useSensors } from '@dnd-kit/core';
@@ -56,7 +57,8 @@ export default function DashboardGrid({ dashboardId, widgets, edit, onDragging }
         const next = step(layout, id, how);
         if (next) save(next);
     };
-    const remove = (id: number) => router.delete(route('dashboards.widgets.destroy', [dashboardId, id]), { preserveScroll: true, only: ['widgets', 'flash', 'errors'] });
+    const [removing, setRemoving] = useState<WidgetData | null>(null);
+    const remove = (id: number) => router.delete(route('dashboards.widgets.destroy', [dashboardId, id]), { preserveScroll: true, only: ['widgets', 'flash', 'errors'], onFinish: () => setRemoving(null) });
 
     const end = ({ active, delta }: DragEndEvent) => {
         onDragging(false);
@@ -79,9 +81,17 @@ export default function DashboardGrid({ dashboardId, widgets, edit, onDragging }
         <DndContext sensors={sensors} onDragStart={() => onDragging(true)} onDragEnd={end} onDragCancel={() => onDragging(false)}>
             <div ref={grid} className="grid grid-cols-1 gap-4 md:grid-cols-3 md:auto-rows-[11rem]">
                 {shown.map((w) => (
-                    <Item key={w.id} widget={w} cell={cells.get(w.id) ?? cellOf(w)} edit={edit} onStep={(s) => onStep(w.id, s)} onRemove={() => remove(w.id)} can={(s) => step(layout, w.id, s) !== null} />
+                    <Item key={w.id} widget={w} cell={cells.get(w.id) ?? cellOf(w)} edit={edit} onStep={(s) => onStep(w.id, s)} onRemove={() => setRemoving(w)} can={(s) => step(layout, w.id, s) !== null} />
                 ))}
             </div>
+            <WarningConfirm
+                open={removing !== null}
+                title={`Remove ${removing ? (titles[removing.type] ?? removing.type) : ''}?`}
+                warnings={[{ text: 'Its settings are lost; you can add the widget again.' }]}
+                confirmLabel="Remove widget"
+                onConfirm={() => removing && remove(removing.id)}
+                onCancel={() => setRemoving(null)}
+            />
         </DndContext>
     );
 }

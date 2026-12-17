@@ -13,9 +13,10 @@ export type Connect = (channel: string, onEvent: () => void) => Connection;
 
 /**
  * Reload on each event from `channel` and on a 30 s poll while not connected. While `paused()` (a drag), reloads wait and
- * then run once; events during a reload in flight make one more after it. Returns the cleanup.
+ * then run once; events during a reload in flight make one more after it. `alwaysPoll`: the page also shows data no channel
+ * announces (a dashboard's personal widgets), so the 30 s poll stays on while connected. Returns the cleanup.
  */
-export function liveReload(channel: string | string[] | null, reload: (done: () => void) => void, paused: () => boolean, connect: Connect | null): () => void {
+export function liveReload(channel: string | string[] | null, reload: (done: () => void) => void, paused: () => boolean, connect: Connect | null, alwaysPoll = false): () => void {
     let busy = false;
     let pending = false;
     const fire = () => {
@@ -29,7 +30,7 @@ export function liveReload(channel: string | string[] | null, reload: (done: () 
     };
     // Several channels (a dashboard's projects) fire the same reload; live only while all of them are subscribed.
     const connections = connect ? [channel ?? []].flat().map((c) => connect(c, fire)) : [];
-    const poll = setInterval(() => (connections.length > 0 && connections.every((c) => c.connected())) || fire(), POLL_MS);
+    const poll = setInterval(() => (!alwaysPoll && connections.length > 0 && connections.every((c) => c.connected())) || fire(), POLL_MS);
     const resume = setInterval(() => pending && !busy && !paused() && fire(), RESUME_MS);
 
     return () => {
@@ -72,11 +73,12 @@ const echoConnect: Connect | null = import.meta.env?.VITE_REVERB_APP_KEY
     : null;
 
 /** Keep this page's `only` props live from the private `channel` (null: poll only). `paused` defers reloads, e.g. while dragging. */
-export function useLiveReload(channel: string | string[] | null, only: string[], opts: { paused?: () => boolean } = {}): void {
+export function useLiveReload(channel: string | string[] | null, only: string[], opts: { paused?: () => boolean; alwaysPoll?: boolean } = {}): void {
     const paused = useRef(opts.paused);
     paused.current = opts.paused;
     const props = only.join(',');
     const channels = Array.isArray(channel) ? channel.join('|') : channel;
+    const alwaysPoll = opts.alwaysPoll ?? false;
 
     useEffect(
         () =>
@@ -85,8 +87,9 @@ export function useLiveReload(channel: string | string[] | null, only: string[],
                 (done) => router.reload({ only: props.split(','), onFinish: done }),
                 () => paused.current?.() ?? false,
                 echoConnect,
+                alwaysPoll,
             ),
-        [channels, props],
+        [channels, props, alwaysPoll],
     );
 }
 

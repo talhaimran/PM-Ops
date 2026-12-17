@@ -56,8 +56,11 @@ test('dashboard shows my issues and project progress as widgets', function () {
             ->component('Dashboards/Show')
             ->where('widgets.1.type', 'assigned_to_me')
             ->where('widgets.1.data.issues.0.key', 'WEB-1')
+            ->where('widgets.1.data.open', 1)
             ->where('widgets.4.type', 'sprint_progress')
-            ->where('widgets.4.project', 'WEB'));
+            ->where('widgets.4.project', 'WEB')
+            // No active sprint yet: the numbers are zero, not missing.
+            ->where('widgets.4.data', ['sprint' => null, 'unit' => 'points', 'issues' => 0, 'issues_done' => 0, 'estimate_total' => 0, 'estimate_done' => 0]));
 });
 
 test('the Assigned to you tile counts open assigned issues whatever the filter shows', function () {

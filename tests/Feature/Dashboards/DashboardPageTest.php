@@ -2,11 +2,13 @@
 
 use App\Enums\Entitlement;
 use App\Enums\ProjectRole;
+use App\Http\Middleware\HandleInertiaRequests;
 use App\Models\Dashboard;
 use App\Models\User;
 use App\Services\CurrentWorkspace;
 use App\Services\DashboardService;
 use App\Services\Entitlements;
+use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
 
 // 10-R13, 10-D3, PR 7: /dashboard is the person's default dashboard, /dashboards/{id} any they can open; edit controls and routes follow DashboardPolicy.
@@ -111,4 +113,26 @@ test('a new dashboard opens at once, and deleting the open one goes back to /das
     expect($id)->not->toBeNull();
     $this->actingAs($this->bob)->get(w("/dashboards/{$id}"))->assertOk();
     $this->delete(w("/dashboards/{$id}"))->assertRedirect(w('/dashboard'));
+});
+
+test('a visit with a dashboard already reads it without the workspace row lock; a live reload never makes the default', function () {
+    $this->dashboards->ensureDefault($this->bob, $this->ws);
+    $locks = [];
+    DB::listen(function ($q) use (&$locks) {
+        if (str_contains($q->sql, 'for update')) {
+            $locks[] = $q->sql;
+        }
+    });
+    $this->actingAs($this->bob)->get(w('/dashboard'))->assertOk();
+    expect(collect($locks)->filter(fn ($sql) => str_contains($sql, '`workspaces`')))->toBeEmpty();
+
+    // No dashboard (deleted in another tab): the partial reload asks for a full visit instead of writing one.
+    Dashboard::where('user_id', $this->bob->id)->delete();
+    $this->get(w('/dashboard'), [
+        'X-Inertia' => 'true', 'X-Inertia-Partial-Component' => 'Dashboards/Show', 'X-Inertia-Partial-Data' => 'widgets',
+        'X-Inertia-Version' => (string) app(HandleInertiaRequests::class)->version(request()),
+    ])->assertStatus(409)->assertHeader('X-Inertia-Location');
+    expect(Dashboard::where('user_id', $this->bob->id)->count())->toBe(0);
+    $this->get(w('/dashboard'))->assertOk();
+    expect(Dashboard::where('user_id', $this->bob->id)->count())->toBe(1);
 });
