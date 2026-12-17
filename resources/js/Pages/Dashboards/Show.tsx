@@ -39,7 +39,7 @@ function DashboardDialog({ show, editing, projects, onClose }: { show: boolean; 
     const submit = (e: FormEvent) => {
         e.preventDefault();
         const data = { name, visibility: share ? 'project' : 'private', project: share ? project : null };
-        router[editing ? 'patch' : 'post'](editing ? route('dashboards.update', editing.id) : route('dashboards.store'), data, {
+        router[editing ? 'patch' : 'post'](editing ? route('dashboards.update', editing.id ?? 0) : route('dashboards.store'), data, {
             preserveScroll: true,
             onStart: () => (setBusy(true), setErrors({})),
             onFinish: () => setBusy(false),
@@ -134,7 +134,7 @@ export default function Show({ dashboard, dashboards, widgets, types, max_widget
                         </>
                     )}
                     {dashboard.id !== null && (
-                        <button type="button" className={button} onClick={() => router.post(route('dashboards.copy', dashboard.id), {}, { preserveScroll: true })}>
+                        <button type="button" className={button} onClick={() => router.post(route('dashboards.copy', dashboard.id ?? 0), {}, { preserveScroll: true })}>
                             <Copy className="h-4 w-4" aria-hidden="true" />
                             Copy
                         </button>
@@ -170,7 +170,7 @@ export default function Show({ dashboard, dashboards, widgets, types, max_widget
                 title={`Delete ${dashboard.name}?`}
                 warnings={[{ text: 'Its widgets go with it.', reason: dashboard.project ? `Everyone in ${dashboard.project} loses it.` : undefined }]}
                 confirmLabel="Delete dashboard"
-                onConfirm={() => router.delete(route('dashboards.destroy', dashboard.id), { onFinish: () => setDeleting(false) })}
+                onConfirm={() => router.delete(route('dashboards.destroy', dashboard.id ?? 0), { onFinish: () => setDeleting(false) })}
                 onCancel={() => setDeleting(false)}
             />
         </AuthenticatedLayout>

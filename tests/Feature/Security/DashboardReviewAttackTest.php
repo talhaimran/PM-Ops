@@ -9,6 +9,7 @@ use App\Services\CommentService;
 use App\Services\DashboardService;
 use App\Services\ProjectService;
 use App\Services\SavedFilterService;
+use App\Services\SupportSessionService;
 use App\Services\VersionService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -141,7 +142,7 @@ test('opening /dashboard with none yet writes nothing in a suspended workspace o
     expect(Dashboard::count())->toBe(0)->and(DashboardWidget::count())->toBe(0);
 
     $this->ws->forceFill(['suspended_at' => null])->save();
-    $url = app(\App\Services\SupportSessionService::class)->start($this->ws, $this->bob, ['name' => 'Staff', 'email' => 'staff@example.com'], 'Ticket', 30);
+    $url = app(SupportSessionService::class)->start($this->ws, $this->bob, ['name' => 'Staff', 'email' => 'staff@example.com'], 'Ticket', 30);
     test()->flushHeaders();
     app('auth')->forgetGuards();
     $this->get(parse_url($url, PHP_URL_PATH));
