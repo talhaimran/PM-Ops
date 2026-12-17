@@ -23,7 +23,7 @@ class DashboardController extends Controller
 
     public function update(SaveDashboardRequest $request, int $dashboard): RedirectResponse
     {
-        $this->dashboards->update($this->dashboards->find($request->user(), $dashboard), $request->user(), $request->validated());
+        $this->dashboards->update($this->dashboards->find($request->user(), $dashboard, manage: true), $request->user(), $request->validated());
 
         return back();
     }

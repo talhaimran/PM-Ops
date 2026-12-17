@@ -213,7 +213,7 @@ class DashboardService
 
     /**
      * One dashboard the person can open (404 listing theirs otherwise: a hidden one answers like a missing one). $manage
-     * also finds their own shared one after they lost its project, so they can still delete it.
+     * also finds their own shared one after they lost its project, so they can still make it private or delete it.
      */
     public function find(User $user, int|string $id, bool $manage = false): Dashboard
     {

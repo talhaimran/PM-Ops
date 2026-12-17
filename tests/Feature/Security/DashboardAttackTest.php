@@ -5,6 +5,7 @@ use App\Enums\ProjectRole;
 use App\Models\Dashboard;
 use App\Models\User;
 use App\Services\DashboardService;
+use Illuminate\Support\Facades\DB;
 
 // 10-R13, 10-R15, Review Focus 2: a dashboard is found only through Dashboard::visibleTo (another project's or another
 // workspace's id answers like a missing one), only its owner or the project's Admins change it, and an agent reads only
@@ -93,4 +94,18 @@ test('get_dashboard with no id for someone with no dashboard returns the default
     expect($data)->toMatchArray(['id' => null, 'name' => 'My dashboard'])
         ->and(collect($data['widgets'])->pluck('project')->filter()->values()->all())->toBe(['WEB'])
         ->and(Dashboard::where('user_id', $carl->id)->count())->toBe(0);
+});
+
+test('an owner who lost the shared project can still make the dashboard private, and its widgets stay hidden', function () {
+    $widget = $this->dashboards->addWidget($this->webShared, $this->bob, 'breakdown', ['project' => 'WEB']);
+    DB::table('project_user')->where('project_id', $this->web->id)->where('user_id', $this->bob->id)->delete();
+
+    // Sharing into a project the owner can't see is still refused; making it private works.
+    $this->actingAs($this->bob)->from(w('/dashboard'))->patch(w("/dashboards/{$this->webShared->id}"), ['visibility' => 'project', 'project' => 'OPS'])->assertSessionHasErrors();
+    expect($this->webShared->fresh()->project_id)->toBe($this->web->id);
+    $this->actingAs($this->bob)->from(w('/dashboard'))->patch(w("/dashboards/{$this->webShared->id}"), ['visibility' => 'private'])->assertSessionHasNoErrors();
+
+    $d = $this->webShared->fresh();
+    expect($d->visibility->value)->toBe('private')->and($d->project_id)->toBeNull()
+        ->and($this->dashboards->widgetData($widget->refresh(), $this->bob->fresh()))->toHaveKey('unavailable');
 });
