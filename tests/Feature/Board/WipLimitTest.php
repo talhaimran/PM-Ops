@@ -160,6 +160,33 @@ test('web bulk: preview lists each issue that would go over; apply without confi
     expect($result['applied'])->toBe(['WEB-4', 'WEB-3']);
 });
 
+test('web bulk: an Epic never counts toward or is named by the WIP question, in either key order', function () {
+    $bulk = app(BulkEditService::class);
+    $this->actingAs($this->ann);
+    useWorkspace($this->web->workspace);
+
+    // First the epic is the older key, then the newer one (the list is newest first).
+    foreach ([['epic', 'story'], ['story', 'epic']] as [$first, $second]) {
+        $one = makeIssue($this->web, $this->ann, ['title' => 'One', 'type' => $first]);
+        $two = makeIssue($this->web, $this->ann, ['title' => 'Two', 'type' => $second]);
+        $story = $first === 'story' ? $one : $two;
+        $preview = $bulk->preview($this->ann, ['keys' => [$one->key, $two->key]], ['status' => 'In Review']);
+
+        expect(array_column($preview['warned'], 'key'))->toBe([$story->key]);
+        try {
+            $bulk->apply($this->ann, $preview['items'], ['status' => 'In Review'], false);
+            $this->fail('Expected the WIP question.');
+        } catch (ValidationException $e) {
+            expect($e->errors()['wip_limit'][0])->toBe("In Review is at its limit (2 of 2). Move {$story->key} anyway?");
+        }
+        expect($bulk->apply($this->ann, $preview['items'], ['status' => 'In Review'], true)['applied'])->toHaveCount(2);
+        // Back out, so the column is at its limit again for the second round.
+        foreach ([$one, $two] as $i) {
+            app(IssueService::class)->update($i->fresh(), $this->ann, ['status' => 'To Do', 'confirm' => true]);
+        }
+    }
+});
+
 test('web bulk preview with room for one names only the one that goes over', function () {
     app(BoardService::class)->setWipLimit($this->review, $this->ann, 3);
     $preview = app(BulkEditService::class)->preview($this->ann, ['keys' => ['WEB-3', 'WEB-4']], ['status' => 'In Review']);

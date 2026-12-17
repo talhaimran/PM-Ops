@@ -306,6 +306,10 @@ class BulkEditService
         $projects = $limits = $added = [];
 
         return function (Issue $issue, Status $to) use (&$projects, &$limits, &$added): ?string {
+            // Epics and above never count (10-R10); the cache key below has no level, so they must leave before it.
+            if ($issue->issueType->level >= 1) {
+                return null;
+            }
             // One query per project with no limits; a null lookup is cached too (array_key_exists, not ??=).
             if (! ($projects[$issue->project_id] ??= $this->issues->hasWipLimits($issue->project))) {
                 return null;
