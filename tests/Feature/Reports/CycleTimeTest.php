@@ -78,3 +78,7 @@ test('no completed issues in the range: empty, with null statistics', function (
     $r = ($this->report)(['from' => '2026-11-01', 'to' => '2026-11-05']);
     expect($r['rows'])->toBe([])->and($r['meta'])->toMatchArray(['skipped' => [], 'average_days' => null, 'median_days' => null, 'p85_days' => null]);
 });
+
+test('measure is count for cycle time, whatever was sent', function () {
+    expect(($this->report)(['measure' => 'estimate'])['measure'])->toBe('count');
+});

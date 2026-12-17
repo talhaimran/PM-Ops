@@ -75,7 +75,7 @@ class ReportService
         $this->unestimated = $this->approximate = $this->cursors = [];
         $params['label'] ??= $params['labels'] ?? null;
         // Issue counts per status and per day read most naturally; the rest sum estimates.
-        $measure = $params['measure'] ?? (in_array($report, ['cumulative_flow', 'cycle_time'], true) ? 'count' : 'estimate');
+        $measure = $report === 'cycle_time' ? 'count' : ($params['measure'] ?? ($report === 'cumulative_flow' ? 'count' : 'estimate'));
         $workspace = $project->loadMissing('workspace')->workspace;
 
         [$from, $to, $limited, $series, $rows, $meta] = match ($report) {
