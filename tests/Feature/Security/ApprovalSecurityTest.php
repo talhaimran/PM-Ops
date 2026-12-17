@@ -76,7 +76,7 @@ test('the agent reason is stored as plain text and never rendered as HTML', func
 
     $this->flushHeaders();
     app('auth')->forgetGuards();
-    $props = $this->actingAs($this->owner)->get(w('/dashboard'))->viewData('page')['props'];
-    expect($props['pendingApprovals'][0]['reason'])->toBe('<img src=x onerror=alert(1)>')
-        ->and(collect($props['pendingApprovals'][0])->keys()->filter(fn ($k) => str_ends_with($k, '_html'))->all())->toBe([]);
+    $requests = $this->actingAs($this->owner)->get(w('/dashboard'))->viewData('page')['props']['widgets'][0]['data']['requests'];
+    expect($requests[0]['reason'])->toBe('<img src=x onerror=alert(1)>')
+        ->and(collect($requests[0])->keys()->filter(fn ($k) => str_ends_with($k, '_html'))->all())->toBe([]);
 });

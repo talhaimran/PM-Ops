@@ -5,20 +5,64 @@ namespace App\Http\Controllers\Web;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Dashboards\SaveDashboardRequest;
 use App\Http\Requests\Dashboards\SaveWidgetRequest;
+use App\Models\Dashboard;
+use App\Models\SavedFilter;
+use App\Services\CurrentWorkspace;
 use App\Services\DashboardService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
+use Inertia\Inertia;
+use Inertia\Response;
 
-/** 10-R13: dashboards are made and changed by people in the web app; agents only read (REST and MCP). */
+/** 10-R13: dashboards are made and changed by people in the web app; agents only read (REST and MCP). The pages are 10-D3's. */
 class DashboardController extends Controller
 {
     public function __construct(private DashboardService $dashboards) {}
 
+    /** /dashboard: the person's own (made from the default layout the first time). Not inside a transaction: see ensureDefault. */
+    public function index(Request $request): Response
+    {
+        return $this->page($request, $this->dashboards->ensureDefault($request->user(), app(CurrentWorkspace::class)->get())->load(['project', 'user:id,name']));
+    }
+
+    public function show(Request $request, int $dashboard): Response
+    {
+        try {
+            $found = $this->dashboards->find($request->user(), $dashboard);
+        } catch (ValidationException) {
+            abort(404); // a hidden dashboard answers like a missing one
+        }
+
+        return $this->page($request, $found);
+    }
+
+    private function page(Request $request, Dashboard $dashboard): Response
+    {
+        $user = $request->user();
+
+        return Inertia::render('Dashboards/Show', [
+            'dashboard' => [
+                'id' => $dashboard->id, 'name' => $dashboard->name, 'visibility' => $dashboard->visibility->value, 'project' => $dashboard->project?->key,
+                'owner' => $dashboard->user?->name, 'mine' => $dashboard->user_id === $user->id,
+                // The same rule the edit routes use (DashboardPolicy::update): the owner, or an Admin of the shared project.
+                'can_edit' => Gate::forUser($user)->allows('update', $dashboard),
+            ],
+            'dashboards' => $this->dashboards->forUser($user)->map(fn (Dashboard $d) => ['id' => $d->id, 'name' => $d->name, 'project' => $d->project?->key, 'mine' => $d->user_id === $user->id])->values()->all(),
+            // A closure: a live reload asks for `widgets` only.
+            'widgets' => fn () => $this->dashboards->widgets($dashboard, $user),
+            'types' => DashboardService::TYPES,
+            'max_widgets' => DashboardService::MAX_WIDGETS,
+            // What the add-widget and share pickers offer; the server checks each choice again.
+            'projects' => fn () => $user->accessibleProjects()->active()->orderBy('key')->limit(100)->get()->map(fn ($p) => ['key' => $p->key, 'name' => $p->name])->all(),
+            'saved_filters' => fn () => SavedFilter::visibleTo($user)->orderBy('name')->limit(100)->get(['id', 'name'])->all(),
+        ]);
+    }
+
     public function store(SaveDashboardRequest $request): RedirectResponse
     {
-        $this->dashboards->create($request->user(), $request->validated());
-
-        return back();
+        return redirect()->route('dashboards.show', $this->dashboards->create($request->user(), $request->validated()));
     }
 
     public function update(SaveDashboardRequest $request, int $dashboard): RedirectResponse
@@ -32,14 +76,12 @@ class DashboardController extends Controller
     {
         $this->dashboards->delete($this->dashboards->find($request->user(), $dashboard, manage: true), $request->user());
 
-        return back();
+        return redirect()->route('dashboard');
     }
 
     public function copy(Request $request, int $dashboard): RedirectResponse
     {
-        $this->dashboards->copy($this->dashboards->find($request->user(), $dashboard), $request->user());
-
-        return back();
+        return redirect()->route('dashboards.show', $this->dashboards->copy($this->dashboards->find($request->user(), $dashboard), $request->user()));
     }
 
     public function layout(Request $request, int $dashboard): RedirectResponse

@@ -10,7 +10,6 @@ use App\Services\ApprovalService;
 use App\Services\LinkService;
 use App\Services\StatusService;
 use Illuminate\Support\Facades\DB;
-use Inertia\Testing\AssertableInertia as Assert;
 
 // Spec 5.1 (2-R8): My issues "Focus" grouping. Each open issue is in the first group it qualifies for.
 
@@ -116,16 +115,15 @@ test('computing focus costs the same queries for 5 issues as for 50', function (
 });
 
 test('the grouping choice is remembered per person and validated', function () {
+    // The grouping is stored on the person (the Assigned to me widget lists by Focus; 10-D3), so the choice is checked on the user.
     $this->actingAs($this->me);
-    $page = fn () => $this->get(w('/dashboard'))->assertOk();
 
-    $page()->assertInertia(fn (Assert $p) => $p->where('group', 'focus'));
+    expect($this->me->fresh()->my_issues_group)->toBeNull();
     foreach (['status', 'priority', 'project', 'sprint'] as $group) {
         $this->patch('/profile', ['my_issues_group' => $group])->assertSessionHasNoErrors();
-        $page()->assertInertia(fn (Assert $p) => $p->where('group', $group));
+        expect($this->me->fresh()->my_issues_group)->toBe($group);
     }
     $this->patch('/profile', ['my_issues_group' => 'nope'])->assertSessionHasErrors('my_issues_group');
     $this->patch('/profile', ['my_issues_group' => 'focus'])->assertSessionHasNoErrors();
     expect($this->me->fresh()->my_issues_group)->toBeNull();
-    $page()->assertInertia(fn (Assert $p) => $p->where('group', 'focus'));
 });

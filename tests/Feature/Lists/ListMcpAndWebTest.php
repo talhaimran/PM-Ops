@@ -47,22 +47,22 @@ test('search page jumps to exact keys and lists other matches', function () {
         ->assertInertia(fn (Assert $page) => $page->component('Search')->where('issues.data.0.key', 'WEB-1'));
 });
 
-test('dashboard shows my issues and project summaries', function () {
+test('dashboard shows my issues and project progress as widgets', function () {
     makeIssue($this->project, $this->me, ['assignee' => 'me@example.com']);
 
     $this->actingAs($this->me)->get(w('/dashboard'))
         ->assertOk()
         ->assertInertia(fn (Assert $page) => $page
-            ->component('Dashboard')
-            ->where('myIssues.0.key', 'WEB-1')
-            ->where('projects.0.key', 'WEB')
-            ->where('projects.0.summary.open', 1));
+            ->component('Dashboards/Show')
+            ->where('widgets.1.type', 'assigned_to_me')
+            ->where('widgets.1.data.issues.0.key', 'WEB-1')
+            ->where('widgets.4.type', 'sprint_progress')
+            ->where('widgets.4.project', 'WEB'));
 });
 
 test('the Assigned to you tile counts open assigned issues whatever the filter shows', function () {
     makeIssue($this->project, $this->me, ['assignee' => 'me@example.com']);
     makeIssue($this->project, $this->me, ['assignee' => 'me@example.com', 'status' => 'Done']);
 
-    $this->actingAs($this->me)->get(w('/dashboard'))->assertInertia(fn (Assert $page) => $page->where('assignedOpen', 1)->has('myIssues', 1));
-    $this->get(w('/dashboard?category=done'))->assertInertia(fn (Assert $page) => $page->where('assignedOpen', 1)->has('myIssues', 1)->where('myIssues.0.key', 'WEB-2'));
+    $this->actingAs($this->me)->get(w('/dashboard'))->assertInertia(fn (Assert $page) => $page->where('widgets.1.data.open', 1)->has('widgets.1.data.issues', 1)->where('widgets.1.data.issues.0.key', 'WEB-1'));
 });

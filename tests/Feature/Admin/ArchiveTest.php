@@ -199,7 +199,8 @@ test('archived projects stay out of lists and pickers but are read by key, named
     expect(app(FilterService::class)->options($this->owner)['projects'])->toBe(['WEB'])
         ->and(app(FilterService::class)->options($this->owner, $this->old)['projects'])->toBe([]);
 
-    $this->actingAs($this->owner)->get(w('/dashboard'))->assertInertia(fn (Assert $p) => $p->has('myIssues', 1)->where('myIssues.0.key', 'WEB-1')->where('assignedOpen', 1)->has('projects', 1));
+    $this->actingAs($this->owner)->get(w('/dashboard'))->assertInertia(fn (Assert $p) => $p->has('widgets.1.data.issues', 1)->where('widgets.1.data.issues.0.key', 'WEB-1')->where('widgets.1.data.open', 1)
+        ->where('widgets', fn ($widgets) => collect($widgets)->pluck('project')->filter()->values()->all() === ['WEB']));
 
     apiAsPerson($this->owner);
     $this->getJson('/api/v1/issues')->assertOk()->assertJsonCount(1, 'data');

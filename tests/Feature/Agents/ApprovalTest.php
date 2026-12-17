@@ -391,7 +391,7 @@ test('the dashboard lists exactly the requests the viewer can decide, in this wo
     app(ApprovalService::class)->requestDone($ops->issues()->sole()->setRelation('project', $ops), $this->owner, $otherAgent, app(StatusService::class)->resolveFor($ops, 'Done'), null);
     useWorkspace($this->ws, $this->owner);
 
-    $ids = fn (User $user) => collect($this->actingAs($user)->get(w('/dashboard'))->viewData('page')['props']['pendingApprovals'])->pluck('id')->all();
+    $ids = fn (User $user) => collect($this->actingAs($user)->get(w('/dashboard'))->viewData('page')['props']['widgets'][0]['data']['requests'])->pluck('id')->all();
 
     expect($ids($this->owner))->toEqualCanonicalizing([$own, $samRequest])
         ->and($ids($sam))->toBe([$samRequest])
@@ -408,7 +408,7 @@ test('revoking an agent marks its pending requests stale at once: off the dashbo
 
     expect(ApprovalRequest::find($id)->status)->toBe(ApprovalStatus::Stale)
         ->and(ApprovalRequest::find($id)->note)->toBe("Talha's agent was revoked.");
-    $this->actingAs($this->owner)->get(w('/dashboard'))->assertInertia(fn (Assert $page) => $page->where('pendingApprovals', []));
+    $this->actingAs($this->owner)->get(w('/dashboard'))->assertInertia(fn (Assert $page) => $page->where('widgets.0.type', 'pending_approvals')->where('widgets.0.data', ['requests' => [], 'more' => 0]));
     $this->get(w('/issues/WEB-1'))->assertInertia(fn (Assert $page) => $page->where('issue.pending_approvals', []));
 
     // Review Focus 3: approving afterwards moves nothing.

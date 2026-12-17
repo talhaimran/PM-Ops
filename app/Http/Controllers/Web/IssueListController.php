@@ -5,22 +5,17 @@ namespace App\Http\Controllers\Web;
 use App\Enums\ProjectRole;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Web\Concerns\PresentsIssue;
-use App\Http\Requests\Board\BoardFilterRequest;
 use App\Http\Requests\Lists\IssueListRequest;
-use App\Http\Resources\ApprovalRequestResource;
 use App\Http\Resources\IssueResource;
 use App\Http\Resources\ProjectResource;
 use App\Models\Project;
 use App\Services\AiSettingsService;
-use App\Services\ApprovalService;
 use App\Services\CurrentWorkspace;
-use App\Services\DashboardService;
 use App\Services\FilterService;
 use App\Services\IssueService;
 use App\Services\ProjectService;
 use App\Services\SavedFilterService;
 use Illuminate\Http\RedirectResponse;
-use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
@@ -31,7 +26,7 @@ class IssueListController extends Controller
 {
     use PresentsIssue;
 
-    public function __construct(private ProjectService $projects, private IssueService $issues, private DashboardService $dashboard, private CurrentWorkspace $current, private FilterService $filters, private SavedFilterService $saved) {}
+    public function __construct(private ProjectService $projects, private IssueService $issues, private CurrentWorkspace $current, private FilterService $filters, private SavedFilterService $saved) {}
 
     public function index(IssueListRequest $request, Project $project): Response
     {
@@ -87,29 +82,5 @@ class IssueListController extends Controller
         $workspace = $this->current->get();
 
         return (bool) $workspace->setting('mode_c_enabled') && app(AiSettingsService::class)->for($workspace) !== null;
-    }
-
-    public function dashboard(BoardFilterRequest $request): Response
-    {
-        $user = $request->user();
-        $filters = Arr::only($request->validated(), ['category', 'resolution']);
-        $projects = $user->accessibleProjects()->active()->orderBy('key')->limit(50)->get();
-        $summaries = $this->dashboard->summaries($projects);
-
-        return Inertia::render('Dashboard', [
-            'myIssues' => IssueResource::collection($this->dashboard->myIssues($user, 50, $filters))->resolve(),
-            'watching' => IssueResource::collection($this->dashboard->watching($user))->resolve(),
-            'group' => $user->my_issues_group ?? 'focus',
-            'assignedOpen' => $this->dashboard->openAssignedCount($user),
-            'filters' => (object) array_filter($filters),
-            // A2: what this person can decide here (their agents' requests, and every request in projects they administer).
-            'pendingApprovals' => ApprovalRequestResource::collection(app(ApprovalService::class)->decidableBy($user, app(CurrentWorkspace::class)->get()))->resolve(),
-            'projects' => $projects->map(fn ($p) => [
-                'key' => $p->key,
-                'name' => $p->name,
-                'my_role' => $p->my_role,
-                'summary' => $summaries[$p->id],
-            ])->all(),
-        ]);
     }
 }

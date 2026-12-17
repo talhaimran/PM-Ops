@@ -146,7 +146,7 @@ test('the watching filter on the web list, REST and MCP', function () {
         ->has('issues.data', 1)->where('issues.data.0.key', 'WEB-2'));
 });
 
-test('the dashboard Watching section lists visible open issues only', function () {
+test('the dashboard Watching widget lists visible open issues only', function () {
     $gone = makeIssue($this->project, $this->bob, ['title' => 'Gone']);
     app(IssueService::class)->delete($gone, $this->bob);
     $this->watchers->watch($this->issue, $this->bob, $this->bob);
@@ -159,7 +159,7 @@ test('the dashboard Watching section lists visible open issues only', function (
     DB::table('issue_watchers')->insert(['issue_id' => $hidden->id, 'user_id' => $this->bob->id, 'source' => 'manual', 'created_at' => now(), 'updated_at' => now()]);
 
     $this->actingAs($this->bob)->get(w('/dashboard'))->assertInertia(fn (Assert $page) => $page
-        ->has('watching', 1)->where('watching.0.key', 'WEB-1'));
+        ->where('widgets.2.type', 'watching')->has('widgets.2.data', 1)->where('widgets.2.data.0.key', 'WEB-1'));
 });
 
 test('auto_watch is a profile setting', function () {
