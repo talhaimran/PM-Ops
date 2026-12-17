@@ -37,13 +37,19 @@ export function liveReload(channel: string | string[] | null, reload: (done: () 
     // Several channels (a dashboard's projects) fire the same reload; live only while all of them are subscribed.
     const onEvent = () => void (burst ??= setTimeout(() => ((burst = undefined), fire()), EVENT_MS));
     const connections = connect ? [channel ?? []].flat().map((c) => connect(c, onEvent)) : [];
-    const poll = setInterval(() => (!alwaysPoll && connections.length > 0 && connections.every((c) => c.connected())) || fire(), POLL_MS);
+    const live = () => !alwaysPoll && connections.length > 0 && connections.every((c) => c.connected());
+    const poll = setInterval(() => live() || fire(), POLL_MS);
     const resume = setInterval(() => pending && !busy && !isPaused() && fire(), RESUME_MS);
+    // Shown again: a polling page may have missed changes since its last poll, so it reloads (via `resume`, which waits out a
+    // drag). A live page's events while hidden are already pending.
+    const onVisible = () => void (!hidden() && !live() && (pending = true));
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
 
     return () => {
         clearInterval(poll);
         clearInterval(resume);
         clearTimeout(burst);
+        if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible);
         connections.forEach((c) => c.stop());
     };
 }

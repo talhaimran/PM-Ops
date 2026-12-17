@@ -192,11 +192,64 @@ test('a burst of events makes one reload', (t) => {
     stop();
 });
 
+/** A fake document whose `show()` / `hide()` change visibility and send `visibilitychange`. */
+function fakeDocument() {
+    const listeners: (() => void)[] = [];
+    const doc = {
+        visibilityState: 'hidden',
+        addEventListener: (_: string, cb: () => void) => void listeners.push(cb),
+        removeEventListener: (_: string, cb: () => void) => void listeners.splice(listeners.indexOf(cb), 1),
+    };
+    const set = (state: string) => ((doc.visibilityState = state), listeners.forEach((cb) => cb()));
+    (globalThis as { document?: unknown }).document = doc;
+    return { doc, listeners, show: () => set('visible'), hide: () => set('hidden'), remove: () => delete (globalThis as { document?: unknown }).document };
+}
+
+test('a tab hidden for less than a poll reloads once when shown again', (t) => {
+    t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+    const { calls, reload } = counter();
+    const page = fakeDocument();
+    try {
+        const stop = liveReload(null, reload, () => false, null);
+        t.mock.timers.tick(POLL_MS / 3);
+        page.show();
+        t.mock.timers.tick(RESUME_MS);
+        assert.equal(calls.n, 1);
+        stop();
+        assert.equal(page.listeners.length, 0);
+    } finally {
+        page.remove();
+    }
+});
+
+test('a live connected tab does not reload just for being shown (its events while hidden are already queued)', (t) => {
+    t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+    const { calls, reload } = counter();
+    const echo = fakeEcho();
+    const page = fakeDocument();
+    try {
+        const stop = liveReload('user.7', reload, () => false, echo.connect);
+        t.mock.timers.tick(POLL_MS / 3);
+        page.show();
+        t.mock.timers.tick(RESUME_MS * 4);
+        assert.equal(calls.n, 0);
+        page.hide();
+        echo.state.send();
+        t.mock.timers.tick(EVENT_MS);
+        page.show();
+        t.mock.timers.tick(RESUME_MS);
+        assert.equal(calls.n, 1);
+        stop();
+    } finally {
+        page.remove();
+    }
+});
+
 test('a hidden tab does not poll; shown again, it reloads once', (t) => {
     t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
     const { calls, reload } = counter();
-    const doc = globalThis as { document?: { visibilityState: string } };
-    doc.document = { visibilityState: 'hidden' };
+    const page = fakeDocument();
+    const doc = { document: page.doc };
     try {
         const stop = liveReload(null, reload, () => false, null);
         t.mock.timers.tick(POLL_MS * 3);
@@ -208,6 +261,6 @@ test('a hidden tab does not poll; shown again, it reloads once', (t) => {
         assert.equal(calls.n, 1);
         stop();
     } finally {
-        delete doc.document;
+        page.remove();
     }
 });
