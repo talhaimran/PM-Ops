@@ -283,8 +283,9 @@ class ReportService
             $points['completed'][] = ['x' => $row['at'], 'y' => $row['completed']];
             $rows[] = $row;
         }
-        // shortcut: no scope history before deploy, approximate baseline until then (10-D2).
-        $meta['approximate_before'] = $first ? CarbonImmutable::parse($first, 'UTC')->toIso8601String() : null;
+        // shortcut: no scope history before deploy, approximate baseline until then (10-D2); a range that starts after it is exact.
+        $firstAt = $first ? CarbonImmutable::parse($first, 'UTC') : null;
+        $meta['approximate_before'] = $firstAt && $from->lt($firstAt) ? $firstAt->toIso8601String() : null;
 
         return [$from, $to, $limited, [$this->series('scope', 'Scope', $points['scope']), $this->series('completed', 'Completed', $points['completed'])], $rows, $meta];
     }
