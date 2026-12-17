@@ -272,3 +272,18 @@ test('demo seed has the default dashboard and one shared dashboard that demo and
     $widgets = app(DashboardService::class)->widgets($shared, $alex);
     expect($widgets)->not->toBeEmpty();
 });
+
+test('review: the OPS board clears the two old Done issues, keeps the recent one and sits at its WIP limit', function () {
+    $this->artisan('db:seed')->assertSuccessful();
+    useWorkspace(Workspace::where('slug', 'demo')->sole());
+    $demo = User::where('email', 'demo@example.com')->sole();
+    $ops = Project::where('key', 'OPS')->sole();
+
+    $columns = collect(app(App\Services\BoardService::class)->board($ops, [], $demo)['columns'])->keyBy('name');
+    $done = $columns->first(fn ($c) => $c->statuses->contains(fn ($s) => $s->isDone()));
+
+    expect($done->cleared)->toBe(2)
+        ->and($done->issues->pluck('title')->all())->toBe(['Move cron jobs to the queue'])
+        ->and($columns['In Progress']->issues)->toHaveCount(3)
+        ->and($columns['In Progress']->wip_count)->toBe(3);
+});
