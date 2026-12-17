@@ -11,7 +11,10 @@ use App\Models\AgentRun;
 use App\Models\AiProvider;
 use App\Models\ApprovalRequest;
 use App\Models\Attachment;
+use App\Models\Column;
+use App\Models\ColumnWipLimit;
 use App\Models\CommentReaction;
+use App\Models\Dashboard;
 use App\Models\DevLink;
 use App\Models\GithubConnection;
 use App\Models\Group;
@@ -29,6 +32,9 @@ use App\Models\Webhook;
 use App\Models\WebhookDelivery;
 use App\Models\Workspace;
 use App\Services\AgentRunService;
+use App\Services\BoardService;
+use App\Services\DashboardService;
+use App\Services\ReportService;
 use App\Services\SavedFilterService;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -36,6 +42,12 @@ use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\PersonalAccessToken;
 
 beforeEach(fn () => Storage::fake('attachments'));
+
+// OPS (step 10) shares the numbers, so the demo's WEB issues are asked for by project.
+function webIssue(int $number): Issue
+{
+    return Issue::whereRelation('project', 'key', 'WEB')->where('number', $number)->sole();
+}
 
 test('demo seed builds a usable project and prints a working token', function () {
     $this->artisan('db:seed')
@@ -62,7 +74,7 @@ test('demo seed builds a usable project and prints a working token', function ()
         ->and(Group::where('handle', 'qa')->sole()->members()->pluck('email')->all())->toBe(['sam@example.com'])
         ->and($project->category()->value('name'))->toBe('Marketing')
         ->and($project->workspace_id)->toBe($workspace->id)
-        ->and(Issue::count())->toBeGreaterThanOrEqual(28)->toBeLessThanOrEqual(35)
+        ->and(Issue::count())->toBeGreaterThanOrEqual(28)->toBeLessThanOrEqual(50)
         ->and(Issue::whereRelation('issueType', 'key', 'epic')->count())->toBe(3)
         ->and(Issue::whereNotNull('parent_id')->count())->toBeGreaterThan(0)
         ->and(Issue::where('title', 'Spring launch')->whereRelation('issueType', 'key', 'initiative')->sole()->children()->whereRelation('issueType', 'key', 'epic')->count())->toBe(2)
@@ -125,7 +137,7 @@ test('demo seed has watchers, a mention of demo, a reaction and an unread inbox'
     $this->artisan('db:seed')->assertSuccessful();
     $demo = User::where('email', 'demo@example.com')->sole();
     $sam = User::where('email', 'sam@example.com')->sole();
-    $web10 = Issue::where('number', 10)->sole();
+    $web10 = webIssue(10);
 
     expect(IssueWatcher::where('user_id', $demo->id)->count())->toBeGreaterThan(2)
         ->and(IssueWatcher::where('user_id', $sam->id)->exists())->toBeTrue()
@@ -147,7 +159,7 @@ test('demo seed leaves one finished Triage run with a proposed change and no pro
         ->and($run->changes()->where('status', AgentRunChangeStatus::Proposed)->where('target', 'priority')->exists())->toBeTrue()
         ->and(AiProvider::count())->toBe(0)
         ->and(DB::table('audit_logs')->where('action', 'like', 'ai_provider.%')->count())->toBe(0)
-        ->and(Issue::where('number', 19)->sole()->priority->value)->toBe('high');
+        ->and(webIssue(19)->priority->value)->toBe('high');
 });
 
 test('PR 56 review: the seed removes its temporary provider even when the run fails partway', function () {
@@ -175,7 +187,7 @@ test('demo seed has one private and one shared saved filter, both starred by dem
 test('demo seed attaches a PNG to WEB-1 and shows it in the description', function () {
     $this->artisan('db:seed')->assertSuccessful();
 
-    $web1 = Issue::where('number', 1)->sole();
+    $web1 = webIssue(1);
     $attachment = Attachment::sole();
 
     expect($attachment->issue_id)->toBe($web1->id)
@@ -188,7 +200,7 @@ test('demo seed has an off webhook and a GitHub connection with WEB-3 linked', f
     // The seeder fakes GitHub's one request and DNS only while it runs, so seeding needs no network.
     $this->artisan('db:seed')->assertSuccessful();
 
-    $web3 = Issue::where('number', 3)->sole();
+    $web3 = webIssue(3);
     $webhook = Webhook::sole();
     $links = DevLink::where('issue_id', $web3->id)->get()->groupBy('type');
     $pr = $links['pr']->sole();
@@ -210,4 +222,69 @@ test('demo seed has a released 1.0 with notes, an unreleased 1.1 and an archived
         ->and($versions['1.0']->fix_issues_count)->toBe(3)
         ->and($versions['1.1']->status->value)->toBe('unreleased')->and($versions['1.1']->fix_issues_count)->toBe(4)
         ->and($versions['0.9']->status->value)->toBe('archived');
+});
+
+test('demo seed has a completed sprint and the active one with dated history, and non-empty reports', function () {
+    $this->artisan('db:seed')->assertSuccessful();
+    $demo = User::where('email', 'demo@example.com')->sole();
+    useWorkspace(Workspace::where('slug', 'demo')->sole());
+    $web = Project::where('key', 'WEB')->sole();
+    $done = $web->sprints()->where('state', SprintState::Completed)->sole();
+    $active = $web->sprints()->where('state', SprintState::Active)->sole();
+    $reports = app(ReportService::class);
+
+    expect($done->started_at->lt($done->completed_at))->toBeTrue()
+        ->and($done->completed_at->lt($active->started_at))->toBeTrue()
+        ->and($active->started_at->isPast())->toBeTrue()
+        ->and(Carbon\Carbon::hasTestNow())->toBeFalse(); // the clock was put back
+    foreach ([$done, $active] as $sprint) {
+        $burndown = $reports->report($web, $demo, 'burndown', ['sprint' => $sprint->name]);
+        expect(collect($burndown['series'])->firstWhere('key', 'remaining')['points'])->not->toBeEmpty()
+            ->and(collect($burndown['series'])->firstWhere('key', 'remaining')['points'][0]['y'])->toBeGreaterThan(0);
+    }
+    expect($reports->report($web, $demo, 'velocity', [])['rows'])->not->toBeEmpty()
+        ->and($reports->report($web, $demo, 'cycle_time', [])['rows'])->not->toBeEmpty();
+});
+
+test('demo seed has an OPS Kanban project in hours with a WIP limit', function () {
+    $this->artisan('db:seed')->assertSuccessful();
+
+    $ops = Project::where('key', 'OPS')->sole();
+    $limit = ColumnWipLimit::sole();
+
+    expect($ops->estimate_unit)->toBe('hours')->and($ops->sprints_enabled)->toBeFalse()
+        ->and($limit->limit)->toBe(3)->and(Column::find($limit->column_id)->only('name', 'project_id'))->toBe(['name' => 'In Progress', 'project_id' => $ops->id])
+        ->and($ops->issues()->whereNotNull('estimate_hours')->count())->toBeGreaterThan(3);
+});
+
+test('demo seed has the default dashboard and one shared dashboard that demo and alex can open', function () {
+    $this->artisan('db:seed')->assertSuccessful();
+    $workspace = Workspace::where('slug', 'demo')->sole();
+    useWorkspace($workspace);
+    $demo = User::where('email', 'demo@example.com')->sole();
+    $alex = User::where('email', 'alex@example.com')->sole();
+
+    $own = app(DashboardService::class)->own($demo, $workspace);
+    $shared = Dashboard::where('visibility', 'project')->sole();
+
+    expect($own->widgets()->count())->toBeGreaterThan(3)->and($own->visibility->value)->toBe('private')
+        ->and(Dashboard::count())->toBe(2)->and($shared->project->key)->toBe('WEB')
+        ->and(Dashboard::visibleTo($alex)->whereKey($shared->id)->exists())->toBeTrue();
+    $widgets = app(DashboardService::class)->widgets($shared, $alex);
+    expect($widgets)->not->toBeEmpty();
+});
+
+test('review: the OPS board clears the two old Done issues, keeps the recent one and sits at its WIP limit', function () {
+    $this->artisan('db:seed')->assertSuccessful();
+    useWorkspace(Workspace::where('slug', 'demo')->sole());
+    $demo = User::where('email', 'demo@example.com')->sole();
+    $ops = Project::where('key', 'OPS')->sole();
+
+    $columns = collect(app(BoardService::class)->board($ops, [], $demo)['columns'])->keyBy('name');
+    $done = $columns->first(fn ($c) => $c->statuses->contains(fn ($s) => $s->isDone()));
+
+    expect($done->cleared)->toBe(2)
+        ->and($done->issues->pluck('title')->all())->toBe(['Move cron jobs to the queue'])
+        ->and($columns['In Progress']->issues)->toHaveCount(3)
+        ->and($columns['In Progress']->wip_count)->toBe(3);
 });
