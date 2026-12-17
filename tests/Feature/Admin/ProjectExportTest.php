@@ -301,3 +301,20 @@ test('the export lists every version, with or without issues, and its release de
             'released_at' => null, 'release_notes' => null, 'release_notes_published_at' => null, 'release_notes_published_by' => null],
     ])->and($data['issues'][0]['fix_versions'])->toBe(['v1.0']);
 });
+
+test('m2: each issue exports its version and parent joins, and a parent the requester cannot see is null', function () {
+    app(VersionService::class)->create($this->web, $this->pat, ['name' => '1.0']);
+    $epic = makeIssue($this->web, $this->pat, ['title' => 'Epic', 'type' => 'epic']);
+    $one = makeIssue($this->web, $this->pat, ['title' => 'One', 'fix_versions' => ['1.0'], 'parent' => $epic->key]);
+    $ops = makeProject($this->owner, 'OPS', 'Ops');
+    $hidden = makeIssue($ops, $this->owner, ['title' => 'Hidden initiative', 'type' => 'initiative']);
+    DB::table('issue_scope_events')->insert(['issue_id' => $one->id, 'scope' => 'parent', 'scope_id' => $hidden->id, 'event' => 'joined', 'via' => 'web', 'created_at' => now()]);
+
+    $events = collect(exportJson(exportAs($this, $this->pat))['issues'])->firstWhere('key', $one->key)['scope_events'];
+    expect(collect($events)->map(fn ($e) => [$e['scope'], $e['target'], $e['event']])->all())->toEqualCanonicalizing([
+        ['version', '1.0', 'joined'], ['parent', $epic->key, 'joined'], ['parent', null, 'joined'],
+    ])->and($events[0])->toHaveKeys(['by', 'agent', 'via', 'created_at']);
+
+    $raw = exportZip(exportAs($this, $this->pat))['json'];
+    expect($raw)->not->toContain('OPS-1');
+});
