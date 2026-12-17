@@ -29,7 +29,8 @@ test('an initiative burnup page and CSV leave out children in a project the view
     $page = $this->actingAs($bob)->get(w("/projects/WEB/reports/burnup{$query}"))->getContent();
     $csv = $this->actingAs($bob)->get(w("/projects/WEB/reports/burnup.csv{$query}"))->assertOk()->streamedContent();
 
-    expect($page)->not->toContain('OPS secret')->and($csv)->not->toContain('43')->and($csv)->not->toContain('OPS');
+    // ',43,' is the scope column; a bare '43' also matches the timestamp's minutes or seconds.
+    expect($page)->not->toContain('OPS secret')->and($csv)->not->toMatch('/,43,/')->and($csv)->not->toContain('OPS');
     $this->actingAs($this->ann)->get(w("/projects/WEB/reports/burnup{$query}"))
         ->assertInertia(fn (Assert $p) => $p->where('data.rows', fn ($rows) => collect($rows)->last()['scope'] === 43));
 });
