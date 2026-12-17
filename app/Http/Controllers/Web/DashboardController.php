@@ -33,10 +33,13 @@ class DashboardController extends Controller
             if ($request->header('X-Inertia-Partial-Data')) {
                 return Inertia::location(route('dashboard'));
             }
-            $own = $this->dashboards->ensureDefault($request->user(), $workspace);
+            // Read-only contexts (a support session, a suspended or archived workspace) show the unsaved default instead.
+            $own = $request->attributes->has('support_session') || ! $workspace->isWritable()
+                ? $this->dashboards->defaultFor($request->user(), $workspace)
+                : $this->dashboards->ensureDefault($request->user(), $workspace);
         }
 
-        return $this->page($request, $own->load(['project', 'user:id,name']));
+        return $this->page($request, $own->exists ? $own->load(['project', 'user:id,name']) : $own);
     }
 
     public function show(Request $request, int $dashboard): Response
@@ -59,7 +62,7 @@ class DashboardController extends Controller
                 'id' => $dashboard->id, 'name' => $dashboard->name, 'visibility' => $dashboard->visibility->value, 'project' => $dashboard->project?->key,
                 'owner' => $dashboard->user?->name, 'mine' => $dashboard->user_id === $user->id,
                 // The same rule the edit routes use (DashboardPolicy::update): the owner, or an Admin of the shared project.
-                'can_edit' => Gate::forUser($user)->allows('update', $dashboard),
+                'can_edit' => $dashboard->exists && Gate::forUser($user)->allows('update', $dashboard),
             ],
             'dashboards' => fn () => $this->dashboards->forUser($user)->map(fn (Dashboard $d) => ['id' => $d->id, 'name' => $d->name, 'project' => $d->project?->key, 'mine' => $d->user_id === $user->id])->values()->all(),
             // A closure: a live reload asks for `widgets` only.

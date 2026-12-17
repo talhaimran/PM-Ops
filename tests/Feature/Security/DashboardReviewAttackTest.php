@@ -133,3 +133,18 @@ test('a copy of a shared dashboard keeps no readable trace of a project the copi
     $rest = asToken($token)->getJson("/api/v1/dashboards/{$copy->id}")->assertOk()->json('data.widgets.0');
     expect($rest['settings'])->toBeNull()->and($rest['data'])->toBeNull();
 });
+
+test('opening /dashboard with none yet writes nothing in a suspended workspace or a support session', function () {
+    $this->ws->forceFill(['suspended_at' => now()])->save();
+    $this->actingAs($this->bob)->get(w('/dashboard'))->assertOk()
+        ->assertInertia(fn ($p) => $p->where('dashboard.id', null)->where('dashboard.can_edit', false)->has('widgets'));
+    expect(Dashboard::count())->toBe(0)->and(DashboardWidget::count())->toBe(0);
+
+    $this->ws->forceFill(['suspended_at' => null])->save();
+    $url = app(\App\Services\SupportSessionService::class)->start($this->ws, $this->bob, ['name' => 'Staff', 'email' => 'staff@example.com'], 'Ticket', 30);
+    test()->flushHeaders();
+    app('auth')->forgetGuards();
+    $this->get(parse_url($url, PHP_URL_PATH));
+    $this->get(w('/dashboard'))->assertOk()->assertInertia(fn ($p) => $p->where('dashboard.can_edit', false));
+    expect(Dashboard::count())->toBe(0);
+});

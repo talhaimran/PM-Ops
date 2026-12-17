@@ -18,7 +18,7 @@ import { Copy, LayoutDashboard, Pencil, Plus, Trash2 } from 'lucide-react';
 import { FormEvent, useRef, useState } from 'react';
 
 interface Props {
-    dashboard: { id: number; name: string; visibility: 'private' | 'project'; project: string | null; owner: string | null; mine: boolean; can_edit: boolean };
+    dashboard: { id: number | null; name: string; visibility: 'private' | 'project'; project: string | null; owner: string | null; mine: boolean; can_edit: boolean };
     dashboards: { id: number; name: string; project: string | null; mine: boolean }[];
     widgets: WidgetData[];
     types: string[];
@@ -104,8 +104,8 @@ export default function Show({ dashboard, dashboards, widgets, types, max_widget
             header={
                 <div className="flex flex-wrap items-center gap-3">
                     <h1 className="text-display text-text">{dashboard.name}</h1>
-                    <select aria-label="Dashboard" className={`${selectClass} !h-control-h w-auto max-w-56`} value={dashboard.id} onChange={(e) => router.get(route('dashboards.show', e.target.value))}>
-                        {!dashboards.some((d) => d.id === dashboard.id) && <option value={dashboard.id}>{dashboard.name}</option>}
+                    <select aria-label="Dashboard" className={`${selectClass} !h-control-h w-auto max-w-56`} value={dashboard.id ?? ''} onChange={(e) => router.get(route('dashboards.show', e.target.value))}>
+                        {!dashboards.some((d) => d.id === dashboard.id) && <option value={dashboard.id ?? ''}>{dashboard.name}</option>}
                         {dashboards.map((d) => (
                             <option key={d.id} value={d.id}>
                                 {d.name}{d.project ? ` · ${d.project}` : ''}
@@ -119,7 +119,8 @@ export default function Show({ dashboard, dashboards, widgets, types, max_widget
 
             <div className="space-y-4 px-4 pb-10 md:px-8">
                 <div className="flex flex-wrap items-center gap-2">
-                    {!dashboard.can_edit && <p className="me-auto text-sm text-muted">Shared by {dashboard.owner} in {dashboard.project}. You can copy it to make your own.</p>}
+                    {dashboard.id === null && <p className="me-auto text-sm text-muted">This is the default layout. It is saved when you can make changes.</p>}
+                    {dashboard.id !== null && !dashboard.can_edit && <p className="me-auto text-sm text-muted">Shared by {dashboard.owner} in {dashboard.project}. You can copy it to make your own.</p>}
                     {dashboard.can_edit && (
                         <>
                             <PrimaryButton type="button" onClick={() => setAdding(true)} disabled={widgets.length >= max_widgets} className="!h-control-h-sm">
@@ -132,10 +133,12 @@ export default function Show({ dashboard, dashboards, widgets, types, max_widget
                             </button>
                         </>
                     )}
-                    <button type="button" className={button} onClick={() => router.post(route('dashboards.copy', dashboard.id), {}, { preserveScroll: true })}>
-                        <Copy className="h-4 w-4" aria-hidden="true" />
-                        Copy
-                    </button>
+                    {dashboard.id !== null && (
+                        <button type="button" className={button} onClick={() => router.post(route('dashboards.copy', dashboard.id), {}, { preserveScroll: true })}>
+                            <Copy className="h-4 w-4" aria-hidden="true" />
+                            Copy
+                        </button>
+                    )}
                     <button type="button" className={button} onClick={() => setDialog('new')}>
                         <LayoutDashboard className="h-4 w-4" aria-hidden="true" />
                         New dashboard
@@ -156,11 +159,11 @@ export default function Show({ dashboard, dashboards, widgets, types, max_widget
                         action={dashboard.can_edit ? { label: 'Add widget', onClick: () => setAdding(true) } : undefined}
                     />
                 ) : (
-                    <DashboardGrid dashboardId={dashboard.id} widgets={widgets} edit={dashboard.can_edit} onDragging={(on) => (dragging.current = on)} />
+                    <DashboardGrid dashboardId={dashboard.id ?? 0} widgets={widgets} edit={dashboard.can_edit} onDragging={(on) => (dragging.current = on)} />
                 )}
             </div>
 
-            {adding && <WidgetPicker open dashboardId={dashboard.id} types={types} projects={projects} savedFilters={saved_filters} onClose={() => setAdding(false)} />}
+            {adding && <WidgetPicker open dashboardId={dashboard.id ?? 0} types={types} projects={projects} savedFilters={saved_filters} onClose={() => setAdding(false)} />}
             {dialog && <DashboardDialog show editing={dialog === 'edit' ? dashboard : null} projects={projects} onClose={() => setDialog(null)} />}
             <WarningConfirm
                 open={deleting}
