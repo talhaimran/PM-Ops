@@ -16,6 +16,7 @@ use App\Models\AgentRunChange;
 use App\Models\AiProvider;
 use App\Models\Column;
 use App\Models\Comment;
+use App\Models\Dashboard;
 use App\Models\Issue;
 use App\Models\IssueType;
 use App\Models\Label;
@@ -67,7 +68,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 const B_MARKER = 'B-SECRET';
 
-/** Placeholders: {P} project key, {I} issue key, {C} comment id, {COL}/{COLN} column id/name, {L}/{LN} label id/name, {S}/{SN} sprint id/name, {V}/{VN} version id/name, {T} token id, {INV} invitation id, {AR} approval request id, {N} notification id, {U} user id, {E} member email, {RUN}/{RCH} agent run/change id, {ROLE} custom agent role id, {SF} saved filter id, {CAT} project category id, {G}/{GH} group id/handle, {WH}/{WD} webhook id and delivery id, {GC} GitHub connection id, {AT}/{ATS} attachment id and its link's signed query (for A's prefix). */
+/** Placeholders: {P} project key, {I} issue key, {C} comment id, {COL}/{COLN} column id/name, {L}/{LN} label id/name, {S}/{SN} sprint id/name, {V}/{VN} version id/name, {T} token id, {INV} invitation id, {AR} approval request id, {N} notification id, {U} user id, {E} member email, {RUN}/{RCH} agent run/change id, {ROLE} custom agent role id, {SF} saved filter id, {CAT} project category id, {G}/{GH} group id/handle, {WH}/{WD} webhook id and delivery id, {GC} GitHub connection id, {AT}/{ATS} attachment id and its link's signed query (for A's prefix), {DB}/{DW} dashboard and widget id. */
 function isolationRouteCases(): array
 {
     $confirm = ['confirm' => true];
@@ -146,6 +147,9 @@ function isolationRouteCases(): array
         'GET api/v1/projects/{key}/reports/{report}' => ['api/v1/projects/{P}/reports/burnup?version={VN}', []],
         // 10-R12: B's project, and B's issue as an expand key, answer like missing ones.
         'GET api/v1/projects/{key}/timeline' => ['api/v1/projects/{P}/timeline?expand[]={I}', []],
+        // 10-R15: ann's own private dashboard in B neither lists nor opens from A.
+        'GET api/v1/dashboards' => ['api/v1/dashboards', []],
+        'GET api/v1/dashboards/{dashboard}' => ['api/v1/dashboards/{DB}', []],
 
         // Web, as ann signed in, inside workspace A's URL prefix.
         'PATCH {workspace}/comments/{comment}' => ['alpha/comments/{C}', ['body' => 'x']],
@@ -218,6 +222,15 @@ function isolationRouteCases(): array
         'GET {workspace}/projects/{project}/reports/{report?}' => ['alpha/projects/{P}/reports/cycle_time', []],
         'GET {workspace}/projects/{project}/reports/{report}.csv' => ['alpha/projects/{P}/reports/cycle_time.csv', []],
         'GET {workspace}/projects/{project}/timeline' => ['alpha/projects/{P}/timeline?expand[]={I}', []],
+        // 10-R13: B's dashboard and widget (ann owns both) answer like missing ones; B's project can't be shared into or named by a widget.
+        'POST {workspace}/dashboards' => ['alpha/dashboards', ['name' => 'x', 'visibility' => 'project', 'project' => '{P}']],
+        'PATCH {workspace}/dashboards/{dashboard}' => ['alpha/dashboards/{DB}', ['name' => 'x']],
+        'DELETE {workspace}/dashboards/{dashboard}' => ['alpha/dashboards/{DB}', []],
+        'POST {workspace}/dashboards/{dashboard}/copy' => ['alpha/dashboards/{DB}/copy', []],
+        'PUT {workspace}/dashboards/{dashboard}/layout' => ['alpha/dashboards/{DB}/layout', ['widgets' => [['id' => '{DW}', 'x' => 0, 'y' => 0, 'w' => 1, 'h' => 1]]]],
+        'POST {workspace}/dashboards/{dashboard}/widgets' => ['alpha/dashboards/{DB}/widgets', ['type' => 'breakdown', 'settings' => ['project' => '{P}']]],
+        'PATCH {workspace}/dashboards/{dashboard}/widgets/{widget}' => ['alpha/dashboards/{DB}/widgets/{DW}', ['settings' => []]],
+        'DELETE {workspace}/dashboards/{dashboard}/widgets/{widget}' => ['alpha/dashboards/{DB}/widgets/{DW}', []],
         'GET {workspace}/projects/{project}/backlog' => ['alpha/projects/{P}/backlog', []],
         'POST {workspace}/projects/{project}/columns' => ['alpha/projects/{P}/columns', ['name' => 'x']],
         'POST {workspace}/projects/{project}/columns/{column}/statuses' => ['alpha/projects/{P}/columns/{COL}/statuses', ['status' => '{STN}']],
@@ -409,6 +422,7 @@ function isolationToolCases(): array
         Tools\GetProject::class => ['project' => '{P}'],
         Tools\GetReport::class => ['project' => '{P}', 'report' => 'burnup', 'version' => '{VN}'],
         Tools\GetTimeline::class => ['project' => '{P}', 'expand' => ['{I}']],
+        Tools\GetDashboard::class => ['id' => '{DB}'],
         Tools\CreateProject::class => ['key' => '{P}', 'name' => 'x', '_compare' => false],
         Tools\UpdateProject::class => ['project' => '{P}', 'name' => 'x'],
         Tools\DeleteProject::class => ['project' => '{P}', ...$confirm],
@@ -467,7 +481,7 @@ function isolationToolCases(): array
     ];
 }
 
-const CHILD_PLACEHOLDERS = ['{C}', '{COL}', '{COLN}', '{L}', '{LN}', '{S}', '{SN}', '{V}', '{VN}', '{T}', '{INV}', '{ST}', '{STN}', '{RCH}', '{CAT}', '{G}', '{GH}', '{WH}', '{WD}', '{GC}', '{IT}'];
+const CHILD_PLACEHOLDERS = ['{C}', '{COL}', '{COLN}', '{L}', '{LN}', '{S}', '{SN}', '{V}', '{VN}', '{T}', '{INV}', '{ST}', '{STN}', '{RCH}', '{CAT}', '{G}', '{GH}', '{WH}', '{WD}', '{GC}', '{IT}', '{DW}'];
 
 /** @return array<string, array<string, string>> variant name => placeholder values; paired variants must answer alike. */
 function isolationVariants($t): array
@@ -481,6 +495,7 @@ function isolationVariants($t): array
         '{G}' => (string) $t->bGroup->id, '{GH}' => $t->bGroup->handle,
         '{AT}' => (string) $t->bAttachment->id, '{ATS}' => signedAttachmentQuery($t->bAttachment->id), '{LGS}' => signedLogoQuery(),
         '{WH}' => (string) $t->bWebhook->id, '{WD}' => $t->bDelivery->id, '{GC}' => (string) $t->bGithub->id,
+        '{DB}' => (string) $t->bDashboard->id, '{DW}' => (string) $t->bWidget->id,
     ];
     $missing = [
         '{P}' => 'NOPE', '{I}' => 'NOPE-1', '{C}' => '999999', '{COL}' => '999998', '{COLN}' => 'No such col',
@@ -490,8 +505,9 @@ function isolationVariants($t): array
         '{RUN}' => '999989', '{RCH}' => '999988', '{ROLE}' => '999987', '{SF}' => '999986', '{CAT}' => '999985', '{G}' => '999984', '{GH}' => 'nosuch',
         '{AT}' => '999983', '{ATS}' => signedAttachmentQuery(999983), '{LGS}' => signedLogoQuery(),
         '{WH}' => '999982', '{WD}' => '01ARZ3NDEKTSV4RRFFQ69G5FAV', '{GC}' => '999981',
+        '{DB}' => '999978', '{DW}' => '999977',
     ];
-    $inA = ['{P}' => 'WEB', '{I}' => 'WEB-1', '{RUN}' => (string) $t->aRun->id];
+    $inA = ['{P}' => 'WEB', '{I}' => 'WEB-1', '{RUN}' => (string) $t->aRun->id, '{DB}' => (string) $t->aDashboard->id];
 
     return [
         'b' => $b, 'missing' => $missing,
@@ -566,6 +582,8 @@ function workspaceSnapshot(Workspace $w): string
         DB::table('webhooks')->whereIn('project_id', $projects)->orderBy('id')->get(),
         DB::table('webhook_deliveries')->whereIn('webhook_id', DB::table('webhooks')->whereIn('project_id', $projects)->select('id'))->orderBy('id')->get(),
         DB::table('saved_filter_stars')->whereIn('saved_filter_id', DB::table('saved_filters')->where('workspace_id', $w->id)->select('id'))->orderBy('id')->get(),
+        DB::table('dashboards')->where('workspace_id', $w->id)->orderBy('id')->get(),
+        DB::table('dashboard_widgets')->whereIn('dashboard_id', DB::table('dashboards')->where('workspace_id', $w->id)->select('id'))->orderBy('id')->get(),
     ]));
 }
 
@@ -607,6 +625,9 @@ beforeEach(function () {
     app(GroupService::class)->attach($ops, $this->bGroup, ProjectRole::Member, $this->bob);
     // ann's own private saved filter in B: only the workspace boundary hides it from A.
     $this->bSavedFilter = SavedFilter::create(['workspace_id' => $this->b->id, 'user_id' => $this->ann->id, 'name' => 'B-SECRET filter', 'filter' => ['type' => ['bug']], 'visibility' => 'private']);
+    // 10-R13: ann's own private dashboard in B, with a widget on OPS.
+    $this->bDashboard = Dashboard::create(['workspace_id' => $this->b->id, 'user_id' => $this->ann->id, 'name' => 'B-SECRET dashboard']);
+    $this->bWidget = $this->bDashboard->widgets()->create(['type' => 'breakdown', 'settings' => ['project_id' => $ops->id, 'by' => 'status', 'chart' => 'pie']]);
     Storage::fake('attachments');
     $this->bAttachment = app(AttachmentService::class)->store($opsIssue->setRelation('project', $ops), $this->bob, UploadedFile::fake()->createWithContent('b.txt', 'B-SECRET file'), 'B-SECRET.txt');
     // Spec 7.14: ann is Admin of OPS in B, so only the workspace boundary stops her.
@@ -624,6 +645,8 @@ beforeEach(function () {
     app(SprintService::class)->create($web, ['name' => 'Alpha sprint']);
     app(VersionService::class)->create($web, $this->ann, ['name' => 'Alpha version']);
     $this->annA = app(AgentService::class)->create($this->ann, ['name' => 'ann in A', 'level' => 'delete']);
+    // Empty, so a widget-not-found message lists no ids; a high id, so normalizing never mistakes it for one of B's small ids.
+    $this->aDashboard = Dashboard::forceCreate(['id' => 7000001, 'workspace_id' => $this->a->id, 'user_id' => $this->ann->id, 'name' => 'Alpha dashboard']);
     $this->aRun = AgentRun::create(['workspace_id' => $this->a->id, 'issue_id' => $issue->id, 'issue_key' => 'WEB-1', 'user_id' => $this->ann->id, 'agent_id' => $this->annA[0]->id,
         'role_name' => 'Instruction', 'status' => AgentRunStatus::Finished]);
 
