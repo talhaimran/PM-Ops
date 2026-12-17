@@ -1,14 +1,13 @@
 import WidgetBody, { subtitle, titles, WidgetData } from '@/Components/Dashboard/WidgetBody';
 import WarningConfirm from '@/Components/WarningConfirm';
 import WidgetFrame from '@/Components/Dashboard/WidgetFrame';
-import { Cell, changed, dropAt, place, step, Step } from '@/dashboardGrid';
+import { byPlace, Cell, changed, dropAt, place, step, Step } from '@/dashboardGrid';
 import { DndContext, DragEndEvent, PointerSensor, useDraggable, useSensor, useSensors } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
 import { router } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
 
 const cellOf = (w: WidgetData): Cell => ({ id: w.id, x: w.x, y: w.y, w: w.w, h: w.h });
-const byPlace = (a: Cell, b: Cell) => a.y - b.y || a.x - b.x || a.id - b.id;
 
 function Item({ widget, cell, edit, onStep, onRemove, can }: { widget: WidgetData; cell: Cell; edit: boolean; onStep: (s: Step) => void; onRemove: () => void; can: (s: Step) => boolean }) {
     const move = useDraggable({ id: `m:${widget.id}`, disabled: !edit });

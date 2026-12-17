@@ -7,20 +7,26 @@ import { useEffect, useRef } from 'react';
 export const POLL_MS = 30_000;
 /** How often a deferred reload checks whether the page is free again. */
 export const RESUME_MS = 250;
+/** Events within this long of the first one (a bulk edit sends many) make one reload. */
+export const EVENT_MS = 500;
 
 export type Connection = { connected: () => boolean; stop: () => void };
 export type Connect = (channel: string, onEvent: () => void) => Connection;
 
 /**
  * Reload on each event from `channel` and on a 30 s poll while not connected. While `paused()` (a drag), reloads wait and
- * then run once; events during a reload in flight make one more after it. `alwaysPoll`: the page also shows data no channel
+ * then run once, and a hidden tab counts as paused (no polling in the background; one reload when it is shown again);
+ * a burst of events within EVENT_MS makes one reload; events during a reload in flight make one more after it. `alwaysPoll`: the page also shows data no channel
  * announces (a dashboard's personal widgets), so the 30 s poll stays on while connected. Returns the cleanup.
  */
 export function liveReload(channel: string | string[] | null, reload: (done: () => void) => void, paused: () => boolean, connect: Connect | null, alwaysPoll = false): () => void {
     let busy = false;
     let pending = false;
+    let burst: ReturnType<typeof setTimeout> | undefined;
+    const hidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    const isPaused = () => paused() || hidden();
     const fire = () => {
-        if (busy || paused()) return void (pending = true);
+        if (busy || isPaused()) return void (pending = true);
         busy = true;
         pending = false;
         reload(() => {
@@ -29,13 +35,15 @@ export function liveReload(channel: string | string[] | null, reload: (done: () 
         });
     };
     // Several channels (a dashboard's projects) fire the same reload; live only while all of them are subscribed.
-    const connections = connect ? [channel ?? []].flat().map((c) => connect(c, fire)) : [];
+    const onEvent = () => void (burst ??= setTimeout(() => ((burst = undefined), fire()), EVENT_MS));
+    const connections = connect ? [channel ?? []].flat().map((c) => connect(c, onEvent)) : [];
     const poll = setInterval(() => (!alwaysPoll && connections.length > 0 && connections.every((c) => c.connected())) || fire(), POLL_MS);
-    const resume = setInterval(() => pending && !busy && !paused() && fire(), RESUME_MS);
+    const resume = setInterval(() => pending && !busy && !isPaused() && fire(), RESUME_MS);
 
     return () => {
         clearInterval(poll);
         clearInterval(resume);
+        clearTimeout(burst);
         connections.forEach((c) => c.stop());
     };
 }

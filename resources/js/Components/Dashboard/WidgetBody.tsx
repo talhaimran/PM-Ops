@@ -1,6 +1,6 @@
 import ApprovalCard from '@/Components/ApprovalCard';
 import BarsOrPie from '@/Components/Dashboard/Breakdown';
-import ChartTable from '@/Components/Charts/ChartTable';
+import ChartOrTable from '@/Components/Dashboard/ChartOrTable';
 import LineChart from '@/Components/Charts/LineChart';
 import { chartFor, Data } from '@/Components/Charts/ReportChart';
 import { ChartSeries, summaryOf } from '@/Components/Charts/shared';
@@ -13,7 +13,6 @@ import { unitLabel } from '@/rollup';
 import { ApprovalRequest, EstimateUnit, StatusCategory } from '@/types';
 import { selectClass } from '@/Components/IssueFormModal';
 import { Link, router } from '@inertiajs/react';
-import { ReactNode, useState } from 'react';
 
 /** What the server sends per widget (DashboardService::widgets): `data` is null when `unavailable` says why. */
 export interface WidgetData {
@@ -89,23 +88,6 @@ function Bar({ label, done, total }: { label: string; done: number; total: numbe
     return (
         <div className="h-2 overflow-hidden rounded-pill bg-card-2" role="progressbar" aria-label={label} aria-valuenow={pct(done, total)} aria-valuemin={0} aria-valuemax={100}>
             <div className="h-full bg-c-good" style={{ width: `${pct(done, total)}%` }} />
-        </div>
-    );
-}
-
-/** A chart with its "Table" alternative (10-R14): the same numbers, one toggle. */
-function ChartOrTable({ chart, rows, columns }: { chart: ReactNode; rows: Record<string, string | number | boolean | null>[]; columns: [string, string][] }) {
-    const [table, setTable] = useState(false);
-    if (rows.length === 0) return <EmptyState compact title="No issues in this range." />;
-
-    return (
-        <div>
-            <div className="mb-2 flex justify-end">
-                <button type="button" aria-pressed={table} onClick={() => setTable(!table)} className="rounded-ctl border border-line-2 px-2 py-0.5 text-xs text-text hover:bg-card-2">
-                    {table ? 'Chart' : 'Table'}
-                </button>
-            </div>
-            {table ? <ChartTable rows={rows} columns={columns} /> : chart}
         </div>
     );
 }

@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Services\CurrentWorkspace;
 use App\Services\DashboardService;
 use App\Services\Entitlements;
+use App\Services\ProjectService;
 use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
 
@@ -135,4 +136,15 @@ test('a visit with a dashboard already reads it without the workspace row lock; 
     expect(Dashboard::where('user_id', $this->bob->id)->count())->toBe(0);
     $this->get(w('/dashboard'))->assertOk();
     expect(Dashboard::where('user_id', $this->bob->id)->count())->toBe(1);
+});
+
+test('the pickers always offer what the dashboard already names (even archived), and never what the viewer can\'t see', function () {
+    $d = $this->dashboards->create($this->ann, ['name' => 'Team', 'visibility' => 'project', 'project' => 'WEB']);
+    $this->dashboards->addWidget($d, $this->ann, 'breakdown', ['project' => 'OPS']);
+    $keys = fn ($user) => collect($this->actingAs($user)->get(w("/dashboards/{$d->id}"))->viewData('page')['props']['projects'])->pluck('key')->all();
+    expect($keys($this->vic))->toBe(['WEB']);
+
+    app(ProjectService::class)->archive($this->web, $this->ann);
+
+    expect($keys($this->ann))->toContain('WEB', 'OPS');
 });

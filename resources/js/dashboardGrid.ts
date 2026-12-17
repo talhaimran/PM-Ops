@@ -14,7 +14,7 @@ export interface Cell {
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 const overlaps = (a: Cell, b: Cell) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-const byPlace = (a: Cell, b: Cell) => a.y - b.y || a.x - b.x || a.id - b.id;
+export const byPlace = (a: Cell, b: Cell) => a.y - b.y || a.x - b.x || a.id - b.id;
 
 /** Every cell inside the grid, none overlapping: each one (top to bottom, left to right) rises to the first free row. `fixed` keeps its row. */
 export function pack(cells: Cell[], fixed?: number): Cell[] {

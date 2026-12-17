@@ -67,8 +67,19 @@ class DashboardController extends Controller
             'types' => DashboardService::TYPES,
             'max_widgets' => DashboardService::MAX_WIDGETS,
             // What the add-widget and share pickers offer; the server checks each choice again.
-            'projects' => fn () => $user->accessibleProjects()->active()->orderBy('key')->limit(100)->get()->map(fn ($p) => ['key' => $p->key, 'name' => $p->name])->all(),
-            'saved_filters' => fn () => SavedFilter::visibleTo($user)->orderBy('name')->limit(100)->get(['id', 'name'])->all(),
+            // The first 100, plus what this dashboard already names (its share project, its widgets' projects and filters) when the viewer can see it.
+            'projects' => function () use ($user, $dashboard) {
+                $listed = $user->accessibleProjects()->active()->orderBy('key')->limit(100)->get();
+                $named = $dashboard->widgets()->pluck('settings')->map(fn ($s) => $s['project_id'] ?? null)->push($dashboard->project_id)->filter()->unique()->diff($listed->modelKeys())->all();
+
+                return $listed->concat($named ? $user->accessibleProjects()->whereKey($named)->get() : [])->map(fn ($p) => ['key' => $p->key, 'name' => $p->name])->all();
+            },
+            'saved_filters' => function () use ($user, $dashboard) {
+                $listed = SavedFilter::visibleTo($user)->orderBy('name')->limit(100)->get(['id', 'name']);
+                $named = $dashboard->widgets()->pluck('settings')->map(fn ($s) => $s['saved_filter_id'] ?? null)->filter()->unique()->diff($listed->modelKeys())->all();
+
+                return $listed->concat($named ? SavedFilter::visibleTo($user)->whereKey($named)->get(['id', 'name']) : [])->all();
+            },
         ]);
     }
 

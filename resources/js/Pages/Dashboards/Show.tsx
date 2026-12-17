@@ -96,7 +96,7 @@ export default function Show({ dashboard, dashboards, widgets, types, max_widget
     // 10-R14: events from every project a widget reads, one reload of the widgets only (no server cache).
     const channels = [...new Set(widgets.map((w) => (w.settings as { project_id?: number } | null)?.project_id).filter((id): id is number => !!id))].map((id) => `workspace.${workspace?.id}.project.${id}`);
     // Personal and saved-filter widgets have no project to announce them: the user channel (mentions) covers part, the poll the rest.
-    const personal = widgets.some((w) => !(w.settings as { project_id?: number } | null)?.project_id);
+    const personal = widgets.some((w) => !w.unavailable && !(w.settings as { project_id?: number } | null)?.project_id);
     useLiveReload(workspace ? [...channels, `user.${auth.user.id}`] : null, ['widgets'], { paused: () => dragging.current, alwaysPoll: personal });
 
     return (

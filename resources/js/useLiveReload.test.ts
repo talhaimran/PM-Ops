@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { liveReload, POLL_MS, RESUME_MS, subscription, type Connect } from './useLiveReload.ts';
+import { EVENT_MS, liveReload, POLL_MS, RESUME_MS, subscription, type Connect } from './useLiveReload.ts';
 
 /** A reload that finishes at once, counting calls. */
 function counter() {
@@ -20,7 +20,7 @@ function fakeEcho() {
 }
 
 test('without Echo it polls every 30 s', (t) => {
-    t.mock.timers.enable({ apis: ['setInterval'] });
+    t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
     const { calls, reload } = counter();
     const stop = liveReload('workspace.1.project.2', reload, () => false, null);
 
@@ -37,7 +37,7 @@ test('without Echo it polls every 30 s', (t) => {
 });
 
 test('with no channel it only polls', (t) => {
-    t.mock.timers.enable({ apis: ['setInterval'] });
+    t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
     const { calls, reload } = counter();
     const echo = fakeEcho();
     liveReload(null, reload, () => false, echo.connect)();
@@ -47,7 +47,7 @@ test('with no channel it only polls', (t) => {
 });
 
 test('connected, it stops polling and reloads on each event; dropped, it polls again', (t) => {
-    t.mock.timers.enable({ apis: ['setInterval'] });
+    t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
     const { calls, reload } = counter();
     const echo = fakeEcho();
     const stop = liveReload('user.7', reload, () => false, echo.connect);
@@ -56,6 +56,7 @@ test('connected, it stops polling and reloads on each event; dropped, it polls a
     t.mock.timers.tick(POLL_MS * 3);
     assert.equal(calls.n, 0);
     echo.state.send();
+    t.mock.timers.tick(EVENT_MS);
     assert.equal(calls.n, 1);
 
     echo.state.up = false;
@@ -67,7 +68,7 @@ test('connected, it stops polling and reloads on each event; dropped, it polls a
 });
 
 test('while paused it defers, then reloads once', (t) => {
-    t.mock.timers.enable({ apis: ['setInterval'] });
+    t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
     const { calls, reload } = counter();
     const echo = fakeEcho();
     let dragging = true;
@@ -75,7 +76,7 @@ test('while paused it defers, then reloads once', (t) => {
 
     echo.state.send();
     echo.state.send();
-    t.mock.timers.tick(RESUME_MS * 4);
+    t.mock.timers.tick(EVENT_MS + RESUME_MS * 4);
     assert.equal(calls.n, 0);
 
     dragging = false;
@@ -87,15 +88,18 @@ test('while paused it defers, then reloads once', (t) => {
 });
 
 test('events during a reload in flight make one more reload after it, not one each', (t) => {
-    t.mock.timers.enable({ apis: ['setInterval'] });
+    t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
     let finish = () => {};
     let n = 0;
     const echo = fakeEcho();
     const stop = liveReload('workspace.1.project.2', (done) => (n++, (finish = done)), () => false, echo.connect);
 
     echo.state.send();
+    t.mock.timers.tick(EVENT_MS);
+    assert.equal(n, 1);
     echo.state.send();
     echo.state.send();
+    t.mock.timers.tick(EVENT_MS);
     assert.equal(n, 1);
     finish();
     assert.equal(n, 2);
@@ -115,7 +119,7 @@ function fakeChannel() {
 }
 
 test('a connected socket whose channel subscription fails keeps polling; a successful one stops', (t) => {
-    t.mock.timers.enable({ apis: ['setInterval'] });
+    t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
     const { calls, reload } = counter();
     const refused = fakeChannel();
     const stop = liveReload('workspace.1.project.2', reload, () => false, () => subscription(() => true, refused.channel, () => {}));
@@ -141,7 +145,7 @@ test('a connected socket whose channel subscription fails keeps polling; a succe
 });
 
 test('several channels (a dashboard\'s projects) share one reload; polling stops only while every one is subscribed', (t) => {
-    t.mock.timers.enable({ apis: ['setInterval'] });
+    t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
     const { calls, reload } = counter();
     const ups: Record<string, boolean> = { a: true, b: true };
     const sends: Record<string, () => void> = {};
@@ -153,6 +157,7 @@ test('several channels (a dashboard\'s projects) share one reload; polling stops
     const stop = liveReload(['a', 'b'], reload, () => false, connect);
 
     sends.b();
+    t.mock.timers.tick(EVENT_MS);
     assert.equal(calls.n, 1);
     t.mock.timers.tick(POLL_MS);
     assert.equal(calls.n, 1);
@@ -164,7 +169,7 @@ test('several channels (a dashboard\'s projects) share one reload; polling stops
 });
 
 test('alwaysPoll keeps polling while every channel is subscribed (data no channel announces)', (t) => {
-    t.mock.timers.enable({ apis: ['setInterval'] });
+    t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
     const { calls, reload } = counter();
     const { connect } = fakeEcho();
     const stop = liveReload(['a', 'b'], reload, () => false, connect, true);
@@ -172,4 +177,37 @@ test('alwaysPoll keeps polling while every channel is subscribed (data no channe
     t.mock.timers.tick(POLL_MS);
     assert.equal(calls.n, 1);
     stop();
+});
+
+test('a burst of events makes one reload', (t) => {
+    t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+    const { calls, reload } = counter();
+    const echo = fakeEcho();
+    const stop = liveReload('workspace.1.project.2', reload, () => false, echo.connect);
+
+    for (let i = 0; i < 20; i++) echo.state.send();
+    assert.equal(calls.n, 0);
+    t.mock.timers.tick(EVENT_MS);
+    assert.equal(calls.n, 1);
+    stop();
+});
+
+test('a hidden tab does not poll; shown again, it reloads once', (t) => {
+    t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+    const { calls, reload } = counter();
+    const doc = globalThis as { document?: { visibilityState: string } };
+    doc.document = { visibilityState: 'hidden' };
+    try {
+        const stop = liveReload(null, reload, () => false, null);
+        t.mock.timers.tick(POLL_MS * 3);
+        assert.equal(calls.n, 0);
+        doc.document.visibilityState = 'visible';
+        t.mock.timers.tick(RESUME_MS);
+        assert.equal(calls.n, 1);
+        t.mock.timers.tick(RESUME_MS * 4);
+        assert.equal(calls.n, 1);
+        stop();
+    } finally {
+        delete doc.document;
+    }
 });
