@@ -32,6 +32,7 @@ use App\Models\Webhook;
 use App\Models\WebhookDelivery;
 use App\Models\Workspace;
 use App\Services\AgentRunService;
+use App\Services\BoardService;
 use App\Services\DashboardService;
 use App\Services\ReportService;
 use App\Services\SavedFilterService;
@@ -279,7 +280,7 @@ test('review: the OPS board clears the two old Done issues, keeps the recent one
     $demo = User::where('email', 'demo@example.com')->sole();
     $ops = Project::where('key', 'OPS')->sole();
 
-    $columns = collect(app(App\Services\BoardService::class)->board($ops, [], $demo)['columns'])->keyBy('name');
+    $columns = collect(app(BoardService::class)->board($ops, [], $demo)['columns'])->keyBy('name');
     $done = $columns->first(fn ($c) => $c->statuses->contains(fn ($s) => $s->isDone()));
 
     expect($done->cleared)->toBe(2)
