@@ -7,7 +7,7 @@ import { ProjectHeader } from '@/Components/ProjectNav';
 import WarningConfirm from '@/Components/WarningConfirm';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { peek } from '@/issueUrl';
-import { barBox, DAY_PX, datesToSave, DragMode, dragDates, dragGuard, Own, range, spoken, ticks, xOf, Zoom, ZOOMS } from '@/timeline';
+import { barBox, DAY_PX, datesToSave, DragMode, dragDates, dragGuard, isEmpty, Own, range, spoken, ticks, xOf, Zoom, ZOOMS } from '@/timeline';
 import { Issue, PageProps, Project } from '@/types';
 import { useLiveReload, useProjectChannel } from '@/useLiveReload';
 import { Head, router, usePage } from '@inertiajs/react';
@@ -157,7 +157,7 @@ export default function Timeline({ project, timeline, expand, can }: { project: 
                     {timeline.truncated && <p className="text-sm text-muted">Showing the first {timeline.limits.roots} epics and {timeline.limits.children} children. Open fewer to see the rest.</p>}
                 </div>
 
-                {rows.length === 0 && unscheduled.length === 0 ? (
+                {isEmpty({ rows, unscheduled, releases: timeline.releases }) ? (
                     <EmptyState icon={CalendarRange} title="No epics or initiatives yet" hint="Epics and initiatives show here as bars once they have start or due dates, or children with dates." />
                 ) : (
                     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_16rem]">

@@ -124,3 +124,6 @@ export function dragGuard() {
         },
     };
 }
+
+/** Nothing to draw: no bars, no unscheduled items and no release markers. */
+export const isEmpty = (t: { rows: unknown[]; unscheduled: unknown[]; releases: unknown[] }) => t.rows.length === 0 && t.unscheduled.length === 0 && t.releases.length === 0;

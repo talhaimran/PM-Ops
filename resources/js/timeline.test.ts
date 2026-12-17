@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { barBox, datesToSave, dragDates, dragGuard, nextUnit, range, spoken, ticks, unitStart, widthOf, xOf } from './timeline.ts';
+import { barBox, datesToSave, dragDates, dragGuard, isEmpty, nextUnit, range, spoken, ticks, unitStart, widthOf, xOf } from './timeline.ts';
 
 test('date to x at each zoom, a bar covering its due day', () => {
     assert.equal(xOf('2026-12-16', '2026-12-14', 'weeks'), 56);
@@ -102,4 +102,11 @@ test('a due-only bar stays due-only, a start-only bar start-only; dragging the o
     // The edge that stands in for the missing date moves the one-day bar, earlier too.
     assert.deepEqual(dragDates('2026-12-12', '2026-12-12', -16, 'end', 'months', 'due'), { start: '2026-12-10', due: '2026-12-10' });
     assert.deepEqual(dragDates('2026-12-12', '2026-12-12', 16, 'start', 'months', 'start'), { start: '2026-12-14', due: '2026-12-14' });
+});
+
+test('a timeline with only dated releases is not empty, so its markers show', () => {
+    assert.equal(isEmpty({ rows: [], unscheduled: [], releases: [] }), true);
+    assert.equal(isEmpty({ rows: [], unscheduled: [], releases: [{ date: '2027-01-15' }] }), false);
+    assert.equal(isEmpty({ rows: [{}], unscheduled: [], releases: [] }), false);
+    assert.equal(isEmpty({ rows: [], unscheduled: [{}], releases: [] }), false);
 });
