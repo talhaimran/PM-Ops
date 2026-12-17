@@ -15,7 +15,7 @@ use Laravel\Mcp\Server\Tool;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('get_dashboard')]
-#[Description('A dashboard with every widget\'s data, computed for you (only issues you can see): your own dashboards and those shared with a project you can access. Without id, your default one. Each widget has type, project, data and history_limited; one whose project or saved filter you can\'t see has data null and unavailable saying why.')]
+#[Description('A dashboard with every widget\'s data, computed for you (only issues you can see): your owner\'s dashboards and those shared with a project you can access. Without id, your owner\'s first dashboard, or the default layout when they have none. Each widget has type, project, data and history_limited; one whose project or saved filter you can\'t see has data null and unavailable saying why.')]
 #[IsReadOnly]
 class GetDashboard extends Tool
 {
@@ -34,7 +34,7 @@ class GetDashboard extends Tool
     public function schema(Schema $schema): array
     {
         return [
-            'id' => $schema->integer()->min(1)->description('A dashboard id (REST GET /api/v1/dashboards lists them). Default: your own first dashboard.'),
+            'id' => $schema->integer()->min(1)->description('A dashboard id (REST GET /api/v1/dashboards lists them). Default: your owner\'s first dashboard, or the default layout when they have none.'),
         ];
     }
 }

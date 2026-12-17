@@ -14,7 +14,6 @@ use App\Http\Resources\IssueCardResource;
 use App\Models\Activity;
 use App\Models\ApprovalRequest;
 use App\Models\Column;
-use App\Models\Comment;
 use App\Models\Dashboard;
 use App\Models\DashboardWidget;
 use App\Models\Issue;
@@ -267,16 +266,26 @@ class DashboardService
     public function update(Dashboard $dashboard, User $user, array $data): Dashboard
     {
         Gate::forUser($user)->authorize('update', $dashboard);
-        if (isset($data['name'])) {
-            $dashboard->update(['name' => trim($data['name'])]);
-        }
-        if (isset($data['visibility']) || array_key_exists('project', $data)) {
+        $target = null;
+        // The share target is resolved and checked before anything is written, so a refused share leaves the name as it was.
+        $sharing = isset($data['visibility']) || array_key_exists('project', $data);
+        if ($sharing) {
             $visibility = $data['visibility'] ?? $dashboard->visibility->value;
             $key = $data['project'] ?? $dashboard->project?->key;
             // The same project keeps its sharing as is: its owner may no longer have a write role there.
             $same = $visibility === 'project' && $key !== null && $dashboard->project && strcasecmp($key, $dashboard->project->key) === 0;
-            $this->share($dashboard, $user, $same ? $dashboard->project : $this->savedFilters->shareTarget($user, $visibility, $key, 'dashboard'));
+            $target = $same ? $dashboard->project : $this->savedFilters->shareTarget($user, $visibility, $key, 'dashboard');
         }
+
+        // Share first: it takes the project row before the dashboard row, the order share() always uses.
+        DB::transaction(function () use ($dashboard, $user, $data, $sharing, $target) {
+            if ($sharing) {
+                $this->share($dashboard, $user, $target);
+            }
+            if (isset($data['name'])) {
+                $dashboard->update(['name' => trim($data['name'])]);
+            }
+        });
 
         return $dashboard;
     }
@@ -389,6 +398,7 @@ class DashboardService
     /**
      * 10-R13, 10-D3: the person's own dashboard, made from the default layout the first time (and again when they have
      * none). Checked under the workspace row lock, so two tabs at once make one.
+     * Never call it inside a transaction that has already read: its check would see that older snapshot and miss the other tab's row.
      */
     public function ensureDefault(User $user, Workspace $workspace): Dashboard
     {
@@ -549,10 +559,12 @@ class DashboardService
     /** The latest mentions of the viewer in issues they can see (descriptions, and comments not deleted). */
     private function myMentions(User $viewer): array
     {
-        $mentions = Mention::where('mentioned_user_id', $viewer->id)
-            ->whereIn('issue_id', Issue::visibleTo($viewer)->select('issues.id'))
-            ->where(fn ($q) => $q->whereNull('comment_id')->orWhereIn('comment_id', Comment::select('id')))
-            ->latest('id')->limit(self::ROWS)->get();
+        // Joined on the mention's own comment (by primary key), so the live-comment check stays index-bound.
+        $mentions = Mention::select('mentions.*')->where('mentions.mentioned_user_id', $viewer->id)
+            ->whereIn('mentions.issue_id', Issue::visibleTo($viewer)->select('issues.id'))
+            ->leftJoin('comments', 'comments.id', '=', 'mentions.comment_id')
+            ->where(fn ($q) => $q->whereNull('mentions.comment_id')->orWhereNull('comments.deleted_at'))
+            ->latest('mentions.id')->limit(self::ROWS)->get();
         $issues = Issue::with(IssueService::DISPLAY)->findMany($mentions->pluck('issue_id')->unique())->keyBy('id');
         $by = User::whereKey($mentions->pluck('by_user_id')->filter()->unique())->pluck('name', 'id');
 
@@ -639,13 +651,18 @@ class DashboardService
             ...$this->versions->summary($version->setRelation('project', $project), $viewer)];
     }
 
-    /** ApprovalService::decidableBy, limited to the projects the caller can access (an agent's token scope). */
+    /**
+     * ApprovalService::decidable, limited to the projects the caller can access (an agent's token scope): the oldest ROWS
+     * requests and how many more wait.
+     * shortcut: ApprovalRequestResource looks up the old status of each moved request (one query each), bounded by ROWS; store the name in `action` if that matters.
+     */
     private function pendingApprovals(User $viewer): array
     {
-        $projects = $viewer->accessibleProjects()->pluck('projects.id')->flip();
+        $query = $this->approvals->decidable($viewer, $this->current->get())
+            ->whereHas('issue', fn ($i) => $i->whereIn('project_id', $viewer->accessibleProjects()->select('projects.id')));
+        $total = (clone $query)->count();
 
-        return ApprovalRequestResource::collection($this->approvals->decidableBy($viewer, $this->current->get())
-            ->filter(fn (ApprovalRequest $a) => $projects->has($a->issue->project_id))->values())->resolve();
+        return ['requests' => ApprovalRequestResource::collection($query->limit(self::ROWS)->get())->resolve(), 'more' => max(0, $total - self::ROWS)];
     }
 
     /** @return array{0: list<array>, 1: bool} the project's latest visible activity, clipped by the plan (10-R7) */

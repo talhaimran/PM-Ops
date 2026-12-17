@@ -138,13 +138,26 @@ test('my mentions, watching and pending approvals are the viewer\'s own, and an 
 
     expect(collect(($this->data)($mentions, $this->vic)['data'])->pluck('issue.key')->all())->toBe(['WEB-1'])
         ->and(collect(($this->data)($mentions, $this->ann)['data'])->pluck('issue.key')->all())->toBe(['OPS-1'])
-        ->and(collect(($this->data)($approvals, $this->ann)['data'])->pluck('issue')->sort()->values()->all())->toBe(['OPS-1', 'WEB-1'])
-        ->and(($this->data)($approvals, $this->vic)['data'])->toBe([])
+        ->and(collect(($this->data)($approvals, $this->ann)['data']['requests'])->pluck('issue')->sort()->values()->all())->toBe(['OPS-1', 'WEB-1'])
+        ->and(($this->data)($approvals, $this->vic)['data'])->toBe(['requests' => [], 'more' => 0])
         ->and(collect(($this->data)($watching, $this->ann)['data'])->pluck('key')->sort()->values()->all())->toBe(['OPS-1', 'WEB-1']);
 
     // An agent limited to WEB sees WEB's only.
     $limited = apiAs($this->ann, AgentLevel::Write, ['WEB']);
-    expect(collect(($this->data)($approvals, $limited)['data'])->pluck('issue')->all())->toBe(['WEB-1'])
+    expect(collect(($this->data)($approvals, $limited)['data']['requests'])->pluck('issue')->all())->toBe(['WEB-1'])
         ->and(collect(($this->data)($watching, $limited)['data'])->pluck('key')->all())->toBe(['WEB-1'])
         ->and(($this->data)($mentions, $limited)['data'])->toBe([]);
+});
+
+test('pending approvals shows the 10 oldest requests and how many more wait', function () {
+    [$agent] = makeAgent($this->ann);
+    $done = app(StatusService::class)->resolveFor($this->web, 'Done');
+    foreach (range(1, 12) as $i) {
+        app(ApprovalService::class)->requestDone(makeIssue($this->web, $this->ann)->setRelation('project', $this->web), $this->ann, $agent, $done, 'done');
+    }
+    $widget = $this->dashboards->addWidget($this->dashboards->create($this->ann, ['name' => 'Mine']), $this->ann, 'pending_approvals', []);
+
+    $data = ($this->data)($widget, $this->ann)['data'];
+    expect(collect($data['requests'])->pluck('issue')->all())->toBe(array_map(fn ($n) => "WEB-{$n}", range(1, 10)))
+        ->and($data['more'])->toBe(2);
 });

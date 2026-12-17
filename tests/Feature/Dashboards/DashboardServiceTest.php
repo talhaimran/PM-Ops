@@ -120,3 +120,16 @@ test('forUser lists own private and shared-in-my-projects dashboards; find answe
         ->and(fn () => $this->dashboards->find($this->bob, $annPrivate->id))->toThrow(ValidationException::class);
     expect($this->dashboards->find($this->carl, $shared->id)->id)->toBe($shared->id);
 });
+
+test('M1: a refused share changes nothing, the name included', function () {
+    $d = $this->dashboards->create($this->bob, ['name' => 'Team']);
+
+    expect(fn () => $this->dashboards->update($d, $this->bob, ['name' => 'Renamed', 'visibility' => 'project', 'project' => 'OPS']))->toThrow(ValidationException::class);
+    $this->ops->members()->attach($this->bob, ['role' => ProjectRole::Viewer->value, 'direct_role' => ProjectRole::Viewer->value]);
+    expect(fn () => $this->dashboards->update($d, $this->bob, ['name' => 'Renamed', 'visibility' => 'project', 'project' => 'OPS']))->toThrow(AuthorizationException::class);
+
+    expect($d->fresh()->only(['name', 'project_id']))->toBe(['name' => 'Team', 'project_id' => null])
+        ->and(AuditLog::where('action', 'like', 'dashboard.%')->count())->toBe(0);
+    $this->dashboards->update($d, $this->bob, ['name' => 'Renamed', 'visibility' => 'project', 'project' => 'WEB']);
+    expect($d->fresh()->only(['name', 'project_id']))->toBe(['name' => 'Renamed', 'project_id' => $this->web->id]);
+});

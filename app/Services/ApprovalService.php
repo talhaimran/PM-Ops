@@ -15,6 +15,7 @@ use App\Models\Status;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Support\HistoryWindow;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -171,26 +172,32 @@ class ApprovalService
 
     /**
      * Open requests $viewer can decide in $workspace: their own agents' requests in projects where they can still
-     * make the move, and every request in projects they administer.
-     *
-     * @return Collection<int, ApprovalRequest>
+     * make the move, and every request in projects they administer. The dashboard widget pages this query itself.
      */
-    public function decidableBy(User $viewer, Workspace $workspace): Collection
+    public function decidable(User $viewer, Workspace $workspace): Builder
     {
         $roles = DB::table('project_user')->where('user_id', $viewer->id)->pluck('role', 'project_id');
         $admin = $roles->filter(fn ($r) => $r === ProjectRole::Admin->value)->keys();
         $writer = $roles->filter(fn ($r) => ProjectRole::from($r)->canWrite())->keys();
 
-        // shortcut: the 50 oldest; page it when the Pending approvals widget arrives (step 10).
         return ApprovalRequest::open()
             ->where('workspace_id', $workspace->id)
             ->where(fn ($q) => $q
                 ->whereHas('issue', fn ($i) => $i->whereIn('project_id', $admin))
                 ->orWhere(fn ($q) => $q->where('owner_user_id', $viewer->id)->whereHas('issue', fn ($i) => $i->whereIn('project_id', $writer))))
             ->with(['issue.project', 'issue.status', 'agent.owner'])
-            ->oldest('id')
-            ->limit(50)
-            ->get();
+            ->oldest('id');
+    }
+
+    /**
+     * decidable() as a list for the approvals inbox.
+     * shortcut: the 50 oldest; page it when people have more than 50 waiting (the dashboard widget shows 10 and a count).
+     *
+     * @return Collection<int, ApprovalRequest>
+     */
+    public function decidableBy(User $viewer, Workspace $workspace): Collection
+    {
+        return $this->decidable($viewer, $workspace)->limit(50)->get();
     }
 
     /** A request in the current workspace on an issue $user can see; anything else is "not found". */
