@@ -136,9 +136,12 @@ test('a copy of a shared dashboard keeps no readable trace of a project the copi
 });
 
 test('opening /dashboard with none yet writes nothing in a suspended workspace or a support session', function () {
+    // The unsaved default's widgets need distinct ids: the grid keys cells and React rows by id, so equal ids stack them.
+    $distinct = fn ($widgets) => count($widgets) > 1 && collect($widgets)->pluck('id')->filter()->unique()->count() === count($widgets)
+        && collect($widgets)->map(fn ($w) => "{$w['x']}:{$w['y']}")->unique()->count() === count($widgets);
     $this->ws->forceFill(['suspended_at' => now()])->save();
     $this->actingAs($this->bob)->get(w('/dashboard'))->assertOk()
-        ->assertInertia(fn ($p) => $p->where('dashboard.id', null)->where('dashboard.can_edit', false)->has('widgets'));
+        ->assertInertia(fn ($p) => $p->where('dashboard.id', null)->where('dashboard.can_edit', false)->where('widgets', $distinct));
     expect(Dashboard::count())->toBe(0)->and(DashboardWidget::count())->toBe(0);
 
     $this->ws->forceFill(['suspended_at' => null])->save();
@@ -146,6 +149,6 @@ test('opening /dashboard with none yet writes nothing in a suspended workspace o
     test()->flushHeaders();
     app('auth')->forgetGuards();
     $this->get(parse_url($url, PHP_URL_PATH));
-    $this->get(w('/dashboard'))->assertOk()->assertInertia(fn ($p) => $p->where('dashboard.can_edit', false));
+    $this->get(w('/dashboard'))->assertOk()->assertInertia(fn ($p) => $p->where('dashboard.can_edit', false)->where('widgets', $distinct));
     expect(Dashboard::count())->toBe(0);
 });
