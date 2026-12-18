@@ -75,7 +75,7 @@ test('burnup approximate_before is the table\'s first scope event (about the dep
     $bob = asWorkspaceMember(addMember($this->web, User::factory()->create(), ProjectRole::Viewer));
     [, $bobs] = makeAgent($bob, AgentLevel::Read);
     [, $anns] = makeAgent($this->ann, AgentLevel::Read);
-    $url = 'api/v1/projects/WEB/reports/burnup?epic=WEB-1&measure=count';
+    $url = 'api/v1/projects/WEB/reports/burnup?epic=WEB-1&measure=count&from=2026-10-31';
 
     $forBob = asToken($bobs)->getJson($url)->assertOk();
     expect(asToken($anns)->getJson($url)->json('data.meta.approximate_before'))->toBe('2026-11-01T10:00:00+00:00')

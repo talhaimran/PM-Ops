@@ -457,10 +457,11 @@ class DashboardService
     {
         $widgets = $dashboard->exists ? $dashboard->widgets()->orderBy('y')->orderBy('x')->orderBy('id')->get() : $dashboard->widgets;
 
-        return $widgets->map(function (DashboardWidget $w) use ($viewer) {
+        return $widgets->values()->map(function (DashboardWidget $w, int $i) use ($viewer) {
             $data = $this->widgetData($w, $viewer);
 
-            return ['id' => $w->id, 'type' => $w->type, 'x' => $w->x, 'y' => $w->y, 'w' => $w->w, 'h' => $w->h,
+            // An unsaved default's widgets get -1, -2…: the grid keys by id, and these never reach a write (editing is off).
+            return ['id' => $w->id ?? -($i + 1), 'type' => $w->type, 'x' => $w->x, 'y' => $w->y, 'w' => $w->w, 'h' => $w->h,
                 'settings' => isset($data['unavailable']) ? null : (object) $w->settings, 'project' => null, ...$data];
         })->values()->all();
     }

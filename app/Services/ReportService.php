@@ -75,7 +75,7 @@ class ReportService
         $this->unestimated = $this->approximate = $this->cursors = [];
         $params['label'] ??= $params['labels'] ?? null;
         // Issue counts per status and per day read most naturally; the rest sum estimates.
-        $measure = $params['measure'] ?? (in_array($report, ['cumulative_flow', 'cycle_time'], true) ? 'count' : 'estimate');
+        $measure = $report === 'cycle_time' ? 'count' : ($params['measure'] ?? ($report === 'cumulative_flow' ? 'count' : 'estimate'));
         $workspace = $project->loadMissing('workspace')->workspace;
 
         [$from, $to, $limited, $series, $rows, $meta] = match ($report) {
@@ -283,8 +283,9 @@ class ReportService
             $points['completed'][] = ['x' => $row['at'], 'y' => $row['completed']];
             $rows[] = $row;
         }
-        // shortcut: no scope history before deploy, approximate baseline until then (10-D2).
-        $meta['approximate_before'] = $first ? CarbonImmutable::parse($first, 'UTC')->toIso8601String() : null;
+        // shortcut: no scope history before deploy, approximate baseline until then (10-D2); a range that starts after it is exact.
+        $firstAt = $first ? CarbonImmutable::parse($first, 'UTC') : null;
+        $meta['approximate_before'] = $firstAt && $from->lt($firstAt) ? $firstAt->toIso8601String() : null;
 
         return [$from, $to, $limited, [$this->series('scope', 'Scope', $points['scope']), $this->series('completed', 'Completed', $points['completed'])], $rows, $meta];
     }

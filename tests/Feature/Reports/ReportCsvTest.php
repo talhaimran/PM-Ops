@@ -45,7 +45,7 @@ test('a Free workspace gets the clipped window, same as the page', function () {
 });
 
 test('a sprint report with no sprint is refused, not an empty file', function () {
-    $this->actingAs($this->ann)->get(w('/projects/WEB/reports/burndown.csv'))->assertStatus(302)->assertSessionHasErrors('sprint');
+    $this->actingAs($this->ann)->get(w('/projects/WEB/reports/burndown.csv'))->assertStatus(422);
 });
 
 test('the CSV honours the filters, labels[] included', function () {
@@ -57,4 +57,8 @@ test('the CSV honours the filters, labels[] included', function () {
     $sum = fn (string $line) => array_sum(array_slice(str_getcsv($line, ',', '"', ''), 1));
 
     expect($sum($last('x=1')))->toBe(2)->and($sum($last('labels[]=ui')))->toBe(1)->and($sum($last('priority=low')))->toBe(1);
+});
+
+test('a CSV refusal that is not a 404 is a 422, never a redirect', function () {
+    $this->actingAs($this->ann)->get(w('/projects/WEB/reports/burnup.csv'))->assertStatus(422);
 });

@@ -49,7 +49,7 @@ test('scope steps up when an issue joins, down when one leaves; completed follow
     ])->and(($this->ys)($r, 'scope'))->toEqual([5, 5, 6, 10, 9, 9])
         ->and(($this->ys)($r, 'completed'))->toEqual([0, 0, 0, 3, 3, 3])
         ->and($r['rows'][3])->toEqual(['at' => '2026-12-04T00:00:00+00:00', 'scope' => 10, 'completed' => 3])
-        ->and($r['meta'])->toMatchArray(['approximate_before' => '2026-11-01T10:00:00+00:00', 'version' => '1.0', 'history_limited' => false]);
+        ->and($r['meta'])->toMatchArray(['approximate_before' => null, 'version' => '1.0', 'history_limited' => false]);
 
     expect(($this->ys)(($this->report)(['version' => '1.0', 'from' => '2026-12-01', 'to' => '2026-12-05', 'measure' => 'count']), 'scope'))->toEqual([2, 2, 3, 3, 3, 3]);
 });
@@ -67,7 +67,13 @@ test('a version whose issues have no scope events still says scope before the ta
     IssueScopeEvent::where('issue_id', $five->id)->delete();
 
     $r = ($this->report)(['version' => '2.0', 'from' => '2026-12-05', 'to' => '2026-12-06']);
-    expect($r['meta']['approximate_before'])->toBe('2026-11-01T10:00:00+00:00')->and(($this->ys)($r, 'scope'))->toEqual([0, 0, 4]);
+    expect($r['meta']['approximate_before'])->toBeNull()->and(($this->ys)($r, 'scope'))->toEqual([0, 0, 4]);
+});
+
+test('approximate_before shows only when the range starts before the table\'s first scope event', function () {
+    expect(($this->report)(['version' => '1.0', 'from' => '2026-10-31', 'to' => '2026-11-02'])['meta']['approximate_before'])->toBe('2026-11-01T10:00:00+00:00')
+        ->and(($this->report)(['version' => '1.0', 'from' => '2026-11-01', 'to' => '2026-11-02'])['meta']['approximate_before'])->toBe('2026-11-01T10:00:00+00:00')
+        ->and(($this->report)(['version' => '1.0', 'from' => '2026-11-02', 'to' => '2026-11-03'])['meta']['approximate_before'])->toBeNull();
 });
 
 test('a version\'s default range is its own span: creation (no dates, no events) to now', function () {

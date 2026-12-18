@@ -13,6 +13,7 @@ use App\Models\IssueLink;
 use App\Models\Project;
 use App\Models\Status;
 use App\Models\User;
+use App\Models\Version;
 use Closure;
 use Generator;
 use Illuminate\Support\Collection;
@@ -175,6 +176,11 @@ class ProjectExportService
         $status = DB::table('issue_status_history')->whereIn('issue_id', $ids)->orderBy('id')->get();
         $estimates = DB::table('estimate_history')->whereIn('issue_id', $ids)->orderBy('id')->get();
         $scope = DB::table('sprint_scope_events')->whereIn('issue_id', $ids)->orderBy('id')->get();
+        $joins = DB::table('issue_scope_events')->whereIn('issue_id', $ids)->orderBy('id')->get();
+        // 10-R19 rows name a version (this project's) or a parent; a parent the viewer can't see stays null, never its key.
+        $versionNames = Version::where('project_id', $project->id)->whereIn('id', $joins->where('scope', 'version')->pluck('scope_id'))->pluck('name', 'id');
+        $parentKeys = Issue::visibleTo($viewer)->whereIn('issues.id', $joins->where('scope', 'parent')->pluck('scope_id'))->with('project:id,key')->get(['id', 'project_id', 'number'])
+            ->mapWithKeys(fn (Issue $i) => [$i->id => $i->key]);
         $watchers = DB::table('issue_watchers')->join('users', 'users.id', '=', 'issue_watchers.user_id')->whereIn('issue_id', $ids)
             ->orderBy('users.email')->get(['issue_id', 'users.email'])->groupBy('issue_id');
         $links = $this->links($ids, $viewer);
@@ -182,7 +188,7 @@ class ProjectExportService
         $attachments = Attachment::whereIn('issue_id', $ids)->orderBy('id')->get();
 
         // Everyone named in this chunk, in two queries.
-        $rows = collect([$comments, $comments->flatMap->reactions, $activity, $status, $estimates, $scope, $attachments])->flatten(1);
+        $rows = collect([$comments, $comments->flatMap->reactions, $activity, $status, $estimates, $scope, $joins, $attachments])->flatten(1);
         $people = User::whereIn('id', $rows->pluck('user_id')->filter()->unique())->get(['id', 'name', 'email'])->keyBy('id');
         $agents = Agent::with('owner:id,name')->whereIn('id', $rows->pluck('agent_id')->filter()->unique())->get()->keyBy('id');
         $who = fn ($row) => [
@@ -197,6 +203,7 @@ class ProjectExportService
         $status = $status->groupBy('issue_id');
         $estimates = $estimates->groupBy('issue_id');
         $scope = $scope->groupBy('issue_id');
+        $joins = $joins->groupBy('issue_id');
 
         return $issues->map(fn (Issue $issue) => [
             ...(new IssueResource($issue))->resolve(),
@@ -228,6 +235,10 @@ class ProjectExportService
             ])->all(),
             'sprint_scope_events' => $scope->get($issue->id, collect())->map(fn ($e) => [
                 'sprint' => $sprints->get($e->sprint_id), 'event' => $e->event, 'estimate' => $e->estimate, 'estimate_hours' => $e->estimate_hours === null ? null : (float) $e->estimate_hours, ...$who($e), 'via' => $e->via, 'created_at' => $at($e->created_at),
+            ])->all(),
+            'scope_events' => $joins->get($issue->id, collect())->map(fn ($e) => [
+                'scope' => $e->scope, 'target' => $e->scope === 'version' ? $versionNames->get($e->scope_id) : $parentKeys->get($e->scope_id), 'event' => $e->event,
+                ...$who($e), 'via' => $e->via, 'created_at' => $at($e->created_at),
             ])->all(),
             'estimate_history' => $estimates->get($issue->id, collect())->map(fn ($e) => [
                 // 10-R4: the unit the value is in; decimal columns read as strings, so they go out as numbers.

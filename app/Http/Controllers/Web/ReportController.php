@@ -58,8 +58,7 @@ class ReportController extends Controller
         try {
             $rows = $this->reports->report($project, $request->user(), $report, $request->validated())['rows'];
         } catch (ValidationException $e) {
-            abort_if($e->status === 404, 404);
-            throw $e;
+            abort($e->status === 404 ? 404 : 422, $e->getMessage()); // a download link, so never a redirect back
         }
 
         return response()->streamDownload(function () use ($rows) {

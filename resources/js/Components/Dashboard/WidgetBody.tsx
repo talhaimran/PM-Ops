@@ -187,11 +187,11 @@ export default function WidgetBody({ widget: w }: { widget: WidgetData }) {
         case 'created_vs_resolved': {
             const series: ChartSeries[] = [
                 { name: 'Created', color: 'var(--c-cobalt)', points: d.rows.map((r: { date: string; created: number }) => ({ x: r.date, y: r.created })) },
-                { name: 'Resolved', color: 'var(--c-good)', dashed: true, points: d.rows.map((r: { date: string; resolved: number }) => ({ x: r.date, y: r.resolved })) },
+                { name: 'Resolved (any resolution)', color: 'var(--c-good)', dashed: true, points: d.rows.map((r: { date: string; resolved: number }) => ({ x: r.date, y: r.resolved })) },
             ];
             return (
                 <div>
-                    <ChartOrTable chart={<LineChart series={series} unit="issues" summary={summaryOf(`Created vs resolved, last ${d.days} days`, 'issues', series)} />} rows={d.rows} columns={[['date', 'Date'], ['created', 'Created'], ['resolved', 'Resolved']]} />
+                    <ChartOrTable chart={<LineChart series={series} unit="issues" summary={summaryOf(`Created vs resolved, last ${d.days} days`, 'issues', series)} />} rows={d.rows} columns={[['date', 'Date'], ['created', 'Created'], ['resolved', 'Resolved (any resolution)']]} />
                     {note}
                 </div>
             );
