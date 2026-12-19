@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Services\CustomFieldService;
 use App\Services\IssueService;
 use App\Services\IssueTypeService;
+use App\Services\WorkspaceMemberService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -195,4 +196,24 @@ test('11-R7: usage counts issues and projects the viewer can see and flags the r
         $tier->id => ['issues' => 2, 'projects' => 1, 'hidden' => true],
         $multi->id => ['issues' => 0, 'projects' => 0, 'hidden' => true],
     ]);
+});
+
+test('deleting an account takes its user-field values with it (value_user_id cascades), never a server error', function () {
+    $reviewer = field($this->ws, 'reviewer');
+    $sam = addMember($this->web, User::factory()->create(), ProjectRole::Member);
+    fieldValue(makeIssue($this->web, $this->owner), $reviewer, ['value_user_id' => $sam->id]);
+
+    app(WorkspaceMemberService::class)->deleteAccount($sam);
+
+    expect(User::find($sam->id))->toBeNull()->and(DB::table('issue_field_values')->count())->toBe(0);
+});
+
+test('11-R2: a type\'s field refs match like resolve: any case and any accent', function () {
+    // By name, not key (cafe_creme): only the collation matches "cafe creme" to "Café crème".
+    $this->fields->create($this->ws, $this->owner, ['name' => 'Café crème', 'type' => 'number']);
+    $task = $this->ws->issueTypes()->where('key', 'task')->sole();
+
+    app(IssueTypeService::class)->setFields($task, $this->owner, [['field' => 'cafe creme'], ['field' => 'SEVERITY']]);
+
+    expect($task->fields()->with('field')->get()->map(fn ($b) => $b->field->name)->all())->toBe(['Café crème', 'Severity']);
 });

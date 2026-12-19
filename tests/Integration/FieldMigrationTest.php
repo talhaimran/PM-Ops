@@ -61,5 +61,25 @@ test('up seeds every workspace like a new one; down refuses while own fields or 
         DB::table('custom_fields')->where('catalog', false)->delete();
         Schema::hasTable('custom_fields') && $migration->down();
         $migration->up();
+        // The later migration changed value_user_id to cascade; recreating the tables undid that.
+        (require database_path('migrations/2026_12_27_000001_cascade_field_value_users.php'))->up();
+    }
+});
+
+test('value_user_id cascades on delete; down puts the restrict key back, up again cascades; value rows untouched', function () {
+    $migration = require database_path('migrations/2026_12_27_000001_cascade_field_value_users.php');
+    $ann = User::factory()->create();
+    $acme = makeWorkspace($ann, 'acme');
+    fieldValue(makeIssue(makeProject($ann, 'WEB'), $ann), field($acme, 'reviewer'), ['value_user_id' => $ann->id]);
+    $onDelete = fn () => collect(Schema::getForeignKeys('issue_field_values'))->firstWhere('columns', ['value_user_id'])['on_delete'];
+
+    try {
+        expect($onDelete())->toBe('cascade');
+        $migration->down();
+        expect($onDelete())->toBeIn(['restrict', 'no action'])->and(DB::table('issue_field_values')->count())->toBe(1);
+        $migration->up();
+        expect($onDelete())->toBe('cascade')->and(DB::table('issue_field_values')->value('value_user_id'))->toBe($ann->id);
+    } finally {
+        $onDelete() === 'cascade' || $migration->up();
     }
 });

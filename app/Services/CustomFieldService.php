@@ -64,7 +64,7 @@ class CustomFieldService
         if (array_key_exists('type', $data) && $data['type'] !== $field->type->value) {
             throw ValidationException::withMessages(['type' => "A field's type can't change. Make a new field instead."]);
         }
-        $data = array_intersect_key($this->validated($data, ['name' => ['sometimes', 'required', 'string', 'max:40'], 'help' => ['sometimes', 'nullable', 'string', 'max:500']]), array_flip(['name', 'options', 'help']));
+        $data = $this->validated($data, ['name' => ['sometimes', 'required', 'string', 'max:40'], 'help' => ['sometimes', 'nullable', 'string', 'max:500']], ['name', 'options', 'help']);
 
         return $this->write($field, $actor, 'update', function (CustomField $fresh, Workspace $workspace) use ($actor, $data) {
             if (isset($data['name']) && $data['name'] !== $fresh->name) {
@@ -353,14 +353,20 @@ class CustomFieldService
     /** 11-R8: an option still held by a value (soft-deleted issues included) or a type's default can't be removed. */
     private function ensureOptionsUnused(CustomField $field, array $removed, User $actor): void
     {
+        if (! $removed) {
+            return;
+        }
+        $in = implode(',', array_map('intval', $actor->accessibleProjects()->pluck('projects.id')->all() ?: [0]));
+        // One locking read for every removed option: issues holding it, and how many of those the person can see.
+        $used = DB::table('issue_field_values')->join('issues', 'issues.id', '=', 'issue_field_values.issue_id')
+            ->where('custom_field_id', $field->id)->whereIn('value_number', $removed)->groupBy('value_number')->sharedLock()
+            ->selectRaw("value_number, count(distinct issues.id) as total, count(distinct case when issues.project_id in ({$in}) then issues.id end) as seen")
+            ->get()->keyBy(fn ($r) => (int) $r->value_number);
         foreach ($removed as $id) {
             $name = collect($field->options)->firstWhere('id', $id)['name'];
-            $rows = DB::table('issue_field_values')->join('issues', 'issues.id', '=', 'issue_field_values.issue_id')
-                ->where('custom_field_id', $field->id)->where('value_number', $id)->sharedLock()->pluck('issues.project_id', 'issues.id');
-            if ($rows->isNotEmpty()) {
-                $visible = $actor->accessibleProjects()->pluck('projects.id');
-                $seen = $rows->filter(fn ($project) => $visible->contains($project))->count();
-                $more = $seen < $rows->count() ? ($seen ? ', and others in projects you can\'t see' : ' in projects you can\'t see') : '';
+            if ($row = $used->get($id)) {
+                $seen = (int) $row->seen;
+                $more = $seen < (int) $row->total ? ($seen ? ', and others in projects you can\'t see' : ' in projects you can\'t see') : '';
                 $count = $seen ? " {$seen} ".str('issue')->plural($seen) : ' issues';
                 throw ValidationException::withMessages(['options' => "{$name} is used by{$count}{$more}. Change them first."]);
             }
@@ -373,8 +379,8 @@ class CustomFieldService
         }
     }
 
-    /** Trims the name and help, then checks $rules; `options` and `confirm` pass through for their own checks. */
-    private function validated(array $data, array $rules): array
+    /** Trims the name and help, checks $rules, and keeps only $keys (`options` and `confirm` are checked by their own code). */
+    private function validated(array $data, array $rules, array $keys = ['name', 'type', 'options', 'help', 'confirm']): array
     {
         foreach (['name', 'help'] as $key) {
             if (isset($data[$key]) && is_string($data[$key])) {
@@ -383,6 +389,6 @@ class CustomFieldService
         }
         Validator::make($data, $rules)->validate();
 
-        return array_intersect_key($data, array_flip(['name', 'type', 'options', 'help', 'confirm']));
+        return array_intersect_key($data, array_flip($keys));
     }
 }

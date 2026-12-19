@@ -171,9 +171,8 @@ class IssueTypeService
             $current = IssueTypeField::where('issue_type_id', $fresh->id)->orderBy('position')->get();
             $rows = [];
             foreach ($fields as $i => $entry) {
-                $ref = trim($entry['field']);
-                $field = $all->first(fn ($f) => mb_strtolower($f->name) === mb_strtolower($ref)) ?? $all->first(fn ($f) => $f->key === mb_strtolower($ref))
-                    ?? throw ValidationException::withMessages(["fields.{$i}.field" => "Unknown field \"{$ref}\". Fields in this workspace: ".$all->whereNull('archived_at')->pluck('name')->implode(', ').'.']);
+                // The column's collation matches (any case, any accent), as everywhere else; the row is already locked above.
+                $field = $all->find($this->fields->resolve($workspace, $entry['field'], "fields.{$i}.field")->id);
                 $field->archived_at && throw ValidationException::withMessages(["fields.{$i}.field" => "{$field->name} is archived. Restore it first."]);
                 isset($rows[$field->id]) && throw ValidationException::withMessages(["fields.{$i}.field" => "{$field->name} is listed twice."]);
                 $onCard = (bool) ($entry['on_card'] ?? false);
