@@ -28,7 +28,7 @@ function valueLocker()
 }
 
 /**
- * A real process: 'save' (IssueService::update), 'field' (a CustomFieldService method) or 'bind' (IssueTypeService::setFields),
+ * A real process: 'save' (IssueService::update), 'field' (a CustomFieldService method), 'bind' (IssueTypeService::setFields) or 'run' (AgentRunService::start),
  * as $user (with token $token: their agent). Prints saved, refused: <message> or db: <error>.
  */
 function valueProcess(int $workspace, int $user, string $op, array $arg, ?int $token = null): InvokedProcess
@@ -46,6 +46,7 @@ function valueProcess(int $workspace, int $user, string $op, array $arg, ?int $t
                 'save' => app(App\Services\IssueService::class)->update(App\Models\Issue::findOrFail($arg['issue']), $user, $arg['data']),
                 'field' => app(App\Services\CustomFieldService::class)->{$arg['method']}(App\Models\CustomField::findOrFail($arg['field']), $user, ...($arg['args'] ?? [])),
                 'bind' => app(App\Services\IssueTypeService::class)->setFields(App\Models\IssueType::findOrFail($arg['type']), $user, $arg['fields']),
+                'run' => app(App\Services\AgentRunService::class)->start($user, App\Models\Agent::findOrFail($arg['agent']), App\Models\Issue::findOrFail($arg['issue']), null, 'Triage it'),
             };
             echo 'saved';
         } catch (Illuminate\Validation\ValidationException $e) {
@@ -57,7 +58,8 @@ function valueProcess(int $workspace, int $user, string $op, array $arg, ?int $t
 
     return Process::path(base_path())->env([
         'APP_ENV' => 'testing', 'DB_CONNECTION' => 'mysql', 'DB_DATABASE' => config('database.connections.mysql.database'),
-        'CACHE_STORE' => 'array', 'SESSION_DRIVER' => 'array', 'BROADCAST_CONNECTION' => 'null', 'QUEUE_CONNECTION' => 'sync', 'MAIL_MAILER' => 'array',
+        // A run start queues its job on the database (never runs it here); everything else runs sync.
+        'CACHE_STORE' => 'array', 'SESSION_DRIVER' => 'array', 'BROADCAST_CONNECTION' => 'null', 'QUEUE_CONNECTION' => $op === 'run' ? 'database' : 'sync', 'MAIL_MAILER' => 'array',
         'PM_WS' => (string) $workspace, 'PM_USER' => (string) $user, 'PM_TOKEN' => (string) ($token ?? 0), 'PM_OP' => $op, 'PM_ARG' => json_encode($arg),
     ])->timeout(120)->start([PHP_BINARY, 'artisan', 'tinker', '--execute='.$code]);
 }
@@ -170,4 +172,23 @@ test('carry-in: an agent\'s Done request with custom_fields racing setFields doe
         ->and(Issue::find($this->bug->id)->status->name)->not->toBe('Done')
         ->and(DB::table('approval_requests')->where('issue_id', $this->bug->id)->count())->toBe(1)
         ->and(IssueFieldValue::where('issue_id', $this->bug->id)->count())->toBe(1);
+});
+
+test('fix round 1: an agent\'s save with status and custom_fields racing a run start on the same issue doesn\'t deadlock', function () {
+    aiReady($this->ws);
+    [$agent] = makeAgent($this->ann);
+    $locker = valueLocker();
+    $locker->beginTransaction();
+    $locker->table('workspaces')->where('id', $this->ws->id)->lockForUpdate()->first();
+    // The run start queues first on the workspace row; it then inserts agent_runs, which share-locks the issue.
+    $run = valueProcess($this->ws->id, $this->ann->id, 'run', ['agent' => $agent->id, 'issue' => $this->bug->id]);
+    waitForWaiters(1, ['%`workspaces`%for update%']);
+    $save = valueProcess($this->ws->id, $this->ann->id, 'save', ['issue' => $this->bug->id, 'data' => ['status' => 'In Progress', 'custom_fields' => ['severity' => 'S2']]], $agent->token()->sole()->id);
+    // The save waits on the workspace row: before its issue row (or, out of order, holding it).
+    waitForWaiters(2, ['%`workspaces`%for update%', '%`workspaces`%share mode%']);
+    $locker->commit();
+
+    expect(outputs([$run, $save]))->toBe(['saved', 'saved'])
+        ->and(DB::table('agent_runs')->where('issue_id', $this->bug->id)->count())->toBe(1)
+        ->and(Issue::find($this->bug->id)->status->name)->toBe('In Progress');
 });

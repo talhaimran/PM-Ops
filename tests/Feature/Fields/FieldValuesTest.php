@@ -87,6 +87,7 @@ test('readable errors per kind, keyed custom_fields.<key>, listing the valid opt
         [['business_value' => 1e16], 'business_value', 'Business value takes a number from -999,999,999,999,999 to 999,999,999,999,999 with up to 4 decimals.'],
         [['target_launch_date' => '2027-02-30'], 'target_launch_date', 'Target launch date takes a date like 2027-01-31.'],
         [['target_launch_date' => '31/01/2027'], 'target_launch_date', 'Target launch date takes a date like 2027-01-31.'],
+        [['target_launch_date' => "2027-01-31\n"], 'target_launch_date', 'Target launch date takes a date like 2027-01-31.'],
         [['browser_device' => array_fill(0, 21, 'Safari')], 'browser_device', 'Browser / device takes at most 20 options.'],
         [['browser_device' => ['Safari', 'safari']], 'browser_device', 'Browser / device lists "safari" twice.'],
         [['browser_device' => 'Safari'], 'browser_device', 'Browser / device takes a list of option names. Options: Chrome, Firefox, Safari, Edge, iOS, Android.'],
@@ -108,6 +109,9 @@ test('readable errors per kind, keyed custom_fields.<key>, listing the valid opt
     }
     expect(fn () => $this->issues->update($this->bug->fresh(), $this->ann, ['custom_fields' => ['S1']]))
         ->toThrow(ValidationException::class, 'custom_fields maps field keys to values, e.g. {"severity": "S1"}.');
+
+    // The same field by key and by name is ambiguous.
+    expect(($this->refusal)(['severity' => 'S1', 'Severity' => 'S2']))->toBe(['custom_fields.severity' => ['Severity is named twice.']]);
 
     expect(IssueFieldValue::count())->toBe(0)->and($this->bug->fresh()->version)->toBe(1);
 });

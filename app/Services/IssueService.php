@@ -290,6 +290,13 @@ class IssueService
             if ($projects) {
                 Project::whereIn('id', array_unique($projects))->orderBy('id')->lockForUpdate()->get();
             }
+            if (isset($data['status']) && $actor->agent()) {
+                // An agent's move may open a Done request, whose insert share-locks the workspace row (FK). Taken now, after the
+                // project rows (status was sent) and before any issue, type or field row: CLAUDE.md's project → workspace → issue
+                // order, so neither a run start (workspace row, then the issue) nor a settings write (workspace row, then type
+                // and field rows) can close a cycle with it.
+                Workspace::whereKey(Project::whereKey($issue->project_id)->value('workspace_id'))->sharedLock()->first();
+            }
             if ($reach || $related) {
                 Issue::withTrashed()->whereIn('id', [$issue->id, ...array_keys($reach), ...$related])->orderBy('id')->lockForUpdate()->get(['id']);
             }
@@ -310,12 +317,6 @@ class IssueService
                 throw ValidationException::withMessages(['due_date' => 'Links or dates changed while shifting. Try again.'])->status(409);
             }
             $issue->loadMissing(self::DISPLAY);
-            if (isset($data['status']) && (isset($data['type']) || array_key_exists('custom_fields', $data)) && $actor->agent()) {
-                // An agent's move may open a Done request, whose insert share-locks the workspace row (FK). Taken here, before
-                // the type and field rows below are share-locked, so a settings write (workspace row, then type and field rows)
-                // can't close a cycle with it (step 11 lock order). The project row is held already: status was sent.
-                Workspace::whereKey($issue->project->workspace_id)->sharedLock()->first();
-            }
             $before = $this->snapshot($issue);
             [$fromStatus, $fromSprint, $fromParent] = [$issue->status, $issue->sprint, $issue->parent_id];
             $wasDone = $issue->status->isDone();

@@ -67,6 +67,7 @@ class FieldValueService
             if (! $restoring && ! $bound->has($field->id)) {
                 throw ValidationException::withMessages([$key => "{$field->name} isn't a field of {$type->name}. {$keys()}"]);
             }
+            isset($named[$field->id]) && throw ValidationException::withMessages(["custom_fields.{$field->key}" => "{$field->name} is named twice."]);
             $named[$field->id] = true;
             $rows = $this->parse($field, $value, $key, $project, $issue, $restoring);
             if ($rows !== null) {
@@ -270,8 +271,13 @@ class FieldValueService
         return match ($field->type) {
             // The kinds a type default takes share its parsing (CustomFieldService::defaultValue).
             FieldType::Select, FieldType::MultiSelect, FieldType::Checkbox, FieldType::Number, FieldType::ShortText => $this->rows($field, $this->fields->defaultValue($field, $value, $key)),
-            FieldType::LongText => is_string($value) && mb_strlen($value) <= 20000 ? [['value_text' => $value]] : $fail("{$field->name} takes Markdown text up to 20,000 characters."),
-            FieldType::Date => is_string($value) && preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $value, $m) && checkdate((int) $m[2], (int) $m[3], (int) $m[1])
+            FieldType::LongText => match (true) {
+                ! is_string($value) || mb_strlen($value) > 20000 => $fail("{$field->name} takes Markdown text up to 20,000 characters."),
+                // value_text is TEXT (65,535 bytes): 20,000 characters of emoji don't fit.
+                strlen($value) > 65535 => $fail("{$field->name} is too long. Keep it under 20,000 characters (fewer with emoji)."),
+                default => [['value_text' => $value]],
+            },
+            FieldType::Date => is_string($value) && preg_match('/^(\d{4})-(\d{2})-(\d{2})\z/', $value, $m) && checkdate((int) $m[2], (int) $m[3], (int) $m[1])
                 ? [['value_date' => $value]] : $fail("{$field->name} takes a date like 2027-01-31."),
             FieldType::Url => [['value_text' => $this->url($field, $value, $fail)]],
             FieldType::User => ($id = $this->userId($field, $value, $fail, $project, $issue, $restoring)) ? [['value_user_id' => $id]] : null,
