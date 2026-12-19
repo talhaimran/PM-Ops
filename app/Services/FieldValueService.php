@@ -221,7 +221,8 @@ class FieldValueService
                 ...match ($field->type) {
                     FieldType::ShortText => ['type' => 'string', 'maxLength' => FieldType::SHORT_MAX],
                     FieldType::LongText => ['type' => 'string', 'maxLength' => FieldType::LONG_MAX],
-                    FieldType::Number => ['type' => 'number', 'minimum' => -FieldType::NUMBER_MAX, 'maximum' => FieldType::NUMBER_MAX],
+                    FieldType::Number => ['type' => 'number', 'minimum' => -FieldType::NUMBER_MAX, 'maximum' => FieldType::NUMBER_MAX,
+                        'multipleOf' => 10 ** -FieldType::NUMBER_DECIMALS, '$comment' => ucfirst(FieldType::NUMBER_RULE).'.'],
                     FieldType::Date => ['type' => 'string', 'format' => 'date'],
                     FieldType::Select => ['type' => 'string', 'enum' => $names],
                     FieldType::MultiSelect => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => $names], 'maxItems' => FieldType::MULTI_MAX, 'uniqueItems' => true],
@@ -257,7 +258,7 @@ class FieldValueService
         return match ($field->type) {
             // The kinds a type default takes share its parsing (CustomFieldService::defaultValue).
             FieldType::Select, FieldType::MultiSelect, FieldType::Checkbox, FieldType::ShortText => $this->rows($field, $this->fields->defaultValue($field, $value, $key)),
-            // Stored as the checked string (a float drops digits past ~15); one that isn't a number gets defaultValue's refusal.
+            // Stored as the normal string (no float on the way); one that breaks the rule gets defaultValue's refusal.
             FieldType::Number => [['value_number' => CustomFieldService::number($value) ?? $this->fields->defaultValue($field, $value, $key)]],
             FieldType::LongText => match (true) {
                 ! is_string($value) || mb_strlen($value) > FieldType::LONG_MAX => $fail("{$field->name} takes Markdown text up to ".number_format(FieldType::LONG_MAX).' characters.'),
@@ -314,7 +315,9 @@ class FieldValueService
     {
         return match ($field->type) {
             FieldType::MultiSelect => array_map(fn ($id) => ['value_number' => $id], (array) $stored),
-            FieldType::Select, FieldType::Number => [['value_number' => $stored]],
+            FieldType::Select => [['value_number' => $stored]],
+            // A default is a JSON number: its shortest form is exact within the digit rule (a string cast could round it).
+            FieldType::Number => [['value_number' => CustomFieldService::number($stored)]],
             FieldType::Checkbox => [['value_number' => 1]],
             default => [['value_text' => $stored]],
         };
@@ -328,7 +331,7 @@ class FieldValueService
         return match ($field->type) {
             FieldType::Select => $option($rows[0]),
             FieldType::MultiSelect => $rows->map($option)->filter()->values()->all(),
-            FieldType::Number => self::number($rows[0]->value_number),
+            FieldType::Number => str_contains($n = self::number($rows[0]->value_number), '.') ? (float) $n : (int) $n,
             FieldType::Date => $rows[0]->value_date?->format('Y-m-d'),
             FieldType::Checkbox => true,
             FieldType::User => $input ? $rows[0]->user?->email : $rows[0]->user?->name,
@@ -343,6 +346,8 @@ class FieldValueService
             FieldType::MultiSelect => implode(', ', $this->value($field, $rows)),
             FieldType::Checkbox => 'Yes',
             FieldType::User => (string) $rows[0]->user?->email,
+            // The normal string, never a float cast (PHP's precision setting rounds those), so a change always shows.
+            FieldType::Number => self::number($rows[0]->value_number),
             default => (string) $this->value($field, $rows),
         };
     }
@@ -359,14 +364,9 @@ class FieldValueService
         };
     }
 
-    /** decimal(20,4) "8.5000" as 8.5, "8.0000" as 8. */
-    private static function number(string $stored): int|float
+    /** A stored decimal(20,4) ("8.5000") in normal form ("8.5"); a row from before the digit rule keeps its digits. */
+    private static function number(string $stored): string
     {
-        if (! str_contains($stored, '.')) {
-            return (int) $stored;
-        }
-        $trimmed = rtrim(rtrim($stored, '0'), '.');
-
-        return str_contains($trimmed, '.') ? (float) $trimmed : (int) $trimmed;
+        return CustomFieldService::number($stored) ?? (str_contains($stored, '.') ? rtrim(rtrim($stored, '0'), '.') : $stored);
     }
 }

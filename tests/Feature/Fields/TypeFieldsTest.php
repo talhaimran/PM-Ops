@@ -80,7 +80,7 @@ test('11-R9: defaults are validated as values and only some kinds take one', fun
     'multi duplicate' => ['browser_device', ['Chrome', 'chrome'], 'Browser / device lists "chrome" twice.'],
     'multi too many' => ['browser_device', array_fill(0, 21, 'Chrome'), 'Browser / device takes at most 20 options.'],
     'multi string' => ['browser_device', 'Chrome', 'Browser / device takes a list of option names.'],
-    'number with letters' => ['business_value', '12abc', 'Business value takes a number from -999,999,999,999,999 to 999,999,999,999,999 with up to 4 decimals.'],
+    'number with letters' => ['business_value', '12abc', 'Business value takes a number with at most 15 digits, up to 4 after the point.'],
     'number overflow' => ['business_value', 1e400, 'Business value takes a number'],
     'number too precise' => ['business_value', '1.23456', 'Business value takes a number'],
     'checkbox' => ['approved', 'yes', 'Approved takes true or false.'],

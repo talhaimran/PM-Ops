@@ -6,6 +6,8 @@ use App\Models\Issue;
 use App\Models\IssueFieldValue;
 use App\Models\User;
 use App\Models\WebhookDelivery;
+use App\Services\CustomFieldService;
+use App\Services\FieldValueService;
 use App\Services\IssueService;
 use App\Services\IssueTypeService;
 use App\Services\ProjectService;
@@ -101,14 +103,44 @@ test('the issue.updated webhook carries the change and the values with people by
         ->and(json_encode($payload))->not->toContain('@example.com');
 });
 
-test('numbers keep every digit the field allows: stored exactly, read back over REST', function () {
-    foreach (['12345678901.1234', '-999999999999999.9999', '999999999999999', '0.0001'] as $n) {
-        asToken($this->token)->patchJson('/api/v1/issues/WEB-1', ['custom_fields' => ['business_value' => $n], 'version' => Issue::sole()->version])->assertOk();
-        expect(IssueFieldValue::sole()->value_number)->toBe(str_contains($n, '.') ? $n : "{$n}.0000");
-        $json = asToken($this->token)->getJson('/api/v1/issues/WEB-1?fields=custom_fields')->assertOk()->getContent();
-        // 15 significant digits or fewer come back as that JSON number; more than a float holds keep their value as stored.
-        strlen(ltrim(str_replace(['-', '.'], '', $n), '0')) <= 15
-            ? expect($json)->toContain('"business_value":'.$n)
-            : expect(json_decode($json, true)['data']['custom_fields']['business_value'])->toEqual((float) $n);
+test('numbers: at most 15 digits, 4 after the point; stored, read (REST, MCP) and logged exactly in one normal form', function () {
+    // [sent, normal form]: leading zeros and trailing zeros after the point don't count, so 0012.50 is 12.5.
+    foreach ([['99999999999.9999', '99999999999.9999'], ['999999999999999', '999999999999999'], ['-0.0001', '-0.0001'], ['0012.50', '12.5'], ['-0', '0']] as [$sent, $n]) {
+        asToken($this->token)->patchJson('/api/v1/issues/WEB-1', ['custom_fields' => ['business_value' => $sent], 'version' => Issue::sole()->version])->assertOk();
+        expect(CustomFieldService::number(IssueFieldValue::sole()->value_number))->toBe($n)
+            ->and(asToken($this->token)->getJson('/api/v1/issues/WEB-1?fields=custom_fields')->assertOk()->getContent())->toContain('"business_value":'.$n.'}')
+            ->and(mcpJson($this->token, 'get_issue', ['issue' => 'WEB-1'])['custom_fields']['business_value'])->toBe(str_contains($n, '.') ? (float) $n : (int) $n);
     }
+    foreach (['9999999999999999', '1234567890123.4567', '12345678901.12345', '0.00001', 1e16, '1e3'] as $bad) {
+        asToken($this->token)->patchJson('/api/v1/issues/WEB-1', ['custom_fields' => ['business_value' => $bad], 'version' => Issue::sole()->version])
+            ->assertUnprocessable()->assertJsonValidationErrors(['custom_fields.business_value' => 'Business value takes a number with at most 15 digits, up to 4 after the point.']);
+    }
+});
+
+test('a nearby number is a change: logged with both exact values and the version bumped', function () {
+    asToken($this->token)->patchJson('/api/v1/issues/WEB-1', ['custom_fields' => ['business_value' => 12345678901.1234], 'version' => 1])->assertOk();
+    asToken($this->token)->patchJson('/api/v1/issues/WEB-1', ['custom_fields' => ['business_value' => 12345678901.1235], 'version' => 2])
+        ->assertOk()->assertJsonPath('data.version', 3);
+    expect(Issue::sole()->activities()->latest('id')->first()->changes['field:business_value'])->toEqual(['from' => '12345678901.1234', 'to' => '12345678901.1235']);
+    // The same value again is no change.
+    asToken($this->token)->patchJson('/api/v1/issues/WEB-1', ['custom_fields' => ['business_value' => '12345678901.12350'], 'version' => 3])->assertOk()->assertJsonPath('data.version', 3);
+});
+
+test('a 15-digit default, a clone and an Undo keep every digit', function () {
+    $bug = $this->ws->issueTypes()->where('key', 'bug')->sole();
+    app(IssueTypeService::class)->setFields($bug, $this->ann, [['field' => 'business_value', 'default' => '99999999999.9999']]);
+    expect(app(FieldValueService::class)->schema($bug)['properties']->business_value['default'])->toBe(99999999999.9999);
+    $made = app(IssueService::class)->create($this->web, $this->ann, ['title' => 'Default', 'type' => 'bug']);
+    expect(app(FieldValueService::class)->present($made->fresh())['business_value'])->toBe(99999999999.9999);
+
+    $issue = Issue::where('number', 1)->sole();
+    app(IssueService::class)->update($issue, $this->ann, ['custom_fields' => ['business_value' => '-12345678901.1234']]);
+    $clone = app(IssueService::class)->clone($issue->fresh(), $this->ann);
+    expect(IssueFieldValue::where('issue_id', $clone->id)->sole()->value_number)->toBe('-12345678901.1234');
+
+    // Undo sends back what UndoService captured before the edit.
+    $before = app(FieldValueService::class)->input($issue->fresh(), refs: ['business_value']);
+    app(IssueService::class)->update($issue->fresh(), $this->ann, ['custom_fields' => ['business_value' => 1]]);
+    app(IssueService::class)->update($issue->fresh(), $this->ann, ['custom_fields' => $before], 'undid');
+    expect(IssueFieldValue::where('issue_id', $issue->id)->sole()->value_number)->toBe('-12345678901.1234');
 });

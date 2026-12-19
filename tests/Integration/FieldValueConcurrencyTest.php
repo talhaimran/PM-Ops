@@ -28,7 +28,8 @@ function valueLocker()
 }
 
 /**
- * A real process: 'save' (IssueService::update), 'field' (a CustomFieldService method), 'bind' (IssueTypeService::setFields), 'bulk' (IssueService::updateMany) or 'run' (AgentRunService::start),
+ * A real process: 'save' (IssueService::update), 'field' (a CustomFieldService method), 'bind' (IssueTypeService::setFields), 'bulk' (IssueService::updateMany), 'create' (IssueService::create),
+ * 'archive' (ProjectService::archive) or 'run' (AgentRunService::start),
  * as $user (with token $token: their agent). Prints saved, refused: <message> or db: <error>.
  */
 function valueProcess(int $workspace, int $user, string $op, array $arg, ?int $token = null): InvokedProcess
@@ -47,11 +48,15 @@ function valueProcess(int $workspace, int $user, string $op, array $arg, ?int $t
                 'field' => app(App\Services\CustomFieldService::class)->{$arg['method']}(App\Models\CustomField::findOrFail($arg['field']), $user, ...($arg['args'] ?? [])),
                 'bind' => app(App\Services\IssueTypeService::class)->setFields(App\Models\IssueType::findOrFail($arg['type']), $user, $arg['fields']),
                 'bulk' => app(App\Services\IssueService::class)->updateMany($user, $arg['items']),
+                'create' => app(App\Services\IssueService::class)->create(App\Models\Project::findOrFail($arg['project']), $user, $arg['data']),
+                'archive' => app(App\Services\ProjectService::class)->archive(App\Models\Project::findOrFail($arg['project']), $user),
                 'run' => app(App\Services\AgentRunService::class)->start($user, App\Models\Agent::findOrFail($arg['agent']), App\Models\Issue::findOrFail($arg['issue']), null, 'Triage it'),
             };
             echo 'saved';
         } catch (Illuminate\Validation\ValidationException $e) {
             echo 'refused: '.collect($e->errors())->flatten()->first();
+        } catch (Illuminate\Auth\Access\AuthorizationException $e) {
+            echo 'refused: '.$e->getMessage();
         } catch (Illuminate\Database\QueryException $e) {
             echo 'db: '.$e->getMessage();
         }
@@ -212,4 +217,41 @@ test('fix round 2: an agent\'s bulk update with status racing a run start on one
     expect(outputs([$run, $bulk]))->toBe(['saved', 'saved'])
         ->and(DB::table('agent_runs')->where('issue_id', $this->bug->id)->count())->toBe(1)
         ->and(Issue::find($this->bug->id)->status->name)->toBe('In Progress');
+});
+
+test('PR 105 review: a field-only save racing an archive commits before it or is refused, never written after it', function () {
+    // The save holds its project row (shared) while it waits for the issue row, so the archive waits for the save.
+    $locker = valueLocker();
+    $locker->beginTransaction();
+    $locker->table('issues')->where('id', $this->bug->id)->lockForUpdate()->first();
+    $save = valueProcess($this->ws->id, $this->ann->id, 'save', ['issue' => $this->bug->id, 'data' => ['custom_fields' => ['score' => 7]]]);
+    waitForWaiters(1, ['%`issues`%for update%']);
+    $archive = valueProcess($this->ws->id, $this->ann->id, 'archive', ['project' => $this->web->id]);
+    waitForWaiters(2, ['%`issues`%for update%', '%`projects`%for update%']);
+    $locker->commit();
+    expect(outputs([$save, $archive]))->toBe(['saved', 'saved']);
+
+    // Archived now: the next field-only save waits behind a held project row, then sees the archive and is refused.
+    $locker->beginTransaction();
+    $locker->table('projects')->where('id', $this->web->id)->lockForUpdate()->first();
+    $late = valueProcess($this->ws->id, $this->ann->id, 'save', ['issue' => $this->bug->id, 'data' => ['custom_fields' => ['score' => 9]]]);
+    waitForWaiters(1, ['%`projects`%share mode%']);
+    $locker->commit();
+
+    expect(outputs([$late]))->toBe(['refused: WEB is archived. Restore it to make changes.'])
+        ->and(IssueFieldValue::where('issue_id', $this->bug->id)->where('custom_field_id', $this->score->id)->value('value_number'))->toBe('7.0000');
+});
+
+test('PR 105 review: a create racing an archive is refused once the archive commits', function () {
+    $locker = valueLocker();
+    $locker->beginTransaction();
+    $locker->table('projects')->where('id', $this->web->id)->lockForUpdate()->first();
+    $archive = valueProcess($this->ws->id, $this->ann->id, 'archive', ['project' => $this->web->id]);
+    waitForWaiters(1, ['%`projects`%for update%']);
+    $create = valueProcess($this->ws->id, $this->ann->id, 'create', ['project' => $this->web->id, 'data' => ['title' => 'Late', 'type' => 'bug', 'custom_fields' => ['score' => 3]]]);
+    waitForWaiters(2, ['%`projects`%for update%']);
+    $locker->commit();
+
+    expect(outputs([$archive, $create]))->toBe(['saved', 'refused: WEB is archived. Restore it to make changes.'])
+        ->and(Issue::where('title', 'Late')->exists())->toBeFalse();
 });

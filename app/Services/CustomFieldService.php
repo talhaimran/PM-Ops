@@ -228,16 +228,19 @@ class CustomFieldService
                 return $ids;
             })(),
             FieldType::Checkbox => $value === true ? true : $fail("{$field->name} takes true or false."),
+            // Within the digit rule a float is exact, so the default is kept as a JSON number.
             FieldType::Number => ($s = self::number($value)) !== null
                 ? (str_contains($s, '.') ? (float) $s : (int) $s)
-                : $fail("{$field->name} takes a number from -".number_format(FieldType::NUMBER_MAX).' to '.number_format(FieldType::NUMBER_MAX).' with up to '.FieldType::NUMBER_DECIMALS.' decimals.'),
+                : $fail("{$field->name} takes a number with ".FieldType::NUMBER_RULE.'.'),
             FieldType::ShortText => is_string($value) && ($s = trim($value)) !== '' && mb_strlen($s) <= FieldType::SHORT_MAX ? $s : $fail("{$field->name} takes text up to ".FieldType::SHORT_MAX.' characters.'),
         };
     }
 
     /**
-     * A number value as the checked decimal string (every digit kept: a float holds ~15), or null when it isn't one in
-     * 11-R1's range. A JSON float is read in its shortest exact form, so 1e16 and INF are refused.
+     * A number value (or a stored decimal(20,4) string) in its one normal form: no leading zeros, no trailing zeros after
+     * the point, no "-0" ("0012.50" is "12.5"), or null when it breaks FieldType's digit rule or isn't a plain decimal.
+     * A JSON float is read in its shortest exact form, so 1e16 and INF are refused. Values are compared and logged in
+     * this form, so two different numbers never read the same.
      */
     public static function number(mixed $value): ?string
     {
@@ -247,9 +250,16 @@ class CustomFieldService
             is_string($value) => trim($value),
             default => '',
         };
-        $digits = strlen((string) FieldType::NUMBER_MAX);
+        if (strlen($s) > 64 || ! preg_match('/^(-?)(\d+)(?:\.(\d+))?\z/', $s, $m)) {
+            return null;
+        }
+        [$int, $fraction] = [ltrim($m[2], '0'), rtrim($m[3] ?? '', '0')];
+        if (strlen($fraction) > FieldType::NUMBER_DECIMALS || strlen($int) + strlen($fraction) > FieldType::NUMBER_DIGITS) {
+            return null;
+        }
+        $n = ($int === '' ? '0' : $int).($fraction === '' ? '' : ".{$fraction}");
 
-        return preg_match('/^-?\d{1,'.$digits.'}(\.\d{1,'.FieldType::NUMBER_DECIMALS.'})?\z/', $s) ? $s : null;
+        return $n === '0' ? $n : $m[1].$n;
     }
 
     /**

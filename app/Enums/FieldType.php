@@ -24,10 +24,18 @@ enum FieldType: string
 
     public const MULTI_MAX = 20;
 
-    /** Numbers run from -NUMBER_MAX to NUMBER_MAX with up to NUMBER_DECIMALS decimals (decimal(20,4)). */
-    public const NUMBER_MAX = 999999999999999;
+    /**
+     * Owner ruling on 11-R1: a number has at most NUMBER_DIGITS digits, at most NUMBER_DECIMALS of them after the point,
+     * not counting leading zeros or trailing zeros after the point (0012.50 is 12.5: three digits). 15 digits always
+     * survive a float (and JSON) exactly, so a value reads back as it was written.
+     */
+    public const NUMBER_DIGITS = 15;
 
     public const NUMBER_DECIMALS = 4;
+
+    public const NUMBER_MAX = 999999999999999;
+
+    public const NUMBER_RULE = 'at most 15 digits, up to 4 after the point';
 
     public function hasOptions(): bool
     {

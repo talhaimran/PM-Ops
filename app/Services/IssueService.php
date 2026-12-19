@@ -64,8 +64,9 @@ class IssueService
     public function create(Project $project, User $actor, array $data, ?Issue $clonedFrom = null, int $attached = 0): Issue
     {
         return DB::transaction(function () use ($project, $actor, $data, $clonedFrom, $attached) {
-            // The project row first (as moves and column changes do), so the status read below can't race a column delete.
-            Project::whereKey($project->id)->lockForUpdate()->first();
+            // The project row first (as moves and column changes do), so the status read below can't race a column delete,
+            // and checked under it: an archive committed since the policy check is seen (5-R2).
+            ProjectPolicy::ensureWritable(Project::whereKey($project->id)->lockForUpdate()->firstOrFail());
             // A clone copies what the original has, so an archived version is kept as it is on an Undo.
             [$attributes, $labelIds, $status, $versionIds, $values] = $this->resolveInput($project, $actor, $data, null, restoring: (bool) $clonedFrom, cloneOf: $clonedFrom?->key);
             $this->checkDates($attributes, null);
@@ -287,8 +288,12 @@ class IssueService
             // The project row first (as moves and column changes do), so the status read can't race a column delete.
             $reparent = array_key_exists('parent', $data) || array_key_exists('epic', $data);
             $projects = [...(isset($data['status']) || isset($data['resolution']) || array_key_exists('fix_versions', $data) || array_key_exists('affects_versions', $data) || $reparent ? [$issue->project_id] : []), ...array_values($reach)];
-            if ($projects) {
-                Project::whereIn('id', array_unique($projects))->orderBy('id')->lockForUpdate()->get();
+            // Every save holds its own project row too (FOR SHARE unless it is one of the above, chosen here so a transaction
+            // never upgrades a lock), all in id order, and checks it under the lock: an archive committed since the policy
+            // check is seen, and one that starts now waits for this save (5-R2).
+            foreach (collect([...$projects, $issue->project_id])->unique()->sort() as $id) {
+                $row = Project::whereKey($id)->when(in_array($id, $projects, true), fn ($q) => $q->lockForUpdate(), fn ($q) => $q->sharedLock())->firstOrFail();
+                $id === $issue->project_id && ProjectPolicy::ensureWritable($row);
             }
             if (isset($data['status']) && $actor->agent()) {
                 // An agent's move may open a Done request, whose insert share-locks the workspace row (FK). Taken now, after the
