@@ -83,3 +83,29 @@ test('value_user_id cascades on delete; down puts the restrict key back, up agai
         $onDelete() === 'cascade' || $migration->up();
     }
 });
+
+test('down refuses, saying what changed, while catalog fields, a type\'s fields or templates differ from the seed', function (Closure $edit, string $said) {
+    $migration = require database_path('migrations/2026_12_26_000001_create_custom_fields.php');
+    $ann = User::factory()->create();
+    $acme = makeWorkspace($ann, 'acme');
+    $edit($acme, $ann);
+
+    expect(fn () => $migration->down())->toThrow(RuntimeException::class, $said)
+        ->and(Schema::hasTable('custom_fields'))->toBeTrue()->and(Schema::hasColumn('issue_types', 'description_template'))->toBeTrue();
+})->with([
+    'catalog renamed' => [fn ($ws, $u) => app(CustomFieldService::class)->update(field($ws, 'severity'), $u, ['name' => 'Bug severity']), 'Rollback refused: catalog field Severity was edited.'],
+    'catalog option removed (tombstone)' => [fn ($ws, $u) => app(CustomFieldService::class)->update(field($ws, 'severity'), $u, ['options' => ['S1', 'S2', 'S3']]), 'catalog field Severity was edited'],
+    'catalog help' => [fn ($ws, $u) => app(CustomFieldService::class)->update(field($ws, 'risk'), $u, ['help' => 'Ours.']), 'catalog field Risk was edited'],
+    'catalog archived' => [fn ($ws, $u) => app(CustomFieldService::class)->archive(field($ws, 'approved'), $u), 'catalog field Approved was edited'],
+    'a default taken off' => [fn ($ws, $u) => app(IssueTypeService::class)->setFields($ws->issueTypes()->where('key', 'bug')->sole(), $u, [['field' => 'severity']]), "Rollback refused: Bug's fields were changed."],
+    'a default made required' => [fn ($ws, $u) => app(IssueTypeService::class)->setFields($ws->issueTypes()->where('key', 'story')->sole(), $u, [['field' => 'acceptance_criteria', 'required' => true]]), "Story's fields were changed"],
+    'a field added to Task' => [fn ($ws, $u) => app(IssueTypeService::class)->setFields($ws->issueTypes()->where('key', 'task')->sole(), $u, [['field' => 'risk']]), "Task's fields were changed"],
+    'Task template' => [fn ($ws, $u) => app(IssueTypeService::class)->setTemplate($ws->issueTypes()->where('key', 'task')->sole(), $u, '## Goal'), 'Rollback refused: Task has a description template.'],
+    'Bug template edited' => [fn ($ws, $u) => app(IssueTypeService::class)->setTemplate($ws->issueTypes()->where('key', 'bug')->sole(), $u, '## Steps'), "Bug's description template was edited"],
+    'several, in a second workspace' => [function ($ws, $u) {
+        $eve = User::factory()->create();
+        $beta = makeWorkspace($eve, 'beta');
+        app(CustomFieldService::class)->update(field($beta, 'severity'), $eve, ['name' => 'Sev']);
+        app(IssueTypeService::class)->setTemplate($beta->issueTypes()->where('key', 'task')->sole(), $eve, 'x');
+    }, 'Rollback refused: catalog field Severity was edited in Beta; Task has a description template in Beta.'],
+]);

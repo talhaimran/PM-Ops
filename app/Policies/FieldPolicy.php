@@ -9,6 +9,7 @@ use App\Models\CustomField;
 use App\Models\User;
 use App\Models\Workspace;
 use Illuminate\Auth\Access\Response;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 
@@ -23,12 +24,15 @@ class FieldPolicy
     public function create(User $user, Workspace $workspace): Response
     {
         return $this->guard($user, $workspace) ?? match (true) {
-            $this->workspaceAdmin($user, $workspace), (bool) $this->adminProjectIds($user, $workspace) => Response::allow(),
+            $this->workspaceAdmin($user, $workspace), $this->adminProjects($user, $workspace)->containsStrict(null) => Response::allow(),
             default => Response::deny('Only Owners, Admins and project Admins can add fields.'),
         };
     }
 
-    /** Owners and Admins; a project Admin when they administer every project with an issue holding a value of it. */
+    /**
+     * Owners and Admins; a project Admin (of a live project) when they administer every project with an issue holding a
+     * value of it. An archived project they administer still covers its values; it just grants no right on its own.
+     */
     public function update(User $user, CustomField $field): Response
     {
         $workspace = $field->workspace()->firstOrFail();
@@ -38,13 +42,13 @@ class FieldPolicy
         if ($this->workspaceAdmin($user, $workspace)) {
             return Response::allow();
         }
-        $mine = $this->adminProjectIds($user, $workspace);
-        if (! $mine) {
+        $mine = $this->adminProjects($user, $workspace);
+        if (! $mine->containsStrict(null)) {
             return Response::deny('Only Owners, Admins and project Admins can change fields.');
         }
         // Soft-deleted issues count; no project is named (a hidden one must not be hinted).
         $outside = DB::table('issue_field_values')->join('issues', 'issues.id', '=', 'issue_field_values.issue_id')
-            ->where('issue_field_values.custom_field_id', $field->id)->whereNotIn('issues.project_id', $mine)->exists();
+            ->where('issue_field_values.custom_field_id', $field->id)->whereNotIn('issues.project_id', $mine->keys())->exists();
 
         return $outside ? Response::deny("Ask a workspace Admin: {$field->name} is used in projects you don't administer.") : Response::allow();
     }
@@ -85,16 +89,17 @@ class FieldPolicy
         return in_array($user->workspaceRole($workspace), [WorkspaceRole::Owner, WorkspaceRole::Admin], true);
     }
 
-    /** @return list<int> this workspace's live projects $user is Admin of (a member of the workspace only) */
-    private function adminProjectIds(User $user, Workspace $workspace): array
+    /**
+     * This workspace's projects $user is Admin of (a member of the workspace only), id => archived_at. Only a live one
+     * (null) makes them a project Admin here: archived projects grant no write rights (5-R2).
+     */
+    private function adminProjects(User $user, Workspace $workspace): Collection
     {
         if (! $user->workspaceRole($workspace)) {
-            return [];
+            return collect();
         }
 
         return DB::table('project_user')->join('projects', 'projects.id', '=', 'project_user.project_id')->where('projects.workspace_id', $workspace->id)
-            ->where('project_user.user_id', $user->id)->where('project_user.role', ProjectRole::Admin->value)
-            // Archived projects grant no write rights (5-R2).
-            ->whereNull('projects.archived_at')->pluck('projects.id')->all();
+            ->where('project_user.user_id', $user->id)->where('project_user.role', ProjectRole::Admin->value)->pluck('projects.archived_at', 'projects.id');
     }
 }

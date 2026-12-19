@@ -88,11 +88,50 @@ return new class extends Migration
         if (Schema::hasTable('custom_fields') && ($rows = DB::table('custom_fields')->where('catalog', false)->count())) {
             throw new RuntimeException("Can't roll back: {$rows} own custom fields would be lost. Delete them first.");
         }
+        if (Schema::hasTable('custom_fields') && ($changes = $this->changedSinceSeed())) {
+            throw new RuntimeException('Rollback refused: '.implode('; ', $changes).'. Undo these first, or they are lost.');
+        }
         Schema::dropIfExists('issue_field_values');
         Schema::dropIfExists('issue_type_fields');
         Schema::dropIfExists('custom_fields');
         if (Schema::hasColumn('issue_types', 'description_template')) {
             Schema::table('issue_types', fn (Blueprint $table) => $table->dropColumn('description_template'));
         }
+    }
+
+    /**
+     * What an Admin changed since up() seeded it, which down() would lose without a word: catalog fields (name,
+     * options including removed ones, help, archived), a type's fields, description templates other than Bug's seeded one.
+     *
+     * @return list<string>
+     */
+    private function changedSinceSeed(): array
+    {
+        $seeded = collect(FieldCatalog::rows(0, null))->keyBy('key');
+        $workspaces = DB::table('workspaces')->pluck('name', 'id');
+        $in = fn (int $workspace) => $workspaces->count() > 1 ? " in {$workspaces[$workspace]}" : '';
+        $changes = [];
+        foreach (DB::table('custom_fields')->where('catalog', true)->orderBy('id')->get() as $f) {
+            $s = $seeded[$f->key] ?? null;
+            // Loose != on the decoded options: MySQL's JSON may reorder an object's keys.
+            if (! $s || $f->name !== $s['name'] || json_decode($f->options ?? 'null', true) != json_decode($s['options'] ?? 'null', true) || $f->help !== $s['help'] || $f->archived_at !== null) {
+                $changes[] = 'catalog field '.($s['name'] ?? $f->name).' was edited'.$in($f->workspace_id);
+            }
+        }
+        $bindings = DB::table('issue_type_fields')->join('custom_fields', 'custom_fields.id', '=', 'issue_type_fields.custom_field_id')->orderBy('position')
+            ->get(['issue_type_id', 'custom_fields.key', 'position', 'required', 'default', 'on_card'])->groupBy('issue_type_id');
+        foreach (DB::table('issue_types')->orderBy('id')->get() as $t) {
+            $keys = FieldCatalog::DEFAULTS[$t->key ?? ''] ?? [];
+            $want = array_map(fn ($key, $i) => [$key, $i, false, null, false], $keys, array_keys($keys));
+            $have = collect($bindings[$t->id] ?? [])->map(fn ($b) => [$b->key, (int) $b->position, (bool) $b->required, $b->default, (bool) $b->on_card])->values()->all();
+            if ($have !== $want) {
+                $changes[] = "{$t->name}'s fields were changed".$in($t->workspace_id);
+            }
+            if ($t->description_template !== null && ! ($t->key === 'bug' && $t->description_template === IssueTypeService::BUG_TEMPLATE)) {
+                $changes[] = ($t->key === 'bug' ? "{$t->name}'s description template was edited" : "{$t->name} has a description template").$in($t->workspace_id);
+            }
+        }
+
+        return $changes;
     }
 };

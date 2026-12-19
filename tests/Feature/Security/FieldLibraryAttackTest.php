@@ -141,3 +141,27 @@ test('an Admin only of an archived project creates and edits no fields: archived
         ->and(fn () => $this->fields->update($this->tier->fresh(), $ari, ['name' => 'Tier']))->toThrow(AuthorizationException::class, 'Only Owners, Admins and project Admins can change fields.');
     ($this->unchanged)();
 });
+
+test('an archived project an Admin also administers still covers its values: Admin of live WEB and archived OPS edits a field valued in both', function () {
+    $ops = addMember($this->ops, $this->pat, ProjectRole::Admin);
+    fieldValue(makeIssue($this->web, $this->owner), $this->tier, ['value_number' => 1]);
+    fieldValue(makeIssue($this->ops, $this->owner), $this->tier, ['value_number' => 2]);
+    $this->ops->forceFill(['archived_at' => now()])->save();
+
+    expect($this->fields->update($this->tier->fresh(), $ops, ['name' => 'Tier'])->name)->toBe('Tier');
+    $this->fields->archive($this->tier->fresh(), $this->pat);
+    expect($this->tier->fresh()->archived_at)->not->toBeNull();
+});
+
+test('a value in an archived project the Admin doesn\'t administer still refuses them, naming no project', function () {
+    fieldValue(makeIssue($this->ops, $this->owner), $this->tier, ['value_number' => 2]);
+    $this->ops->forceFill(['archived_at' => now()])->save();
+
+    try {
+        $this->fields->update($this->tier->fresh(), $this->pat, ['name' => 'Tier']);
+        $this->fail('allowed');
+    } catch (AuthorizationException $e) {
+        expect($e->getMessage())->toBe("Ask a workspace Admin: Customer tier is used in projects you don't administer.")->not->toContain('OPS');
+    }
+    ($this->unchanged)();
+});
