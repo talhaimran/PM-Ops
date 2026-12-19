@@ -19,6 +19,8 @@ class PlanLimitReached extends AuthorizationException
             // 7-R3: on/off features.
             Entitlement::Webhooks => "Your plan doesn't include webhooks. Upgrade to use them.",
             Entitlement::Github => "Your plan doesn't include GitHub. Upgrade to use it.",
+            // 11-R6: Free's custom_fields_mode.
+            Entitlement::CustomFieldsMode => 'Your plan includes the predefined catalog only.',
             default => "Your plan allows {$limit->count($allowed)}. Upgrade to add more.",
         });
     }

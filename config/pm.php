@@ -72,6 +72,9 @@ return [
     // 7-R17: issue-item links one GitHub delivery may write; the rest are ignored.
     'github_max_links' => (int) env('PM_GITHUB_MAX_LINKS', 200),
 
+    // 11-D2: own custom fields a workspace may have, in every edition; custom_fields_own_max can only lower it. Archived ones don't count.
+    'custom_fields_cap' => 25,
+
     // 3-R11: @mentions one agent may send per hour; over it the text saves, nobody is notified and the response warns.
     'agent_mention_limit' => (int) env('PM_AGENT_MENTION_LIMIT', 20),
 

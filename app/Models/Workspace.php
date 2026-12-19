@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\WorkspaceRole;
+use App\Services\CustomFieldService;
 use App\Services\IssueTypeService;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
@@ -27,10 +28,13 @@ class Workspace extends Model
         'settings', 'invitations', 'workspaces', 'api', 'mcp', 'docs', 'internal', 'up', 'build', 'storage', 'admin', 'new', 'support',
     ];
 
-    /** 9-R2: every new workspace (sign-up, admin API, seeder, tests) starts with the built-in issue types. */
+    /** 9-R2, 11-R3: every new workspace (sign-up, admin API, seeder, tests) starts with the catalog and the built-in issue types and their fields. */
     protected static function booted(): void
     {
-        static::created(fn (Workspace $workspace) => app(IssueTypeService::class)->seed($workspace));
+        static::created(function (Workspace $workspace) {
+            app(CustomFieldService::class)->seed($workspace);
+            app(IssueTypeService::class)->seed($workspace);
+        });
     }
 
     /** 6-D4: the logo's signed link (members of this workspace only, checked again on use), or null without one. */
@@ -85,6 +89,11 @@ class Workspace extends Model
     public function issueTypes(): HasMany
     {
         return $this->hasMany(IssueType::class);
+    }
+
+    public function customFields(): HasMany
+    {
+        return $this->hasMany(CustomField::class);
     }
 
     public function entitlements(): HasMany

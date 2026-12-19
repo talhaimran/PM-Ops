@@ -20,3 +20,12 @@ test('field changes alone are unchanged', () => {
     assert.equal(detail({ reason: 'Abuse report' }), 'Abuse report');
     assert.equal(detail(null), null);
 });
+
+test('step 11: lists read as lists (a type\'s fields, a field\'s options); a template edit says so without the text', () => {
+    assert.equal(
+        detail({ before: { fields: ['Severity', 'Environment'] }, after: { fields: ['Severity (required)'] } }),
+        'fields: Severity, Environment → Severity (required)',
+    );
+    assert.equal(detail({ before: { options: ['S1'] }, after: { options: [] } }), 'options: S1 → none');
+    assert.equal(detail({ template_changed: true }), 'description template changed');
+});
