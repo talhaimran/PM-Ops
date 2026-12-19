@@ -101,7 +101,8 @@ return new class extends Migration
 
     /**
      * What an Admin changed since up() seeded it, which down() would lose without a word: catalog fields (name,
-     * options including removed ones, help, archived), a type's fields, description templates other than Bug's seeded one.
+     * options including removed ones, help, archived), a type's fields, a built-in Bug's template that isn't the seeded one
+     * (cleared included), and any other type's template.
      *
      * @return list<string>
      */
@@ -127,8 +128,10 @@ return new class extends Migration
             if ($have !== $want) {
                 $changes[] = "{$t->name}'s fields were changed".$in($t->workspace_id);
             }
-            if ($t->description_template !== null && ! ($t->key === 'bug' && $t->description_template === IssueTypeService::BUG_TEMPLATE)) {
-                $changes[] = ($t->key === 'bug' ? "{$t->name}'s description template was edited" : "{$t->name} has a description template").$in($t->workspace_id);
+            // Every built-in Bug (key 'bug', kept through renames and level changes) got the template from up() or the
+            // seed, so anything else there, null included, is a change; other types got none.
+            if ($t->key === 'bug' ? $t->description_template !== IssueTypeService::BUG_TEMPLATE : $t->description_template !== null) {
+                $changes[] = ($t->key === 'bug' ? "{$t->name}'s description template was changed" : "{$t->name} has a description template").$in($t->workspace_id);
             }
         }
 

@@ -101,7 +101,12 @@ test('down refuses, saying what changed, while catalog fields, a type\'s fields 
     'a default made required' => [fn ($ws, $u) => app(IssueTypeService::class)->setFields($ws->issueTypes()->where('key', 'story')->sole(), $u, [['field' => 'acceptance_criteria', 'required' => true]]), "Story's fields were changed"],
     'a field added to Task' => [fn ($ws, $u) => app(IssueTypeService::class)->setFields($ws->issueTypes()->where('key', 'task')->sole(), $u, [['field' => 'risk']]), "Task's fields were changed"],
     'Task template' => [fn ($ws, $u) => app(IssueTypeService::class)->setTemplate($ws->issueTypes()->where('key', 'task')->sole(), $u, '## Goal'), 'Rollback refused: Task has a description template.'],
-    'Bug template edited' => [fn ($ws, $u) => app(IssueTypeService::class)->setTemplate($ws->issueTypes()->where('key', 'bug')->sole(), $u, '## Steps'), "Bug's description template was edited"],
+    'Bug template edited' => [fn ($ws, $u) => app(IssueTypeService::class)->setTemplate($ws->issueTypes()->where('key', 'bug')->sole(), $u, '## Steps'), "Bug's description template was changed"],
+    'Bug template cleared' => [fn ($ws, $u) => app(IssueTypeService::class)->setTemplate($ws->issueTypes()->where('key', 'bug')->sole(), $u, null), "Rollback refused: Bug's description template was changed."],
+    'renamed Bug template cleared' => [function ($ws, $u) {
+        $bug = app(IssueTypeService::class)->update($ws->issueTypes()->where('key', 'bug')->sole(), $u, ['name' => 'Defect']);
+        app(IssueTypeService::class)->setTemplate($bug, $u, null);
+    }, "Rollback refused: Defect's description template was changed."],
     'several, in a second workspace' => [function ($ws, $u) {
         $eve = User::factory()->create();
         $beta = makeWorkspace($eve, 'beta');
@@ -109,3 +114,24 @@ test('down refuses, saying what changed, while catalog fields, a type\'s fields 
         app(IssueTypeService::class)->setTemplate($beta->issueTypes()->where('key', 'task')->sole(), $eve, 'x');
     }, 'Rollback refused: catalog field Severity was edited in Beta; Task has a description template in Beta.'],
 ]);
+
+test('no false refusal: a renamed or re-levelled Bug keeping its template, and a workspace whose Bug is gone (a custom "Bug" with no template), roll back', function () {
+    $migration = require database_path('migrations/2026_12_26_000001_create_custom_fields.php');
+    $ann = User::factory()->create();
+    $acme = makeWorkspace($ann, 'acme');
+    $types = app(IssueTypeService::class);
+    $types->update($acme->issueTypes()->where('key', 'bug')->sole(), $ann, ['name' => 'Defect', 'level' => 1]);
+    $eve = User::factory()->create();
+    $beta = makeWorkspace($eve, 'beta');
+    // Bug's default fields go with the type (cascade); a custom type named Bug has no key, so no seeded template or fields.
+    $types->delete($beta->issueTypes()->where('key', 'bug')->sole(), $eve);
+    $types->create($beta, $eve, ['name' => 'Bug', 'icon' => 'Bug', 'color' => 'coral', 'level' => 0]);
+
+    try {
+        $migration->down();
+        expect(Schema::hasTable('custom_fields'))->toBeFalse();
+    } finally {
+        Schema::hasTable('custom_fields') || $migration->up();
+        (require database_path('migrations/2026_12_27_000001_cascade_field_value_users.php'))->up();
+    }
+});
