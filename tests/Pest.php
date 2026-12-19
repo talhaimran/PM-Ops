@@ -7,6 +7,7 @@ use App\Jobs\RunAgent;
 use App\Models\Agent;
 use App\Models\AgentRun;
 use App\Models\AiProvider;
+use App\Models\CustomField;
 use App\Models\GithubConnection;
 use App\Models\Issue;
 use App\Models\Project;
@@ -33,6 +34,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Broadcast;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Laravel\Fortify\Fortify;
@@ -522,4 +524,16 @@ function reportSprintFixture(Project $project, User $by): Sprint
     $at('2026-12-06 09:00:00');
 
     return $sprint->refresh();
+}
+
+/** Step 11: $workspace's field by key (catalog keys like 'severity'). */
+function field(Workspace $workspace, string $key): CustomField
+{
+    return CustomField::where('workspace_id', $workspace->id)->where('key', $key)->sole();
+}
+
+/** Step 11 PR 1: a raw value row, standing in for PR 2's FieldValueService (e.g. ['value_number' => option id]). */
+function fieldValue(Issue $issue, CustomField $field, array $value, int $seq = 0): void
+{
+    DB::table('issue_field_values')->insert(['issue_id' => $issue->id, 'custom_field_id' => $field->id, 'seq' => $seq, ...$value]);
 }

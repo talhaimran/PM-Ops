@@ -27,6 +27,12 @@ class IssueType extends Model
         return $this->hasMany(Issue::class);
     }
 
+    /** 11-R9: its fields in order (archived ones included). */
+    public function fields(): HasMany
+    {
+        return $this->hasMany(IssueTypeField::class)->orderBy('position');
+    }
+
     public function scopeLevel(Builder $query, int $level): void
     {
         $query->where('level', $level);

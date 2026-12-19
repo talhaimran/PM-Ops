@@ -1,0 +1,65 @@
+<?php
+
+use App\Models\User;
+use App\Services\CustomFieldService;
+use App\Services\IssueTypeService;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+// Step 11 PR 1 (11-D1, 11-R3): the custom fields migration up/down/up on two workspaces, one with a custom type.
+// DDL commits in MySQL, so this lives in Integration.
+
+function fieldSnapshot(): array
+{
+    return [
+        'fields' => DB::table('custom_fields')->orderBy('workspace_id')->orderBy('key')->get(['workspace_id', 'key', 'name', 'type', 'options', 'help', 'catalog', 'archived_at'])
+            ->map(fn ($r) => [...(array) $r, 'options' => json_decode($r->options ?? 'null', true)])->all(),
+        'bindings' => DB::table('issue_type_fields')->join('issue_types', 'issue_types.id', '=', 'issue_type_fields.issue_type_id')
+            ->join('custom_fields', 'custom_fields.id', '=', 'issue_type_fields.custom_field_id')
+            ->orderBy('issue_types.workspace_id')->orderBy('issue_types.name')->orderBy('position')
+            ->get(['issue_types.workspace_id', 'issue_types.name as type', 'custom_fields.key', 'position', 'required', 'default', 'on_card'])->map(fn ($r) => (array) $r)->all(),
+        'templates' => DB::table('issue_types')->orderBy('id')->get(['workspace_id', 'name', 'description_template'])->map(fn ($r) => (array) $r)->all(),
+    ];
+}
+
+test('up seeds every workspace like a new one; down refuses while own fields or values exist, then drops it all; up again', function () {
+    $migration = require database_path('migrations/2026_12_26_000001_create_custom_fields.php');
+    $ann = User::factory()->create();
+    $acme = makeWorkspace($ann, 'acme');
+    app(IssueTypeService::class)->create($acme, $ann, ['name' => 'Spike', 'icon' => 'FlaskConical', 'color' => 'teal', 'level' => 0]);
+    $web = makeProject($ann, 'WEB');
+    $issue = makeIssue($web, $ann, ['type' => 'bug']);
+    $eve = User::factory()->create();
+    makeWorkspace($eve, 'beta');
+    // What the service seeds for new workspaces: the migration must agree.
+    $seeded = fieldSnapshot();
+    $issues = DB::table('issues')->get()->map(fn ($r) => (array) $r)->all();
+
+    try {
+        $score = app(CustomFieldService::class)->create($acme, $ann, ['name' => 'Score', 'type' => 'number']);
+        expect(fn () => $migration->down())->toThrow(RuntimeException::class, "Can't roll back: 1 own custom fields would be lost. Delete them first.");
+        DB::table('custom_fields')->where('id', $score->id)->delete();
+        fieldValue($issue, field($acme, 'severity'), ['value_number' => 1]);
+        expect(fn () => $migration->down())->toThrow(RuntimeException::class, "Can't roll back: 1 custom field values would be lost.");
+        DB::table('issue_field_values')->delete();
+
+        $migration->down();
+        expect(Schema::hasTable('custom_fields'))->toBeFalse()->and(Schema::hasTable('issue_type_fields'))->toBeFalse()
+            ->and(Schema::hasTable('issue_field_values'))->toBeFalse()->and(Schema::hasColumn('issue_types', 'description_template'))->toBeFalse()
+            ->and(DB::table('issues')->get()->map(fn ($r) => (array) $r)->all())->toEqual($issues);
+
+        $migration->up();
+        expect(fieldSnapshot())->toEqual($seeded)
+            ->and(collect(fieldSnapshot()['fields'])->where('workspace_id', $acme->id))->toHaveCount(18)
+            ->and(collect(fieldSnapshot()['bindings'])->where('type', 'Spike'))->toHaveCount(0)
+            ->and(collect(Schema::getIndexes('issue_field_values'))->pluck('columns')->all())
+            ->toContain(['issue_id', 'custom_field_id', 'seq'], ['custom_field_id', 'value_number'], ['custom_field_id', 'value_date'], ['custom_field_id', 'value_user_id'])
+            ->and(collect(Schema::getForeignKeys('issue_field_values'))->firstWhere('columns', ['custom_field_id'])['on_delete'])->toBe('restrict')
+            ->and(DB::table('issues')->get()->map(fn ($r) => (array) $r)->all())->toEqual($issues);
+    } finally {
+        DB::table('issue_field_values')->delete();
+        DB::table('custom_fields')->where('catalog', false)->delete();
+        Schema::hasTable('custom_fields') && $migration->down();
+        $migration->up();
+    }
+});

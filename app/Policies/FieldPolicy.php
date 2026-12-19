@@ -1,0 +1,98 @@
+<?php
+
+namespace App\Policies;
+
+use App\Enums\ProjectRole;
+use App\Enums\WorkspaceRole;
+use App\Http\Middleware\EnsureWorkspaceWritable;
+use App\Models\CustomField;
+use App\Models\User;
+use App\Models\Workspace;
+use Illuminate\Auth\Access\Response;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+
+/**
+ * 11-R5 (spec 7.6 "edit rule as workflows", spec 5): the field library and a type's fields, web only and people only.
+ * Services check it themselves (no routes in PR 1), so it also refuses a support session and a read-only workspace.
+ * `update` reads which projects hold values, so CustomFieldService calls it with the field row locked.
+ */
+class FieldPolicy
+{
+    /** Workspace Owners and Admins, and any project Admin. */
+    public function create(User $user, Workspace $workspace): Response
+    {
+        return $this->guard($user, $workspace) ?? match (true) {
+            $this->workspaceAdmin($user, $workspace), (bool) $this->adminProjectIds($user, $workspace) => Response::allow(),
+            default => Response::deny('Only Owners, Admins and project Admins can add fields.'),
+        };
+    }
+
+    /** Owners and Admins; a project Admin when they administer every project with an issue holding a value of it. */
+    public function update(User $user, CustomField $field): Response
+    {
+        $workspace = $field->workspace()->firstOrFail();
+        if ($denied = $this->guard($user, $workspace)) {
+            return $denied;
+        }
+        if ($this->workspaceAdmin($user, $workspace)) {
+            return Response::allow();
+        }
+        $mine = $this->adminProjectIds($user, $workspace);
+        if (! $mine) {
+            return Response::deny('Only Owners, Admins and project Admins can change fields.');
+        }
+        // Soft-deleted issues count; no project is named (a hidden one must not be hinted).
+        $outside = DB::table('issue_field_values')->join('issues', 'issues.id', '=', 'issue_field_values.issue_id')
+            ->where('issue_field_values.custom_field_id', $field->id)->whereNotIn('issues.project_id', $mine)->exists();
+
+        return $outside ? Response::deny("Ask a workspace Admin: {$field->name} is used in projects you don't administer.") : Response::allow();
+    }
+
+    public function archive(User $user, CustomField $field): Response
+    {
+        return $this->update($user, $field);
+    }
+
+    public function restore(User $user, CustomField $field): Response
+    {
+        return $this->update($user, $field);
+    }
+
+    public function delete(User $user, CustomField $field): Response
+    {
+        return $this->update($user, $field);
+    }
+
+    /** A type's fields and template stay with type management (9-R5): Owners and Admins. */
+    public function bind(User $user, Workspace $workspace): Response
+    {
+        return $this->guard($user, $workspace) ?? Gate::forUser($user)->inspect('manageIssueTypes', $workspace);
+    }
+
+    private function guard(User $user, Workspace $workspace): ?Response
+    {
+        if ($user->viaToken()) {
+            return Response::deny('Only people can change fields and issue types. Do this in the web app.');
+        }
+        $refusal = EnsureWorkspaceWritable::refusal($workspace, app()->bound('request') && request()->attributes->has('support_session'));
+
+        return $refusal ? Response::deny($refusal['message']) : null;
+    }
+
+    private function workspaceAdmin(User $user, Workspace $workspace): bool
+    {
+        return in_array($user->workspaceRole($workspace), [WorkspaceRole::Owner, WorkspaceRole::Admin], true);
+    }
+
+    /** @return list<int> this workspace's projects $user is Admin of (a member of the workspace only) */
+    private function adminProjectIds(User $user, Workspace $workspace): array
+    {
+        if (! $user->workspaceRole($workspace)) {
+            return [];
+        }
+
+        return DB::table('project_user')->join('projects', 'projects.id', '=', 'project_user.project_id')->where('projects.workspace_id', $workspace->id)
+            ->where('project_user.user_id', $user->id)->where('project_user.role', ProjectRole::Admin->value)->pluck('projects.id')->all();
+    }
+}

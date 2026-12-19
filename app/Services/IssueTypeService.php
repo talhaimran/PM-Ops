@@ -2,18 +2,26 @@
 
 namespace App\Services;
 
+use App\Enums\Entitlement;
+use App\Exceptions\PlanLimitReached;
+use App\Models\CustomField;
 use App\Models\IssueType;
+use App\Models\IssueTypeField;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Support\FieldCatalog;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
 /** Spec 7.1 (9-R2, 9-R3): the workspace's issue types; every lookup stays inside one workspace. */
 class IssueTypeService
 {
-    public function __construct(private AuditLogger $audit) {}
+    public function __construct(private AuditLogger $audit, private CustomFieldService $fields, private Entitlements $entitlements) {}
 
     /** 9-R2: every workspace has these (level order). */
     public const BUILT_IN = [
@@ -25,17 +33,29 @@ class IssueTypeService
         ['key' => 'subtask', 'name' => 'Sub-task', 'level' => -1, 'icon' => 'CornerDownRight', 'color' => 'sky'],
     ];
 
+    /** 11-R19: the built-in Bug's description template. */
+    public const BUG_TEMPLATE = "## Steps to reproduce\n\n1. \n\n## Expected\n\n\n## Actual\n";
+
     /** 9-R4: the icons a type may use (IssueTypeIcon maps them). */
     public const ICONS = ['SquareCheck', 'Bookmark', 'Bug', 'Zap', 'CornerDownRight', 'Flag', 'FlaskConical', 'Siren', 'Target', 'Layers', 'Rocket', 'Lightbulb', 'Wrench', 'FileText', 'Shield', 'Star'];
 
     /** 9-R4: design system palette names, rendered tint-{color}. */
     public const COLORS = ['slate', 'sky', 'amber', 'cobalt', 'coral', 'teal', 'sand', 'good', 'bad'];
 
-    /** Adds the built-ins $workspace lacks (by key); Workspace::created calls it. */
+    /**
+     * Adds the built-ins $workspace lacks (by key), and to those it just added Bug's template and their catalog
+     * defaults (11-R3, after CustomFieldService::seed); Workspace::created calls it. A type kept keeps its fields.
+     */
     public function seed(Workspace $workspace): void
     {
         $now = now();
-        IssueType::insertOrIgnore(array_map(fn ($t) => [...$t, 'workspace_id' => $workspace->id, 'created_at' => $now, 'updated_at' => $now], self::BUILT_IN));
+        $had = $workspace->issueTypes()->whereNotNull('key')->pluck('key')->all();
+        IssueType::insertOrIgnore(array_map(fn ($t) => [...$t, 'workspace_id' => $workspace->id, 'description_template' => $t['key'] === 'bug' ? self::BUG_TEMPLATE : null,
+            'created_at' => $now, 'updated_at' => $now], self::BUILT_IN));
+        $types = $workspace->issueTypes()->whereIn('key', array_diff(array_keys(FieldCatalog::DEFAULTS), $had))->pluck('id', 'key');
+        $fields = $workspace->customFields()->pluck('id', 'key');
+        IssueTypeField::insertOrIgnore(collect(FieldCatalog::DEFAULTS)->only($types->keys())->flatMap(fn ($keys, $type) => collect($keys)
+            ->filter(fn ($key) => isset($fields[$key]))->values()->map(fn ($key, $i) => ['issue_type_id' => $types[$type], 'custom_field_id' => $fields[$key], 'position' => $i]))->values()->all());
     }
 
     /** A type of $workspace by name or built-in key, any case; the error lists that workspace's names only. */
@@ -127,6 +147,116 @@ class IssueTypeService
             $fresh->delete();
             $this->audit->log('issue_type.deleted', $fresh, $fresh->only(['name', 'level', 'icon', 'color']), $workspace, $actor);
         }, 3);
+    }
+
+    /**
+     * 11-R9: replaces the type's live fields with $fields, in order (position = index); bindings of archived fields stay,
+     * after them. Removing a field keeps its values. Limits (11-R6) are checked under the workspace row, then the
+     * workspace's type rows and field rows are locked FOR UPDATE, in that order.
+     *
+     * @param  list<array{field: string, required?: bool, default?: mixed, on_card?: bool}>  $fields
+     */
+    public function setFields(IssueType $type, User $actor, array $fields): IssueType
+    {
+        $workspace = Workspace::findOrFail($type->workspace_id);
+        Gate::forUser($actor)->authorize('bind', [CustomField::class, $workspace]);
+        Validator::make(['fields' => $fields], [
+            'fields' => ['present', 'array', 'list'], 'fields.*' => ['array'], 'fields.*.field' => ['required', 'string'],
+            'fields.*.required' => ['boolean'], 'fields.*.on_card' => ['boolean'],
+        ])->validate();
+
+        return $this->entitlements->locked($workspace, function () use ($type, $actor, $fields, $workspace) {
+            $fresh = $this->lockSiblings($type);
+            $all = $this->fields->inLockOrder($workspace->id)->lockForUpdate()->get()->sortBy('id');
+            $current = IssueTypeField::where('issue_type_id', $fresh->id)->orderBy('position')->get();
+            $rows = [];
+            foreach ($fields as $i => $entry) {
+                $ref = trim($entry['field']);
+                $field = $all->first(fn ($f) => mb_strtolower($f->name) === mb_strtolower($ref)) ?? $all->first(fn ($f) => $f->key === mb_strtolower($ref))
+                    ?? throw ValidationException::withMessages(["fields.{$i}.field" => "Unknown field \"{$ref}\". Fields in this workspace: ".$all->whereNull('archived_at')->pluck('name')->implode(', ').'.']);
+                $field->archived_at && throw ValidationException::withMessages(["fields.{$i}.field" => "{$field->name} is archived. Restore it first."]);
+                isset($rows[$field->id]) && throw ValidationException::withMessages(["fields.{$i}.field" => "{$field->name} is listed twice."]);
+                $onCard = (bool) ($entry['on_card'] ?? false);
+                if ($onCard && ! $field->type->fitsOnCard()) {
+                    throw ValidationException::withMessages(["fields.{$i}.on_card" => "{$field->name} can't show on cards. Card fields are select, multi-select, user, date, number and checkbox fields."]);
+                }
+                $rows[$field->id] = ['custom_field_id' => $field->id, 'position' => count($rows), 'required' => (bool) ($entry['required'] ?? false),
+                    'default' => $this->fields->defaultValue($field, $entry['default'] ?? null, "fields.{$i}.default"), 'on_card' => $onCard];
+            }
+            $carded = array_filter($rows, fn ($r) => $r['on_card']);
+            if (count($carded) > 3) {
+                throw ValidationException::withMessages(['fields' => 'At most 3 fields can show on cards. On cards: '.collect(array_keys($carded))->map(fn ($id) => $all->find($id)->name)->implode(', ').'.']);
+            }
+            $this->ensureEnableable($workspace, $fresh, $all, $current, array_keys($rows));
+
+            $archived = $current->filter(fn ($b) => $all->find($b->custom_field_id)?->archived_at);
+            $live = $current->diff($archived);
+            $shown = fn ($bindings) => collect($bindings)->map(fn ($b) => $this->describe($all->find($b['custom_field_id']), $b))->values()->all();
+            $before = $live->map(fn ($b) => $b->only(['custom_field_id', 'position', 'required', 'default', 'on_card']))->values()->all();
+            if ($before == array_values($rows)) {
+                return $fresh;
+            }
+            IssueTypeField::whereKey($live->modelKeys())->delete();
+            foreach ($rows as $row) {
+                IssueTypeField::create([...$row, 'issue_type_id' => $fresh->id]);
+            }
+            $archived->values()->each(fn ($b, $i) => $b->update(['position' => count($rows) + $i]));
+            $this->audit->log('issue_type.updated', $fresh, ['before' => ['fields' => $shown($before)], 'after' => ['fields' => $shown($rows)]], $workspace, $actor);
+
+            return $fresh;
+        });
+    }
+
+    /** 11-R19: the type's description template (Markdown, at most 5,000 characters); blank clears it. Audited without its text. */
+    public function setTemplate(IssueType $type, User $actor, ?string $template): IssueType
+    {
+        $workspace = Workspace::findOrFail($type->workspace_id);
+        Gate::forUser($actor)->authorize('bind', [CustomField::class, $workspace]);
+        $template = trim((string) $template) === '' ? null : trim($template);
+        Validator::make(['description_template' => $template], ['description_template' => ['nullable', 'string', 'max:5000']])->validate();
+
+        return DB::transaction(function () use ($type, $actor, $template, $workspace) {
+            $fresh = IssueType::whereKey($type->id)->lockForUpdate()->firstOrFail();
+            if ($fresh->description_template !== $template) {
+                $fresh->forceFill(['description_template' => $template])->save();
+                $this->audit->log('issue_type.updated', $fresh, ['template_changed' => true], $workspace, $actor);
+            }
+
+            return $fresh;
+        });
+    }
+
+    /**
+     * 11-R6: own fields newly on a type need custom_fields_mode full; catalog fields newly on (live, on no type before)
+     * count against custom_fields_enabled_max. Fields already on stay after a downgrade.
+     */
+    private function ensureEnableable(Workspace $workspace, IssueType $type, EloquentCollection $all, EloquentCollection $current, array $ids): void
+    {
+        $added = array_diff($ids, $current->pluck('custom_field_id')->all());
+        if (array_filter($added, fn ($id) => ! $all->find($id)->catalog) && $this->entitlements->get($workspace, Entitlement::CustomFieldsMode) === 'catalog_only') {
+            throw new PlanLimitReached(Entitlement::CustomFieldsMode, 0, $all->where('catalog', false)->whereNull('archived_at')->count());
+        }
+        $catalog = $all->where('catalog', true)->whereNull('archived_at')->modelKeys();
+        $elsewhere = IssueTypeField::whereIn('custom_field_id', $catalog)->where('issue_type_id', '!=', $type->id)->distinct()->pluck('custom_field_id')->all();
+        $before = array_unique([...$elsewhere, ...array_intersect($current->pluck('custom_field_id')->all(), $catalog)]);
+        $after = array_unique([...$elsewhere, ...array_intersect($ids, $catalog)]);
+        if ($newly = count(array_diff($after, $before))) {
+            $this->entitlements->ensureCount($workspace, Entitlement::CustomFieldsEnabledMax, count($after) - $newly, $newly);
+        }
+    }
+
+    /** "Severity (required, default S2, on card)": a binding as the audit log shows it. */
+    private function describe(CustomField $field, array $b): string
+    {
+        $default = match (true) {
+            $b['default'] === null => null,
+            $field->type->hasOptions() => collect((array) $b['default'])->map(fn ($id) => collect($field->options)->firstWhere('id', $id)['name'] ?? $id)->implode(', '),
+            $b['default'] === true => 'true',
+            default => (string) $b['default'],
+        };
+        $flags = array_filter([$b['required'] ? 'required' : null, $default !== null ? "default {$default}" : null, $b['on_card'] ? 'on card' : null]);
+
+        return $field->name.($flags ? ' ('.implode(', ', $flags).')' : '');
     }
 
     /** A type of $workspace by id; another workspace's id is the same 404 as a missing one and lists this workspace's names only. */

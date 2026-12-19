@@ -110,6 +110,8 @@ enum Entitlement: string
             self::AgentsPerUser => 'agent',
             self::SavedFiltersPerUser => 'saved filter',
             self::DashboardsPerUser => 'dashboard',
+            self::CustomFieldsOwnMax => 'custom field',
+            self::CustomFieldsEnabledMax => 'enabled catalog field',
             default => str_replace('_', ' ', $this->value),
         };
 
