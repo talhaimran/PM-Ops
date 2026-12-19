@@ -194,7 +194,7 @@ class CustomFieldService
 
     /**
      * 11-R9: a type's default for $field as stored (option ids for selects), or null for none; refuses what isn't a valid value.
-     * shortcut: PR 1 validates defaults only; PR 2's FieldValueService takes over value parsing and should reuse this.
+     * FieldValueService parses values of these kinds through it too, so a default and a value follow one rule.
      */
     public function defaultValue(CustomField $field, mixed $value, string $key): mixed
     {

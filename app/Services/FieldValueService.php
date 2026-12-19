@@ -1,0 +1,378 @@
+<?php
+
+namespace App\Services;
+
+use App\Enums\FieldType;
+use App\Models\CustomField;
+use App\Models\Issue;
+use App\Models\IssueFieldValue;
+use App\Models\IssueType;
+use App\Models\IssueTypeField;
+use App\Models\Project;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Spec 7.6 (11-R1, 11-R10 to 11-R13, 11-R17, 11-R18): custom field values, the only writer of `issue_field_values`, called
+ * from IssueService::create/save inside the issue's transaction. Input and output are readable (option names, emails);
+ * rows hold option ids, user ids and typed columns. Field rows are share-locked (CustomFieldService::inLockOrder) before a
+ * value is written, so an archive, delete or option removal waits for the save, or the save sees it.
+ */
+class FieldValueService
+{
+    public function __construct(private CustomFieldService $fields) {}
+
+    /**
+     * The rows to write per field id (an empty list clears it) from `custom_fields` input: {key or name: value}.
+     * On create ($issue null) defaults fill the type's live fields not sent, then an empty required one is refused
+     * ($cloneOf names the original a clone copies). A retype ($issue's type isn't $type) also clears every value whose
+     * field $type lacks. $restoring (Undo, clone) takes archived fields and fields off the type back, and skips a person
+     * no longer in the project.
+     *
+     * @return array<int, list<array<string, mixed>>>
+     */
+    public function resolve(Project $project, IssueType $type, array $input, ?Issue $issue, bool $restoring = false, ?string $cloneOf = null): array
+    {
+        if ($input !== [] && array_is_list($input)) {
+            throw ValidationException::withMessages(['custom_fields' => 'custom_fields maps field keys to values, e.g. {"severity": "S1"}.']);
+        }
+        $retyped = $issue && $issue->issue_type_id !== $type->id;
+        // A plain read: binding rows are locked only after the field rows below, the order setFields takes them in.
+        if (! $input && ! $retyped && ($issue || IssueTypeField::where('issue_type_id', $type->id)->doesntExist())) {
+            return [];
+        }
+
+        $workspace = $project->loadMissing('workspace')->workspace;
+        // Every field row of the workspace, share-locked in index order (the lock settings writes wait for), then the
+        // type's fields read under that lock, so a setFields committed meanwhile is seen.
+        $all = $this->fields->inLockOrder($workspace->id)->when(DB::transactionLevel() > 0, fn ($q) => $q->sharedLock())->get()->keyBy('id');
+        $bound = IssueTypeField::where('issue_type_id', $type->id)->orderBy('position')->when(DB::transactionLevel() > 0, fn ($q) => $q->sharedLock())->get()->keyBy('custom_field_id');
+        $live = $bound->filter(fn (IssueTypeField $b) => ! $all[$b->custom_field_id]->archived_at);
+        $keys = fn () => $live->isEmpty() ? "{$type->name} has no custom fields." : "{$type->name}'s fields: ".$live->map(fn ($b) => $all[$b->custom_field_id]->key)->implode(', ').'.';
+
+        $resolved = $named = [];
+        foreach ($input as $ref => $value) {
+            $key = "custom_fields.{$ref}";
+            try {
+                $field = $all[$this->fields->resolve($workspace, (string) $ref, $key)->id];
+            } catch (ValidationException) {
+                throw ValidationException::withMessages([$key => "Unknown field \"{$ref}\". {$keys()}"]);
+            }
+            if (! $restoring && $field->archived_at) {
+                throw ValidationException::withMessages([$key => "{$field->name} is archived."]);
+            }
+            if (! $restoring && ! $bound->has($field->id)) {
+                throw ValidationException::withMessages([$key => "{$field->name} isn't a field of {$type->name}. {$keys()}"]);
+            }
+            $named[$field->id] = true;
+            $rows = $this->parse($field, $value, $key, $project, $issue, $restoring);
+            if ($rows !== null) {
+                $resolved[$field->id] = $rows;
+            }
+        }
+
+        if (! $issue) {
+            foreach ($live as $id => $binding) {
+                // A field sent empty gets no default.
+                if (! isset($named[$id]) && $binding->default !== null) {
+                    $resolved[$id] = $this->rows($all[$id], $binding->default);
+                }
+                if ($binding->required && empty($resolved[$id])) {
+                    $field = $all[$id];
+                    $options = $field->type->hasOptions() ? ' Options: '.collect($field->options)->pluck('name')->implode(', ').'.' : '';
+                    throw ValidationException::withMessages(["custom_fields.{$field->key}" => $cloneOf
+                        ? "Set {$field->name} on {$cloneOf} first, then clone it."
+                        : "{$field->name} is required for {$type->name}.{$options}"]);
+                }
+            }
+        }
+        if ($retyped) {
+            // 11-R12: the issue row is locked, so its values can't change under this read.
+            foreach (IssueFieldValue::where('issue_id', $issue->id)->whereNotIn('custom_field_id', $bound->keys())->distinct()->pluck('custom_field_id') as $id) {
+                $resolved[$id] ??= [];
+            }
+        }
+
+        return $resolved;
+    }
+
+    /** Replaces the values of each field in $resolved (resolve()'s result) on $issue; the caller holds the issue row. */
+    public function write(Issue $issue, array $resolved): void
+    {
+        if (! $resolved) {
+            return;
+        }
+        IssueFieldValue::where('issue_id', $issue->id)->whereIn('custom_field_id', array_keys($resolved))->delete();
+        $rows = [];
+        foreach ($resolved as $fieldId => $values) {
+            foreach (array_values($values) as $seq => $value) {
+                $rows[] = ['issue_id' => $issue->id, 'custom_field_id' => $fieldId, 'seq' => $seq, 'value_text' => null, 'value_number' => null, 'value_date' => null, 'value_user_id' => null, ...$value];
+            }
+        }
+        $rows && IssueFieldValue::insert($rows);
+        $issue->unsetRelation('fieldValues');
+    }
+
+    /**
+     * 11-R12: what a retype of $issue to $to removes, field key => readable value (live, archived and hidden fields alike).
+     *
+     * @return array<string, string>
+     */
+    public function dropped(Issue $issue, IssueType $to): array
+    {
+        return $this->droppedFields($issue, $to)->mapWithKeys(fn ($d) => [$d[0]->key => $d[1]])->all();
+    }
+
+    /** 11-R12: the confirm's sentence for a retype of $issue to $to, or null when it removes nothing. */
+    public function retypeQuestion(Issue $issue, IssueType $to): ?string
+    {
+        $parts = $this->droppedFields($issue, $to)->map(fn ($d) => "{$d[0]->name} (".Str::limit($d[1], 60).')');
+
+        return $parts->isEmpty() ? null : "Changing {$issue->key} to {$to->name} removes ".($parts->count() > 1 ? $parts->slice(0, -1)->implode(', ').' and '.$parts->last() : $parts[0]).'.';
+    }
+
+    /**
+     * 11-R13: every value on $issue as the activity log shows it, `field:{key}` => text (option names, emails, dates).
+     *
+     * @return array<string, string>
+     */
+    public function readable(Issue $issue): array
+    {
+        return IssueFieldValue::where('issue_id', $issue->id)->with(['field', 'user:id,email'])->orderBy('custom_field_id')->orderBy('seq')->get()
+            ->groupBy('custom_field_id')->mapWithKeys(fn (Collection $rows) => ['field:'.$rows[0]->field->key => $this->text($rows[0]->field, $rows)])->all();
+    }
+
+    /** Loads the values (with fields and people) and the types' fields of $issues that lack them: a fixed number of queries. */
+    public function loadFor(iterable $issues): void
+    {
+        $issues = collect($issues)->filter(fn ($i) => $i instanceof Issue && ! $i->relationLoaded('fieldValues'))->values();
+        if ($issues->isNotEmpty()) {
+            EloquentCollection::make($issues->all())->load(['fieldValues.field', 'fieldValues.user:id,name,email'])->loadMissing('issueType.fields');
+        }
+    }
+
+    /**
+     * 11-R10: the live fields on $issue's type that have a value, in type order, by key: option names, numbers, dates, true,
+     * text; a person as {name, email} (or {name} for webhooks, 7-D1).
+     *
+     * @return array<string, mixed>
+     */
+    public function present(Issue $issue, string $users = 'email'): array
+    {
+        $this->loadFor([$issue]);
+        $issue->loadMissing('issueType.fields');
+        $values = $issue->fieldValues->groupBy('custom_field_id');
+        $out = [];
+        foreach ($issue->issueType->fields as $binding) {
+            $rows = $values->get($binding->custom_field_id);
+            if ($rows && ! $rows[0]->field->archived_at) {
+                $field = $rows[0]->field;
+                $out[$field->key] = $field->type === FieldType::User
+                    ? ['name' => $rows[0]->user?->name, ...($users === 'email' ? ['email' => $rows[0]->user?->email] : [])]
+                    : $this->value($field, $rows);
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * $issue's values in the input shape (option names, emails), so they can be sent back: every value (Undo), plus null for
+     * each of $refs it lacks; or with $onType only the live fields of its type, null when empty (clone, 11-R17).
+     *
+     * @param  list<string>  $refs  keys or names the caller sent
+     * @return array<string, mixed>
+     */
+    public function input(Issue $issue, bool $onType = false, array $refs = []): array
+    {
+        $this->loadFor([$issue]);
+        $values = $issue->fieldValues->groupBy('custom_field_id');
+        $out = [];
+        if ($onType) {
+            foreach ($issue->issueType->fields()->with('field')->get() as $binding) {
+                if (! $binding->field->archived_at) {
+                    $rows = $values->get($binding->custom_field_id);
+                    $out[$binding->field->key] = $rows ? $this->value($binding->field, $rows, input: true) : null;
+                }
+            }
+
+            return $out;
+        }
+        foreach ($values as $rows) {
+            $out[$rows[0]->field->key] = $this->value($rows[0]->field, $rows, input: true);
+        }
+        $workspace = $issue->loadMissing('project.workspace')->project->workspace;
+        foreach ($refs as $ref) {
+            try {
+                $out[$this->fields->resolve($workspace, (string) $ref)->key] ??= null;
+            } catch (ValidationException) {
+                // An unknown key: the edit itself is refused.
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * 11-R18: $type's live fields in order as a JSON Schema object: title = name, description = help, enum = option names,
+     * format date/uri/email, default, required = required on create.
+     *
+     * @return array<string, mixed>
+     */
+    public function schema(IssueType $type): array
+    {
+        $properties = $required = [];
+        foreach ($type->fields()->with('field')->get()->reject(fn ($b) => $b->field->archived_at) as $binding) {
+            $field = $binding->field;
+            $names = collect($field->options ?? [])->pluck('name')->all();
+            $properties[$field->key] = [
+                'title' => $field->name,
+                ...($field->help ? ['description' => $field->help] : []),
+                ...match ($field->type) {
+                    FieldType::ShortText => ['type' => 'string', 'maxLength' => 255],
+                    FieldType::LongText => ['type' => 'string', 'maxLength' => 20000],
+                    FieldType::Number => ['type' => 'number', 'minimum' => -999999999999999, 'maximum' => 999999999999999],
+                    FieldType::Date => ['type' => 'string', 'format' => 'date'],
+                    FieldType::Select => ['type' => 'string', 'enum' => $names],
+                    FieldType::MultiSelect => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => $names], 'maxItems' => 20, 'uniqueItems' => true],
+                    FieldType::User => ['type' => 'string', 'format' => 'email'],
+                    FieldType::Checkbox => ['type' => 'boolean'],
+                    FieldType::Url => ['type' => 'string', 'format' => 'uri', 'maxLength' => 2048],
+                },
+                ...($binding->default !== null ? ['default' => $this->defaultOut($field, $binding->default)] : []),
+            ];
+            $binding->required && $required[] = $field->key;
+        }
+
+        return ['type' => 'object', 'properties' => (object) $properties, 'required' => $required, 'additionalProperties' => false];
+    }
+
+    /** @return Collection<int, array{0: CustomField, 1: string}> the values a retype to $to removes, by field id */
+    private function droppedFields(Issue $issue, IssueType $to): Collection
+    {
+        $bound = IssueTypeField::where('issue_type_id', $to->id)->pluck('custom_field_id');
+
+        return IssueFieldValue::where('issue_id', $issue->id)->whereNotIn('custom_field_id', $bound)->with(['field', 'user:id,email'])->orderBy('custom_field_id')->orderBy('seq')->get()
+            ->groupBy('custom_field_id')->map(fn (Collection $rows) => [$rows[0]->field, $this->text($rows[0]->field, $rows)])->values();
+    }
+
+    /** One value from input as rows; [] clears; null skips it (a person who left the project, on restore). */
+    private function parse(CustomField $field, mixed $value, string $key, Project $project, ?Issue $issue, bool $restoring): ?array
+    {
+        if ($value === null || $value === [] || $value === false || (is_string($value) && trim($value) === '')) {
+            return [];
+        }
+        $fail = fn (string $message) => throw ValidationException::withMessages([$key => $message]);
+
+        return match ($field->type) {
+            // The kinds a type default takes share its parsing (CustomFieldService::defaultValue).
+            FieldType::Select, FieldType::MultiSelect, FieldType::Checkbox, FieldType::Number, FieldType::ShortText => $this->rows($field, $this->fields->defaultValue($field, $value, $key)),
+            FieldType::LongText => is_string($value) && mb_strlen($value) <= 20000 ? [['value_text' => $value]] : $fail("{$field->name} takes Markdown text up to 20,000 characters."),
+            FieldType::Date => is_string($value) && preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $value, $m) && checkdate((int) $m[2], (int) $m[3], (int) $m[1])
+                ? [['value_date' => $value]] : $fail("{$field->name} takes a date like 2027-01-31."),
+            FieldType::Url => [['value_text' => $this->url($field, $value, $fail)]],
+            FieldType::User => ($id = $this->userId($field, $value, $fail, $project, $issue, $restoring)) ? [['value_user_id' => $id]] : null,
+        };
+    }
+
+    /** 11-R1: http or https only, at most 2,048 characters; anything else (javascript:, data:, spaces) is refused. */
+    private function url(CustomField $field, mixed $value, \Closure $fail): string
+    {
+        $url = is_string($value) ? trim($value) : '';
+        mb_strlen($url) > 2048 && $fail("{$field->name} takes a link up to 2,048 characters.");
+        $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
+        if (! in_array($scheme, ['http', 'https'], true) || preg_match('/\s/', $url) || filter_var($url, FILTER_VALIDATE_URL) === false) {
+            $fail('Links must start with http:// or https://.');
+        }
+
+        return $url;
+    }
+
+    /**
+     * 11-R1: an active member of the project, by email (an agent has none). The person already in this field re-sent
+     * unchanged still resolves (as an assignee does, 5-R14); on restore any member does, and someone who left is skipped.
+     */
+    private function userId(CustomField $field, mixed $value, \Closure $fail, Project $project, ?Issue $issue, bool $restoring): ?int
+    {
+        is_string($value) || $fail("{$field->name} takes a person's email.");
+        $email = strtolower(trim($value));
+        if ($id = $project->activeMembers()->where('email', $email)->value('users.id')) {
+            return $id;
+        }
+        $member = $project->members()->where('email', $email)->value('users.id');
+        $current = fn () => $issue && IssueFieldValue::where('issue_id', $issue->id)->where('custom_field_id', $field->id)->value('value_user_id') === $member;
+        if ($member && ($restoring || $current())) {
+            return $member;
+        }
+        if ($restoring) {
+            return null;
+        }
+        $why = $member ? "is deactivated in {$project->loadMissing('workspace')->workspace->name}" : "is not a member of {$project->key}";
+
+        return $fail(trim($value)." {$why}. {$field->name} takes one of: ".$project->activeMembers()->orderBy('email')->limit(50)->pluck('email')->implode(', ').'.');
+    }
+
+    /** A stored value (option id or ids, true, a number or text; as defaults hold them) as rows. */
+    private function rows(CustomField $field, mixed $stored): array
+    {
+        return match ($field->type) {
+            FieldType::MultiSelect => array_map(fn ($id) => ['value_number' => $id], (array) $stored),
+            FieldType::Select, FieldType::Number => [['value_number' => $stored]],
+            FieldType::Checkbox => [['value_number' => 1]],
+            default => [['value_text' => $stored]],
+        };
+    }
+
+    /** A field's rows as output (or, with $input, as input: a person by email). */
+    private function value(CustomField $field, Collection $rows, bool $input = false): mixed
+    {
+        $option = fn ($row) => collect($field->options)->firstWhere('id', (int) $row->value_number)['name'] ?? null;
+
+        return match ($field->type) {
+            FieldType::Select => $option($rows[0]),
+            FieldType::MultiSelect => $rows->map($option)->filter()->values()->all(),
+            FieldType::Number => self::number($rows[0]->value_number),
+            FieldType::Date => $rows[0]->value_date?->format('Y-m-d'),
+            FieldType::Checkbox => true,
+            FieldType::User => $input ? $rows[0]->user?->email : $rows[0]->user?->name,
+            default => $rows[0]->value_text,
+        };
+    }
+
+    /** As the activity log shows it. */
+    private function text(CustomField $field, Collection $rows): string
+    {
+        return match ($field->type) {
+            FieldType::MultiSelect => implode(', ', $this->value($field, $rows)),
+            FieldType::Checkbox => 'Yes',
+            FieldType::User => (string) $rows[0]->user?->email,
+            default => (string) $this->value($field, $rows),
+        };
+    }
+
+    /** A type default (option ids) as input reads it (option names). */
+    private function defaultOut(CustomField $field, mixed $default): mixed
+    {
+        $name = fn ($id) => collect($field->options)->firstWhere('id', $id)['name'] ?? null;
+
+        return match ($field->type) {
+            FieldType::Select => $name($default),
+            FieldType::MultiSelect => array_values(array_filter(array_map($name, (array) $default))),
+            default => $default,
+        };
+    }
+
+    /** decimal(20,4) "8.5000" as 8.5, "8.0000" as 8. */
+    private static function number(string $stored): int|float
+    {
+        if (! str_contains($stored, '.')) {
+            return (int) $stored;
+        }
+        $trimmed = rtrim(rtrim($stored, '0'), '.');
+
+        return str_contains($trimmed, '.') ? (float) $trimmed : (int) $trimmed;
+    }
+}

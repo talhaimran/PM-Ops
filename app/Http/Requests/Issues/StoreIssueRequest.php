@@ -41,6 +41,8 @@ class StoreIssueRequest extends FormRequest
             'epic' => ['nullable', 'string', 'max:30'],
             'parent' => ['nullable', 'string', 'max:30'],
             'sprint' => ['nullable', 'string', 'max:100'],
+            // 11-R10: {field key or name: value}; FieldValueService checks each value by its field's kind.
+            'custom_fields' => ['nullable', 'array', 'max:50'],
         ];
     }
 

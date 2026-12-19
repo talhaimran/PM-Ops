@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Http\Requests\Issues\StoreIssueRequest;
 use App\Models\Project;
 use App\Models\User;
+use App\Models\Workspace;
 use App\Policies\ProjectPolicy;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
@@ -154,6 +155,9 @@ class CsvImportService
         $count = DB::transaction(function () use ($project, $actor, $preview, $name) {
             // The project row before the label inserts (which share-lock it), as create() takes it next.
             ProjectPolicy::ensureWritable(Project::whereKey($project->id)->lockForUpdate()->firstOrFail());
+            // The audit row below share-locks the workspace row (FK): taken now, before create() share-locks type and field
+            // rows, so a settings write (workspace row, then type and field rows) can't close a cycle with it.
+            Workspace::whereKey($project->workspace_id)->sharedLock()->first();
             // What changed since the re-check above (a label made meanwhile, a status removed) is named by its row too.
             foreach ($preview['labels'] as $label) {
                 try {

@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\V1\CommentController;
 use App\Http\Controllers\Api\V1\DashboardController;
 use App\Http\Controllers\Api\V1\IssueController;
 use App\Http\Controllers\Api\V1\IssueListController;
+use App\Http\Controllers\Api\V1\IssueTypeController;
 use App\Http\Controllers\Api\V1\LabelController;
 use App\Http\Controllers\Api\V1\MeController;
 use App\Http\Controllers\Api\V1\ProjectController;
@@ -28,6 +29,9 @@ Route::prefix('v1')->middleware(['auth:sanctum', ResolveTokenWorkspace::class, '
     Route::get('projects/{key}', [ProjectController::class, 'show']);
     Route::patch('projects/{key}', [ProjectController::class, 'update']);
     Route::delete('projects/{key}', [ProjectController::class, 'destroy']);
+
+    // 11-R18: a type and its custom fields as JSON Schema.
+    Route::get('issue-types/{type}', [IssueTypeController::class, 'show']);
 
     Route::get('projects/{key}/members', [ProjectMemberController::class, 'index']);
     Route::post('projects/{key}/invitations', [ProjectMemberController::class, 'invite'])->middleware('throttle:invites');

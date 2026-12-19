@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Web\Concerns;
 
 use App\Enums\AgentStatus;
+use App\Enums\FieldType;
 use App\Http\Resources\AgentRunResource;
 use App\Http\Resources\IssueResource;
 use App\Models\Agent;
@@ -31,6 +32,10 @@ trait PresentsIssue
         // One lookup for the description and every comment (3-R12).
         $html = $text->htmlMany([$issue->description, ...$issue->comments->values()->pluck('body')->all()], $user, $issue);
         $data['description_html'] = array_shift($html);
+        // 11-R1: long text fields as the page shows them, through RenderedText with no attachments (a blank issue of the project).
+        $long = collect($issue->fieldValues)->filter(fn ($v) => $v->field->type === FieldType::LongText && isset($data['custom_fields']->{$v->field->key}));
+        $data['custom_fields_html'] = (object) ($long->isEmpty() ? [] : array_combine($long->map(fn ($v) => $v->field->key)->all(),
+            $text->htmlMany($long->pluck('value_text')->all(), $user, (new Issue)->setRelation('project', $issue->project))));
         $data['comments'] = $issue->comments->values()->map(fn ($comment, $i) => [
             ...$data['comments'][$i],
             'body_html' => $html[$i],

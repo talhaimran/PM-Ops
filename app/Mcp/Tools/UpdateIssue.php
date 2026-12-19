@@ -48,7 +48,7 @@ class UpdateIssue extends Tool
             ...$this->issueFields($schema),
             'reason' => $schema->string()->max(200)->description('Why, when asking a person to approve a move to a Done-category status.'),
             'shift_successors' => $schema->boolean()->description('When a due date moves: true shifts the successors that would start before it, keeping their durations; false leaves them. Without it the owner\'s saved choice applies; with "ask every time" the date is saved, nothing shifts and the answer lists proposed_shifts. Report them to your user and send true (with the version you now have) if they agree.'),
-            'confirm' => $schema->boolean()->description('Move although the issue is blocked or follows an unresolved issue; without it such a move is refused with the reason.'),
+            'confirm' => $schema->boolean()->description('Move although the issue is blocked or follows an unresolved issue, or change type although that drops custom field values; without it such a change is refused with the reason.'),
         ];
     }
 }

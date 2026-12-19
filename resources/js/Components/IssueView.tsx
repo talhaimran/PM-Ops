@@ -88,14 +88,24 @@ export default function IssueView({
             preserveScroll: true,
             // The page stays mounted on a refusal, so the confirm below can open.
             preserveState: 'errors',
-            onError: (failed) =>
-                moveQuestions(failed).length > 0 &&
-                ask({
-                    title: `Move ${issue.key} to ${String(data.status)}?`,
-                    warnings: moveQuestions(failed).map((text) => ({ text })),
-                    confirmLabel: `Move to ${String(data.status)}`,
-                    run: () => save({ ...data, confirm: true }, onSuccess, version),
-                }),
+            onError: (failed) => {
+                // 11-R12: a retype that drops custom field values names them first.
+                if (failed.custom_fields_dropped) {
+                    ask({
+                        title: `Change ${issue.key} to ${String(data.type)}?`,
+                        warnings: [{ text: failed.custom_fields_dropped }],
+                        confirmLabel: `Change to ${String(data.type)}`,
+                        run: () => save({ ...data, confirm: true }, onSuccess, version),
+                    });
+                } else if (moveQuestions(failed).length > 0) {
+                    ask({
+                        title: `Move ${issue.key} to ${String(data.status)}?`,
+                        warnings: moveQuestions(failed).map((text) => ({ text })),
+                        confirmLabel: `Move to ${String(data.status)}`,
+                        run: () => save({ ...data, confirm: true }, onSuccess, version),
+                    });
+                }
+            },
             onSuccess: (next) => {
                 const props = next.props as { issue?: Issue; peek?: IssueViewData | null };
                 const saved = (props.issue?.key === issue.key ? props.issue : props.peek?.issue)?.version;
@@ -712,7 +722,7 @@ function ActivityList({ entries, limited }: { entries: ActivityEntry[]; limited:
                                                 <>{show(c.to)}</>
                                             ) : (
                                                 <>
-                                                    <span className="font-medium capitalize">{name === 'group' ? 'Team' : name.replace('_', ' ')}</span>: {show(c.from)} → {show(c.to)}
+                                                    <span className="font-medium capitalize">{name === 'group' ? 'Team' : name.replace(/^field:/, '').replaceAll('_', ' ')}</span>: {show(c.from)} → {show(c.to)}
                                                 </>
                                             )}
                                         </li>

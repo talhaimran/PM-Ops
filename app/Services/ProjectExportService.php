@@ -205,6 +205,9 @@ class ProjectExportService
         $scope = $scope->groupBy('issue_id');
         $joins = $joins->groupBy('issue_id');
 
+        // The chunk's field values in a few queries, not per issue.
+        app(FieldValueService::class)->loadFor($issues);
+
         return $issues->map(fn (Issue $issue) => [
             ...(new IssueResource($issue))->resolve(),
             'links' => $links->get($issue->id, []),

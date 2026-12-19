@@ -24,6 +24,7 @@ use App\Mcp\Tools\DeleteIssue;
 use App\Mcp\Tools\DeleteLabel;
 use App\Mcp\Tools\DeleteProject;
 use App\Mcp\Tools\DeleteSprint;
+use App\Mcp\Tools\DescribeIssueType;
 use App\Mcp\Tools\DraftReleaseNotes;
 use App\Mcp\Tools\GetAttachment;
 use App\Mcp\Tools\GetBacklog;
@@ -104,6 +105,7 @@ class PmServer extends Server
         DeleteProject::class,
         CreateIssue::class,
         GetIssue::class,
+        DescribeIssueType::class,
         UpdateIssue::class,
         DeleteIssue::class,
         GetIssueActivity::class,
