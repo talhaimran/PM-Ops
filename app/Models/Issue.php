@@ -173,6 +173,12 @@ class Issue extends Model
         return $up?->issueType->level === 1 && $up->project_id === $this->project_id ? $up : null;
     }
 
+    /** 11-D1: its custom field values, a multi-select's in seq order (FieldValueService writes and loads them). */
+    public function fieldValues(): HasMany
+    {
+        return $this->hasMany(IssueFieldValue::class)->orderBy('custom_field_id')->orderBy('seq');
+    }
+
     public function labels(): BelongsToMany
     {
         return $this->belongsToMany(Label::class);

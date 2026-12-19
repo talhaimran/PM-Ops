@@ -124,7 +124,7 @@ class IssueController extends Controller
             return back();
         }
 
-        $before = $this->undo->forUpdate($issue, array_keys($data), $request->user());
+        $before = $this->undo->forUpdate($issue, array_keys($data), $request->user(), array_keys($data['custom_fields'] ?? []));
         $marker = $this->undo->token($issue);
         $issue = $this->issues->update($issue, $request->user(), $data, ($flags['overwrite'] ?? false) ? 'overwrote' : 'updated');
         if (($flags['remember_date_shift'] ?? false) && isset($data['shift_successors'])) {

@@ -82,7 +82,7 @@ class EditConflict extends AuthorizationException
         $last = collect($this->payload['changes'] ?? [])->last();
         $theirs = $this->subject instanceof Comment
             ? ['body' => $this->subject->body]
-            : app(UndoService::class)->forUpdate($this->subject, array_keys($request->except(['version', 'overwrite'])), $request->user());
+            : app(UndoService::class)->forUpdate($this->subject, array_keys($request->except(['version', 'overwrite'])), $request->user(), array_keys((array) $request->input('custom_fields', [])));
         if (array_key_exists('resolution', $theirs)) {
             // The real resolution (forUpdate puts a Duplicate back as Done, for Undo).
             $theirs['resolution'] = $this->subject->resolution?->value;

@@ -31,6 +31,7 @@ trait IssueFields
             'parent' => $schema->string()->nullable()->description('Key of the parent issue, exactly one level up (Initiative 2 > Epic 1 > Story/Task/Bug 0 > Sub-task -1), e.g. WEB-3; null to detach. Same project, except an Initiative, which may be in another project. Sub-tasks need one.'),
             'epic' => $schema->string()->nullable()->description('Deprecated: use parent. An epic\'s key, read as parent; not together with parent.'),
             'sprint' => $schema->string()->nullable()->description('Name (or id) of a planned or active sprint; null for the backlog.'),
+            'custom_fields' => $schema->object()->description('The issue type\'s custom fields by key, e.g. {"severity": "S1", "browser_device": ["Chrome"], "reviewer": "sam@example.com", "approved": true}. describe_issue_type lists a type\'s fields as JSON Schema (options, formats, required on create). Only the keys sent change; null, [] or false clears one. Changing type drops values of fields the new type lacks: the call is refused with the list until you send confirm: true.'),
         ];
     }
 }

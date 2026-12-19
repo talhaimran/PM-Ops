@@ -14,7 +14,7 @@ use Illuminate\Support\Arr;
  */
 class UndoService
 {
-    public function __construct(private LinkService $links) {}
+    public function __construct(private LinkService $links, private FieldValueService $fieldValues) {}
 
     /**
      * The marker an undo carries: the issue's version right after the change. The undo sends it back as the version it
@@ -74,10 +74,14 @@ class UndoService
      * shortcut: undoing a due-date change restores only this issue, not the successors it shifted; carry the shifted
      * keys and dates in the undo data if people expect a full revert.
      *
+     * 11-R12: `custom_fields` puts back every value the issue has now plus null for each of $customRefs it lacks (the keys
+     * the change sent); a `type` change takes the values with it, as a retype may drop them.
+     *
      * @param  list<string>  $fields
+     * @param  list<string>  $customRefs
      * @return array<string, mixed>
      */
-    public function forUpdate(Issue $issue, array $fields, User $viewer): array
+    public function forUpdate(Issue $issue, array $fields, User $viewer, array $customRefs = []): array
     {
         $issue->loadMissing(IssueService::DISPLAY);
 
@@ -106,6 +110,11 @@ class UndoService
         // F1: a parent in a project the viewer can't see is left out (so Undo leaves it alone), never named.
         if ($issue->parent && $issue->parent->project_id !== $issue->project_id && ! Issue::visibleTo($viewer)->whereKey($issue->parent_id)->exists()) {
             unset($current['parent']);
+        }
+
+        if (array_intersect(['custom_fields', 'type'], $fields)) {
+            $current['custom_fields'] = $this->fieldValues->input($issue, refs: $customRefs);
+            $fields[] = 'custom_fields';
         }
 
         // 10-R2: an `estimate` edit is put back through the column it wrote, so a later unit switch can't send it to the other one.

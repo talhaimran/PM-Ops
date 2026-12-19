@@ -15,6 +15,28 @@ enum FieldType: string
     case Checkbox = 'checkbox';
     case Url = 'url';
 
+    /** 11-R1's value limits: the checks (FieldValueService, CustomFieldService::defaultValue) and describe_issue_type's schema read these. */
+    public const SHORT_MAX = 255;
+
+    public const LONG_MAX = 20000;
+
+    public const URL_MAX = 2048;
+
+    public const MULTI_MAX = 20;
+
+    /**
+     * Owner ruling on 11-R1: a number has at most NUMBER_DIGITS digits, at most NUMBER_DECIMALS of them after the point,
+     * not counting leading zeros or trailing zeros after the point (0012.50 is 12.5: three digits). 15 digits always
+     * survive a float (and JSON) exactly, so a value reads back as it was written.
+     */
+    public const NUMBER_DIGITS = 15;
+
+    public const NUMBER_DECIMALS = 4;
+
+    public const NUMBER_MAX = 999999999999999;
+
+    public const NUMBER_RULE = 'at most 15 digits, up to 4 after the point';
+
     public function hasOptions(): bool
     {
         return $this === self::Select || $this === self::MultiSelect;
