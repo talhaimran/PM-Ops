@@ -54,13 +54,12 @@ class FieldValueService
         $keys = fn () => $live->isEmpty() ? "{$type->name} has no custom fields." : "{$type->name}'s fields: ".$live->map(fn ($b) => $all[$b->custom_field_id]->key)->implode(', ').'.';
 
         $resolved = $named = [];
-        foreach ($input as $ref => $value) {
+        // Matched against the locked rows in one query.
+        $found = $this->fields->resolveMany($all, array_keys($input));
+        foreach (array_keys($input) as $i => $ref) {
+            $value = $input[$ref];
             $key = "custom_fields.{$ref}";
-            try {
-                $field = $all[$this->fields->resolve($workspace, (string) $ref, $key)->id];
-            } catch (ValidationException) {
-                throw ValidationException::withMessages([$key => "Unknown field \"{$ref}\". {$keys()}"]);
-            }
+            $field = $found[$i] ?? throw ValidationException::withMessages([$key => "Unknown field \"{$ref}\". {$keys()}"]);
             if (! $restoring && $field->archived_at) {
                 throw ValidationException::withMessages([$key => "{$field->name} is archived."]);
             }
@@ -115,16 +114,6 @@ class FieldValueService
         }
         $rows && IssueFieldValue::insert($rows);
         $issue->unsetRelation('fieldValues');
-    }
-
-    /**
-     * 11-R12: what a retype of $issue to $to removes, field key => readable value (live, archived and hidden fields alike).
-     *
-     * @return array<string, string>
-     */
-    public function dropped(Issue $issue, IssueType $to): array
-    {
-        return $this->droppedFields($issue, $to)->mapWithKeys(fn ($d) => [$d[0]->key => $d[1]])->all();
     }
 
     /** 11-R12: the confirm's sentence for a retype of $issue to $to, or null when it removes nothing. */
@@ -206,12 +195,9 @@ class FieldValueService
             $out[$rows[0]->field->key] = $this->value($rows[0]->field, $rows, input: true);
         }
         $workspace = $issue->loadMissing('project.workspace')->project->workspace;
-        foreach ($refs as $ref) {
-            try {
-                $out[$this->fields->resolve($workspace, (string) $ref)->key] ??= null;
-            } catch (ValidationException) {
-                // An unknown key: the edit itself is refused.
-            }
+        // An unknown ref is left out: the edit itself is refused.
+        foreach (array_filter($this->fields->resolveMany($workspace->customFields()->get(), $refs)) as $field) {
+            $out[$field->key] ??= null;
         }
 
         return $out;
@@ -233,15 +219,15 @@ class FieldValueService
                 'title' => $field->name,
                 ...($field->help ? ['description' => $field->help] : []),
                 ...match ($field->type) {
-                    FieldType::ShortText => ['type' => 'string', 'maxLength' => 255],
-                    FieldType::LongText => ['type' => 'string', 'maxLength' => 20000],
-                    FieldType::Number => ['type' => 'number', 'minimum' => -999999999999999, 'maximum' => 999999999999999],
+                    FieldType::ShortText => ['type' => 'string', 'maxLength' => FieldType::SHORT_MAX],
+                    FieldType::LongText => ['type' => 'string', 'maxLength' => FieldType::LONG_MAX],
+                    FieldType::Number => ['type' => 'number', 'minimum' => -FieldType::NUMBER_MAX, 'maximum' => FieldType::NUMBER_MAX],
                     FieldType::Date => ['type' => 'string', 'format' => 'date'],
                     FieldType::Select => ['type' => 'string', 'enum' => $names],
-                    FieldType::MultiSelect => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => $names], 'maxItems' => 20, 'uniqueItems' => true],
+                    FieldType::MultiSelect => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => $names], 'maxItems' => FieldType::MULTI_MAX, 'uniqueItems' => true],
                     FieldType::User => ['type' => 'string', 'format' => 'email'],
                     FieldType::Checkbox => ['type' => 'boolean'],
-                    FieldType::Url => ['type' => 'string', 'format' => 'uri', 'maxLength' => 2048],
+                    FieldType::Url => ['type' => 'string', 'format' => 'uri', 'maxLength' => FieldType::URL_MAX],
                 },
                 ...($binding->default !== null ? ['default' => $this->defaultOut($field, $binding->default)] : []),
             ];
@@ -270,11 +256,13 @@ class FieldValueService
 
         return match ($field->type) {
             // The kinds a type default takes share its parsing (CustomFieldService::defaultValue).
-            FieldType::Select, FieldType::MultiSelect, FieldType::Checkbox, FieldType::Number, FieldType::ShortText => $this->rows($field, $this->fields->defaultValue($field, $value, $key)),
+            FieldType::Select, FieldType::MultiSelect, FieldType::Checkbox, FieldType::ShortText => $this->rows($field, $this->fields->defaultValue($field, $value, $key)),
+            // Stored as the checked string (a float drops digits past ~15); one that isn't a number gets defaultValue's refusal.
+            FieldType::Number => [['value_number' => CustomFieldService::number($value) ?? $this->fields->defaultValue($field, $value, $key)]],
             FieldType::LongText => match (true) {
-                ! is_string($value) || mb_strlen($value) > 20000 => $fail("{$field->name} takes Markdown text up to 20,000 characters."),
+                ! is_string($value) || mb_strlen($value) > FieldType::LONG_MAX => $fail("{$field->name} takes Markdown text up to ".number_format(FieldType::LONG_MAX).' characters.'),
                 // value_text is TEXT (65,535 bytes): 20,000 characters of emoji don't fit.
-                strlen($value) > 65535 => $fail("{$field->name} is too long. Keep it under 20,000 characters (fewer with emoji)."),
+                strlen($value) > 65535 => $fail("{$field->name} is too long. Keep it under ".number_format(FieldType::LONG_MAX).' characters (fewer with emoji).'),
                 default => [['value_text' => $value]],
             },
             FieldType::Date => is_string($value) && preg_match('/^(\d{4})-(\d{2})-(\d{2})\z/', $value, $m) && checkdate((int) $m[2], (int) $m[3], (int) $m[1])
@@ -284,11 +272,11 @@ class FieldValueService
         };
     }
 
-    /** 11-R1: http or https only, at most 2,048 characters; anything else (javascript:, data:, spaces) is refused. */
+    /** 11-R1: http or https only, at most FieldType::URL_MAX characters; anything else (javascript:, data:, spaces) is refused. */
     private function url(CustomField $field, mixed $value, \Closure $fail): string
     {
         $url = is_string($value) ? trim($value) : '';
-        mb_strlen($url) > 2048 && $fail("{$field->name} takes a link up to 2,048 characters.");
+        mb_strlen($url) > FieldType::URL_MAX && $fail("{$field->name} takes a link up to ".number_format(FieldType::URL_MAX).' characters.');
         $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
         if (! in_array($scheme, ['http', 'https'], true) || preg_match('/\s/', $url) || filter_var($url, FILTER_VALIDATE_URL) === false) {
             $fail('Links must start with http:// or https://.');

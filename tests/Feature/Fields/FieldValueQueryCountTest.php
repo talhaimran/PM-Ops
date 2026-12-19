@@ -5,11 +5,14 @@ use App\Models\User;
 use App\Services\CustomFieldService;
 use App\Services\IssueService;
 use App\Services\IssueTypeService;
+use App\Services\ProjectExportService;
 use Illuminate\Support\Facades\DB;
 
 // Step 11 PR 2 (Review Focus 5): values load in a fixed number of queries, whatever the number of fields or issues.
 
 beforeEach(function () {
+    // The token's last-used stamp is written at most once a minute: a run crossing one would count it.
+    $this->freezeSecond();
     $this->ann = User::factory()->create(['email' => 'ann@example.com']);
     $this->web = makeProject($this->ann, 'WEB');
     $this->ws = $this->web->workspace;
@@ -20,8 +23,8 @@ beforeEach(function () {
     [, $this->token] = makeAgent($this->ann);
 });
 
-/** $issues Tasks with values in $fields of the workspace's fields; returns the queries a REST list of them takes. */
-function listQueries(int $fields, int $issues, string $key): int
+/** $issues Tasks with values in $fields of the workspace's fields; returns the queries a REST list (or the export) of them takes. */
+function listQueries(int $fields, int $issues, string $key, bool $export = false): int
 {
     $project = makeProject(test()->ann, $key);
     addMember($project, User::whereEmail('bob@example.com')->sole(), ProjectRole::Member);
@@ -35,6 +38,17 @@ function listQueries(int $fields, int $issues, string $key): int
     $values = $all->mapWithKeys(fn ($f) => [$f->key => $value($f)])->all();
     foreach (range(1, $issues) as $n) {
         app(IssueService::class)->create($project, test()->ann, ['title' => "Issue {$n}", 'custom_fields' => $values]);
+    }
+
+    if ($export) {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $json = implode('', iterator_to_array(app(ProjectExportService::class)->stream($project->fresh(), test()->ann), false));
+        $count = count(DB::getQueryLog());
+        DB::disableQueryLog();
+        expect(substr_count($json, '"metric_1":3'))->toBe($issues);
+
+        return $count;
     }
 
     // Once before counting: the token's last-used stamps are written at most once a minute.
@@ -53,4 +67,8 @@ test('a REST list of issues takes the same number of queries for 2 or 25 fields,
     $few = listQueries(2, 5, 'AAA');
     expect(listQueries(25, 5, 'BBB'))->toBe($few)
         ->and(listQueries(25, 50, 'CCC'))->toBe($few);
+});
+
+test('the project export takes the same number of queries for 5 or 50 issues with values', function () {
+    expect(listQueries(25, 50, 'BBB', export: true))->toBe(listQueries(25, 5, 'AAA', export: true));
 });

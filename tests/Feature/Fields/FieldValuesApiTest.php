@@ -100,3 +100,15 @@ test('the issue.updated webhook carries the change and the values with people by
         ->and($payload['issue']['custom_fields'])->toEqual(['severity' => 'S1', 'reviewer' => ['name' => 'Bob']])
         ->and(json_encode($payload))->not->toContain('@example.com');
 });
+
+test('numbers keep every digit the field allows: stored exactly, read back over REST', function () {
+    foreach (['12345678901.1234', '-999999999999999.9999', '999999999999999', '0.0001'] as $n) {
+        asToken($this->token)->patchJson('/api/v1/issues/WEB-1', ['custom_fields' => ['business_value' => $n], 'version' => Issue::sole()->version])->assertOk();
+        expect(IssueFieldValue::sole()->value_number)->toBe(str_contains($n, '.') ? $n : "{$n}.0000");
+        $json = asToken($this->token)->getJson('/api/v1/issues/WEB-1?fields=custom_fields')->assertOk()->getContent();
+        // 15 significant digits or fewer come back as that JSON number; more than a float holds keep their value as stored.
+        strlen(ltrim(str_replace(['-', '.'], '', $n), '0')) <= 15
+            ? expect($json)->toContain('"business_value":'.$n)
+            : expect(json_decode($json, true)['data']['custom_fields']['business_value'])->toEqual((float) $n);
+    }
+});

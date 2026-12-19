@@ -15,6 +15,20 @@ enum FieldType: string
     case Checkbox = 'checkbox';
     case Url = 'url';
 
+    /** 11-R1's value limits: the checks (FieldValueService, CustomFieldService::defaultValue) and describe_issue_type's schema read these. */
+    public const SHORT_MAX = 255;
+
+    public const LONG_MAX = 20000;
+
+    public const URL_MAX = 2048;
+
+    public const MULTI_MAX = 20;
+
+    /** Numbers run from -NUMBER_MAX to NUMBER_MAX with up to NUMBER_DECIMALS decimals (decimal(20,4)). */
+    public const NUMBER_MAX = 999999999999999;
+
+    public const NUMBER_DECIMALS = 4;
+
     public function hasOptions(): bool
     {
         return $this === self::Select || $this === self::MultiSelect;

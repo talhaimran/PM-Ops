@@ -567,7 +567,12 @@ class IssueService
 
         return DB::transaction(function () use ($actor, $items, $issues, $parents) {
             // Every project row first, in id order, before any issue row: the order move and approve use, so no deadlock.
-            Project::whereIn('id', $issues->pluck('project_id')->unique())->orderBy('id')->lockForUpdate()->get();
+            $projects = Project::whereIn('id', $issues->pluck('project_id')->unique())->orderBy('id')->lockForUpdate()->get(['id', 'workspace_id']);
+            if ($items->contains(fn ($data) => isset($data['status'])) && $actor->agent()) {
+                // As save() does for one issue: an agent's move may open a Done request (its insert share-locks the workspace
+                // row), so the workspace row comes before any issue row (CLAUDE.md order); each update() then re-takes it.
+                Workspace::whereKey($projects->pluck('workspace_id')->unique())->sharedLock()->get();
+            }
             // Then every issue row and every parent named, in id order, so all stale items are found before anything changes (1-R11, 9-R8).
             $versions = Issue::whereIn('id', $issues->pluck('id')->merge($parents)->unique()->sort()->values())->orderBy('id')->lockForUpdate()->pluck('version', 'id');
             // Deleted meanwhile: the same not-found error as if it had been gone before the call.

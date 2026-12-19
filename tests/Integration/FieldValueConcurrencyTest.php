@@ -28,7 +28,7 @@ function valueLocker()
 }
 
 /**
- * A real process: 'save' (IssueService::update), 'field' (a CustomFieldService method), 'bind' (IssueTypeService::setFields) or 'run' (AgentRunService::start),
+ * A real process: 'save' (IssueService::update), 'field' (a CustomFieldService method), 'bind' (IssueTypeService::setFields), 'bulk' (IssueService::updateMany) or 'run' (AgentRunService::start),
  * as $user (with token $token: their agent). Prints saved, refused: <message> or db: <error>.
  */
 function valueProcess(int $workspace, int $user, string $op, array $arg, ?int $token = null): InvokedProcess
@@ -46,6 +46,7 @@ function valueProcess(int $workspace, int $user, string $op, array $arg, ?int $t
                 'save' => app(App\Services\IssueService::class)->update(App\Models\Issue::findOrFail($arg['issue']), $user, $arg['data']),
                 'field' => app(App\Services\CustomFieldService::class)->{$arg['method']}(App\Models\CustomField::findOrFail($arg['field']), $user, ...($arg['args'] ?? [])),
                 'bind' => app(App\Services\IssueTypeService::class)->setFields(App\Models\IssueType::findOrFail($arg['type']), $user, $arg['fields']),
+                'bulk' => app(App\Services\IssueService::class)->updateMany($user, $arg['items']),
                 'run' => app(App\Services\AgentRunService::class)->start($user, App\Models\Agent::findOrFail($arg['agent']), App\Models\Issue::findOrFail($arg['issue']), null, 'Triage it'),
             };
             echo 'saved';
@@ -189,6 +190,26 @@ test('fix round 1: an agent\'s save with status and custom_fields racing a run s
     $locker->commit();
 
     expect(outputs([$run, $save]))->toBe(['saved', 'saved'])
+        ->and(DB::table('agent_runs')->where('issue_id', $this->bug->id)->count())->toBe(1)
+        ->and(Issue::find($this->bug->id)->status->name)->toBe('In Progress');
+});
+
+test('fix round 2: an agent\'s bulk update with status racing a run start on one of its issues doesn\'t deadlock', function () {
+    aiReady($this->ws);
+    [$agent] = makeAgent($this->ann);
+    $other = makeIssue($this->web, $this->ann, ['title' => 'Other']);
+    $locker = valueLocker();
+    $locker->beginTransaction();
+    $locker->table('workspaces')->where('id', $this->ws->id)->lockForUpdate()->first();
+    $run = valueProcess($this->ws->id, $this->ann->id, 'run', ['agent' => $agent->id, 'issue' => $this->bug->id]);
+    waitForWaiters(1, ['%`workspaces`%for update%']);
+    $bulk = valueProcess($this->ws->id, $this->ann->id, 'bulk', ['items' => [
+        ['key' => 'WEB-1', 'version' => 1, 'status' => 'In Progress'], ['key' => $other->key, 'version' => 1, 'status' => 'In Progress'],
+    ]], $agent->token()->sole()->id);
+    waitForWaiters(2, ['%`workspaces`%for update%', '%`workspaces`%share mode%']);
+    $locker->commit();
+
+    expect(outputs([$run, $bulk]))->toBe(['saved', 'saved'])
         ->and(DB::table('agent_runs')->where('issue_id', $this->bug->id)->count())->toBe(1)
         ->and(Issue::find($this->bug->id)->status->name)->toBe('In Progress');
 });

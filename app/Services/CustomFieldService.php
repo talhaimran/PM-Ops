@@ -215,8 +215,8 @@ class CustomFieldService
                 if (! is_array($value) || ! array_is_list($value) || array_filter($value, fn ($v) => ! is_string($v))) {
                     $fail("{$field->name} takes a list of option names. Options: {$options}.");
                 }
-                if (count($value) > 20) {
-                    $fail("{$field->name} takes at most 20 options.");
+                if (count($value) > FieldType::MULTI_MAX) {
+                    $fail("{$field->name} takes at most ".FieldType::MULTI_MAX.' options.');
                 }
                 $ids = [];
                 foreach ($value as $name) {
@@ -228,11 +228,58 @@ class CustomFieldService
                 return $ids;
             })(),
             FieldType::Checkbox => $value === true ? true : $fail("{$field->name} takes true or false."),
-            FieldType::Number => (is_int($value) || is_float($value) || is_string($value)) && preg_match('/^-?\d{1,15}(\.\d{1,4})?$/', $s = is_float($value) ? (string) $value : trim((string) $value))
+            FieldType::Number => ($s = self::number($value)) !== null
                 ? (str_contains($s, '.') ? (float) $s : (int) $s)
-                : $fail("{$field->name} takes a number from -999,999,999,999,999 to 999,999,999,999,999 with up to 4 decimals."),
-            FieldType::ShortText => is_string($value) && ($s = trim($value)) !== '' && mb_strlen($s) <= 255 ? $s : $fail("{$field->name} takes text up to 255 characters."),
+                : $fail("{$field->name} takes a number from -".number_format(FieldType::NUMBER_MAX).' to '.number_format(FieldType::NUMBER_MAX).' with up to '.FieldType::NUMBER_DECIMALS.' decimals.'),
+            FieldType::ShortText => is_string($value) && ($s = trim($value)) !== '' && mb_strlen($s) <= FieldType::SHORT_MAX ? $s : $fail("{$field->name} takes text up to ".FieldType::SHORT_MAX.' characters.'),
         };
+    }
+
+    /**
+     * A number value as the checked decimal string (every digit kept: a float holds ~15), or null when it isn't one in
+     * 11-R1's range. A JSON float is read in its shortest exact form, so 1e16 and INF are refused.
+     */
+    public static function number(mixed $value): ?string
+    {
+        $s = match (true) {
+            is_int($value) => (string) $value,
+            is_float($value) => (string) json_encode($value),
+            is_string($value) => trim($value),
+            default => '',
+        };
+        $digits = strlen((string) FieldType::NUMBER_MAX);
+
+        return preg_match('/^-?\d{1,'.$digits.'}(\.\d{1,'.FieldType::NUMBER_DECIMALS.'})?\z/', $s) ? $s : null;
+    }
+
+    /**
+     * Which of $fields each of $refs names (name or key, compared as resolve() does: by the connection's collation, the
+     * columns' own, so case and accents match the same way; a name wins over another field's equal key), in one query
+     * over the given rows only: it reads no table, so it takes no lock and sees exactly the rows the caller locked.
+     *
+     * @param  Collection<int, CustomField>  $fields
+     * @param  list<string>  $refs
+     * @return list<?CustomField> in $refs' order (null when unknown)
+     */
+    public function resolveMany(Collection $fields, array $refs): array
+    {
+        $refs = array_map(fn ($r) => trim((string) $r), array_values($refs));
+        $found = array_fill(0, count($refs), null);
+        if (! $refs || $fields->isEmpty()) {
+            return $found;
+        }
+        $rows = fn (int $n, string $cols) => implode(' union all ', array_fill(0, $n, "select {$cols}"));
+        $matches = DB::select(
+            'select r.i, f.id from ('.$rows(count($refs), '? as ref, ? as i').') r join ('.$rows($fields->count(), '? as id, ? as name, ? as k').') f'
+            .' on f.name = r.ref or f.k = r.ref order by r.i, f.name = r.ref',
+            [...collect($refs)->flatMap(fn ($r, $i) => [$r, $i]), ...$fields->flatMap(fn ($f) => [$f->id, $f->name, $f->key])],
+        );
+        $byId = $fields->keyBy('id');
+        foreach ($matches as $m) {
+            $found[(int) $m->i] = $byId[(int) $m->id]; // name matches sort last, so they win
+        }
+
+        return $found;
     }
 
     /**

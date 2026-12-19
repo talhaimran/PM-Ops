@@ -3,6 +3,7 @@
 use App\Enums\ProjectRole;
 use App\Http\Resources\IssueResource;
 use App\Models\Activity;
+use App\Models\CustomField;
 use App\Models\InboxItem;
 use App\Models\IssueFieldValue;
 use App\Models\User;
@@ -11,6 +12,7 @@ use App\Services\IssueService;
 use App\Services\IssueTypeService;
 use App\Services\WatcherService;
 use App\Services\WorkspaceMemberService;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 // Step 11 PR 2 (11-R1, 11-R10, 11-R13): custom field values through IssueService, every kind, typed and readable errors.
@@ -156,4 +158,14 @@ test('field changes don\'t notify watchers (label-like edits, 7.10)', function (
     ($this->set)(['severity' => 'S1', 'reviewer' => 'bob@example.com']);
 
     expect(InboxItem::where('user_id', $this->bob->id)->count())->toBe(0);
+});
+
+test('refs resolve in one query as the column collation compares, a name before another field\'s equal key', function () {
+    $field = fn (int $id, string $name, string $key) => (new CustomField)->forceFill(['id' => $id, 'name' => $name, 'key' => $key]);
+    $fields = (new CustomField)->newCollection([$field(1, 'Café crème', 'cafe_creme'), $field(2, 'Owner', 'team'), $field(3, 'team', 'squad')]);
+
+    DB::enableQueryLog();
+    $found = app(CustomFieldService::class)->resolveMany($fields, ['cafe creme', ' CAFE_CREME ', 'team', 'OWNER', 'nope']);
+    expect(count(DB::getQueryLog()))->toBe(1)
+        ->and(array_map(fn ($f) => $f?->id, $found))->toBe([1, 1, 3, 2, null]);
 });
