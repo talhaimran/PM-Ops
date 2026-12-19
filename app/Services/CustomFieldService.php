@@ -45,7 +45,7 @@ class CustomFieldService
         return $this->entitlements->locked($workspace, function () use ($workspace, $actor, $data, $type, $options) {
             $this->ensureRoomForOwn($workspace);
             $all = $workspace->customFields()->get();
-            $this->ensureNameFree($all, $data['name']);
+            $this->ensureNameFree($workspace, $data['name']);
             if (empty($data['confirm']) && ($similar = $this->similar($all, $data['name']))) {
                 $where = array_filter([$similar->catalog ? FieldCatalog::group($similar->key).' catalog' : null, $similar->archived_at ? 'archived' : null]);
                 throw ValidationException::withMessages(['field_similar' => "{$similar->name} already exists".($where ? ' ('.implode(', ', $where).')' : '').". Add {$data['name']} anyway?"]);
@@ -68,10 +68,10 @@ class CustomFieldService
 
         return $this->write($field, $actor, 'update', function (CustomField $fresh, Workspace $workspace) use ($actor, $data) {
             if (isset($data['name']) && $data['name'] !== $fresh->name) {
-                $this->ensureNameFree($workspace->customFields()->whereKeyNot($fresh->id)->get(), $data['name']);
+                $this->ensureNameFree($workspace, $data['name'], $fresh->id);
             }
             if (array_key_exists('options', $data)) {
-                $data['options'] = $this->options($fresh->type, $data['options'], $fresh->options ?? []);
+                $data['options'] = $this->options($fresh->type, $data['options'], $fresh->options ?? [], max([0, ...array_column($fresh->allOptions(), 'id')]));
                 $this->ensureOptionsUnused($fresh, array_diff(array_column($fresh->options ?? [], 'id'), array_column($data['options'] ?? [], 'id')), $actor);
             }
             $changes = array_filter($data, fn ($v, $k) => $fresh->{$k} !== $v, ARRAY_FILTER_USE_BOTH);
@@ -80,7 +80,14 @@ class CustomFieldService
             }
             $shown = fn (array $values) => isset($values['options']) ? [...$values, 'options' => array_column($values['options'], 'name')] : $values;
             $before = $shown($fresh->only(array_keys($changes)));
-            $fresh->update($changes);
+            $stored = $changes;
+            if (isset($changes['options'])) {
+                // 11-D1: a removed option stays as a tombstone, so its id is never handed out again.
+                $kept = array_column($changes['options'], 'id');
+                $gone = array_filter($fresh->allOptions(), fn ($o) => ! in_array($o['id'], $kept, true));
+                $stored['options'] = [...$changes['options'], ...array_map(fn ($o) => [...$o, 'removed' => true], array_values($gone))];
+            }
+            $fresh->update($stored);
             $this->audit->log('field.updated', $fresh, ['before' => $before, 'after' => $shown($changes)], $workspace, $actor);
 
             return $fresh;
@@ -261,12 +268,13 @@ class CustomFieldService
         }
     }
 
-    private function ensureNameFree(Collection $others, string $name): void
+    /** The column's collation decides (any case, any accent), as the unique index and `resolve` do. */
+    private function ensureNameFree(Workspace $workspace, string $name, ?int $except = null): void
     {
         if (str_contains($name, ',')) {
             throw ValidationException::withMessages(['name' => "A field name can't contain a comma."]);
         }
-        if ($others->contains(fn (CustomField $f) => mb_strtolower($f->name) === mb_strtolower($name))) {
+        if ($workspace->customFields()->where('name', $name)->when($except, fn ($q) => $q->whereKeyNot($except))->exists()) {
             throw ValidationException::withMessages(['name' => "A field named \"{$name}\" already exists. Pick another name."]);
         }
     }
@@ -301,9 +309,9 @@ class CustomFieldService
 
     /**
      * 11-R8: the field's options from input: names, or {id, name} to rename one. A name equal to an existing option keeps
-     * its id; new ones get the next id. @return list<array{id: int, name: string}>|null
+     * its id; new ones get ids above $highWater (removed ones included), so an id is never reused. @return list<array{id: int, name: string}>|null
      */
-    private function options(FieldType $type, mixed $input, array $existing): ?array
+    private function options(FieldType $type, mixed $input, array $existing, int $highWater = 0): ?array
     {
         $fail = fn (string $message) => throw ValidationException::withMessages(['options' => $message]);
         if (! $type->hasOptions()) {
@@ -320,7 +328,7 @@ class CustomFieldService
             default => $fail('Each option is a name, or {id, name} to rename one.'),
         }, $input);
         $claimed = array_filter(array_column($items, 'id'));
-        $next = max([0, ...array_column($existing, 'id'), ...$claimed]) + 1;
+        $next = max([$highWater, ...array_column($existing, 'id'), ...$claimed]) + 1;
         $seen = [];
         foreach ($items as &$item) {
             $name = $item['name'];

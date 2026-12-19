@@ -7,6 +7,7 @@ use App\Policies\FieldPolicy;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\UsePolicy;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -17,7 +18,25 @@ class CustomField extends Model
 {
     protected function casts(): array
     {
-        return ['type' => FieldType::class, 'options' => 'array', 'catalog' => 'boolean', 'archived_at' => 'datetime'];
+        return ['type' => FieldType::class, 'catalog' => 'boolean', 'archived_at' => 'datetime'];
+    }
+
+    /**
+     * The live options in order, `[{id, name}]`. The column also keeps removed ones (`removed: true`) so an id is never
+     * reused (11-D1); only CustomFieldService reads those, through allOptions().
+     */
+    protected function options(): Attribute
+    {
+        return Attribute::make(
+            get: fn (?string $json) => $json === null ? null : array_values(array_filter(json_decode($json, true), fn ($o) => empty($o['removed']))),
+            set: fn (?array $options) => $options === null ? null : json_encode($options),
+        );
+    }
+
+    /** Every option ever given an id, removed ones included. @return list<array{id: int, name: string, removed?: bool}> */
+    public function allOptions(): array
+    {
+        return json_decode($this->attributes['options'] ?? 'null', true) ?? [];
     }
 
     public function workspace(): BelongsTo

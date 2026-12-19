@@ -85,7 +85,7 @@ class FieldPolicy
         return in_array($user->workspaceRole($workspace), [WorkspaceRole::Owner, WorkspaceRole::Admin], true);
     }
 
-    /** @return list<int> this workspace's projects $user is Admin of (a member of the workspace only) */
+    /** @return list<int> this workspace's live projects $user is Admin of (a member of the workspace only) */
     private function adminProjectIds(User $user, Workspace $workspace): array
     {
         if (! $user->workspaceRole($workspace)) {
@@ -93,6 +93,8 @@ class FieldPolicy
         }
 
         return DB::table('project_user')->join('projects', 'projects.id', '=', 'project_user.project_id')->where('projects.workspace_id', $workspace->id)
-            ->where('project_user.user_id', $user->id)->where('project_user.role', ProjectRole::Admin->value)->pluck('projects.id')->all();
+            ->where('project_user.user_id', $user->id)->where('project_user.role', ProjectRole::Admin->value)
+            // Archived projects grant no write rights (5-R2).
+            ->whereNull('projects.archived_at')->pluck('projects.id')->all();
     }
 }

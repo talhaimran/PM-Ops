@@ -132,3 +132,12 @@ test('usage never counts or hints at another workspace\'s values, and a Member s
     expect($this->fields->usage($this->ws, $this->owner))->toBe([field($this->ws, 'severity')->id => ['issues' => 1, 'projects' => 1, 'hidden' => false]])
         ->and($this->fields->usage($this->ws, $this->sam))->toBe([field($this->ws, 'severity')->id => ['issues' => 0, 'projects' => 0, 'hidden' => true]]);
 });
+
+test('an Admin only of an archived project creates and edits no fields: archived projects grant no write rights', function () {
+    $ari = asWorkspaceMember(addMember($this->ops, User::factory()->create(), ProjectRole::Admin));
+    $this->ops->forceFill(['archived_at' => now()])->save();
+
+    expect(fn () => $this->fields->create($this->ws, $ari, ['name' => 'Score', 'type' => 'number']))->toThrow(AuthorizationException::class, 'Only Owners, Admins and project Admins can add fields.')
+        ->and(fn () => $this->fields->update($this->tier->fresh(), $ari, ['name' => 'Tier']))->toThrow(AuthorizationException::class, 'Only Owners, Admins and project Admins can change fields.');
+    ($this->unchanged)();
+});
