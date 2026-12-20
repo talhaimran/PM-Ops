@@ -73,7 +73,7 @@ class CustomFieldService
             }
             if (array_key_exists('options', $data)) {
                 $data['options'] = $this->options($fresh->type, $data['options'], $fresh->options ?? [], max([0, ...array_column($fresh->allOptions(), 'id')]));
-                $this->ensureOptionsUnused($fresh, array_diff(array_column($fresh->options ?? [], 'id'), array_column($data['options'] ?? [], 'id')), $actor);
+                $this->ensureOptionsUnused($fresh, array_diff(array_column($fresh->options ?? [], 'id'), array_column($data['options'] ?? [], 'id')), $actor, $workspace);
             }
             $changes = array_filter($data, fn ($v, $k) => $fresh->{$k} !== $v, ARRAY_FILTER_USE_BOTH);
             if (! $changes) {
@@ -442,8 +442,11 @@ class CustomFieldService
         return $items;
     }
 
-    /** 11-R8: an option still held by a value (soft-deleted issues included) or a type's default can't be removed. */
-    private function ensureOptionsUnused(CustomField $field, array $removed, User $actor): void
+    /**
+     * 11-R8: an option still held by a value (soft-deleted issues included) or a type's default can't be removed. When the
+     * person can see some of those issues, `options_link` is the Search page filtered to the option (their projects only).
+     */
+    private function ensureOptionsUnused(CustomField $field, array $removed, User $actor, Workspace $workspace): void
     {
         if (! $removed) {
             return;
@@ -460,7 +463,9 @@ class CustomFieldService
                 $seen = (int) $row->seen;
                 $more = $seen < (int) $row->total ? ($seen ? ', and others in projects you can\'t see' : ' in projects you can\'t see') : '';
                 $count = $seen ? " {$seen} ".str('issue')->plural($seen) : ' issues';
-                throw ValidationException::withMessages(['options' => "{$name} is used by{$count}{$more}. Change them first."]);
+                throw ValidationException::withMessages(['options' => "{$name} is used by{$count}{$more}. Change them first.", ...($seen ? [
+                    'options_link' => route('search', ['workspace' => $workspace->slug], false).'?'.http_build_query(['custom_fields' => [$field->key => [$name]]]),
+                ] : [])]);
             }
             // JSON_CONTAINS matches a select's id and a multi-select's list alike.
             $types = IssueTypeField::join('issue_types', 'issue_types.id', '=', 'issue_type_fields.issue_type_id')
