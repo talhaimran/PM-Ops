@@ -59,8 +59,11 @@ class WebhookPayload
         ];
 
         $payload = self::withoutEmails($project, $payload);
-        // Always a JSON object, even with nothing in it.
+        // Always a JSON object, even with nothing in it (after the email scrub, which doesn't walk objects).
         $payload['changes'] = (object) $payload['changes'];
+        if ($payload['issue']) {
+            $payload['issue']['custom_fields'] = (object) $payload['issue']['custom_fields'];
+        }
 
         return $payload;
     }
@@ -94,6 +97,8 @@ class WebhookPayload
             // 9-D2: the nearest epic above, always in this project.
             'epic' => $other($issue->nearestEpic()),
             'description' => $issue->description,
+            // 11-R13: people by name only (7-D1).
+            'custom_fields' => app(FieldValueService::class)->present($issue, 'name'),
             'url' => route('issues.show', ['workspace' => $project->workspace->slug, 'key' => $key]),
             'created_at' => $issue->created_at?->toIso8601String(),
             'updated_at' => $issue->updated_at?->toIso8601String(),

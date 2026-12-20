@@ -10,6 +10,7 @@ use App\Enums\SprintState;
 use App\Enums\StatusCategory;
 use App\Exceptions\EditConflict;
 use App\Exceptions\PlanLimitReached;
+use App\Http\Middleware\EnsureWorkspaceWritable;
 use App\Models\Activity;
 use App\Models\Attachment;
 use App\Models\Column;
@@ -24,6 +25,7 @@ use App\Models\Status;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Policies\ProjectPolicy;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -54,6 +56,7 @@ class IssueService
         private VersionService $versions,
         private IssueTypeService $types,
         private IssueTreeService $tree,
+        private FieldValueService $fieldValues,
     ) {}
 
     /**
@@ -63,10 +66,14 @@ class IssueService
     public function create(Project $project, User $actor, array $data, ?Issue $clonedFrom = null, int $attached = 0): Issue
     {
         return DB::transaction(function () use ($project, $actor, $data, $clonedFrom, $attached) {
-            // The project row first (as moves and column changes do), so the status read below can't race a column delete.
-            Project::whereKey($project->id)->lockForUpdate()->first();
+            // The project row first (as moves and column changes do), so the status read below can't race a column delete,
+            // and checked under it: an archive committed since the policy check is seen (5-R2).
+            $row = Project::whereKey($project->id)->lockForUpdate()->firstOrFail();
+            ProjectPolicy::ensureWritable($row);
+            // Then the workspace row (shared), checked too, before any type or field row resolveInput share-locks.
+            $this->lockWritableWorkspace($row->workspace_id);
             // A clone copies what the original has, so an archived version is kept as it is on an Undo.
-            [$attributes, $labelIds, $status, $versionIds] = $this->resolveInput($project, $actor, $data, null, restoring: (bool) $clonedFrom);
+            [$attributes, $labelIds, $status, $versionIds, $values] = $this->resolveInput($project, $actor, $data, null, restoring: (bool) $clonedFrom, cloneOf: $clonedFrom?->key);
             $this->checkDates($attributes, null);
 
             // A-L6: an agent can't skip the approval by creating the issue in Done, even when Done is the default (first) status.
@@ -90,6 +97,7 @@ class IssueService
             ]);
             $issue->labels()->sync($labelIds ?? []);
             $this->syncVersions($issue, $versionIds, $actor);
+            $this->fieldValues->write($issue, $values);
             if ($issue->parent_id) {
                 $this->history->scopeChanged($issue, 'parent', [$issue->parent_id], [], $actor);
             }
@@ -156,6 +164,12 @@ class IssueService
         }
 
         $run = fn () => DB::transaction(function () use ($issue, $actor, $subtasks, $links, $attachments, $limit, $tooMany, $files, $children) {
+            if ($files) {
+                // Step 11 lock order: the project row, then the workspace row the attachment limit takes below, before create()
+                // share-locks type and field rows, so a settings write (workspace row, then type and field rows) can't close a cycle.
+                Project::whereKey($issue->project_id)->lockForUpdate()->first();
+                Workspace::whereKey($issue->project->workspace_id)->lockForUpdate()->first();
+            }
             // Own copy of each child's labels, loaded once.
             $subs = $subtasks ? $children()->with(['labels', 'fixVersions', 'affectsVersions'])->orderBy('number')->limit($limit + 1)->get() : collect();
             $copies = $links ? $this->copyableLinks($issue, $actor)->with(['source.project', 'target.project'])->orderBy('id')->limit($limit + 1)->get() : collect();
@@ -227,6 +241,8 @@ class IssueService
             'title' => $from->title, 'description' => $from->description, 'type' => $from->issueType->name, 'story_points' => $from->story_points, 'estimate_hours' => $from->estimate_hours,
             'labels' => $from->labels->pluck('name')->all(),
             'fix_versions' => $from->fixVersions->pluck('name')->all(), 'affects_versions' => $from->affectsVersions->pluck('name')->all(),
+            // 11-R17: the live fields of its type, empty ones too (so no default fills what the original left empty).
+            'custom_fields' => $this->fieldValues->input($from, onType: true),
             ...($todo ? ['status' => $todo->name] : []), ...($parent ? ['parent' => $parent] : []),
         ], clonedFrom: $from, attached: $attached->count());
         $this->links->link($copy, LinkType::Clones->value, $from, $actor);
@@ -266,6 +282,13 @@ class IssueService
         return ($may = $this->mayShift($data, $actor, $action)) ? $this->links->withLinkLock($issue, fn () => $this->save($issue, $actor, $data, $action, $may)) : $this->save($issue, $actor, $data, $action, $may);
     }
 
+    /** Share-locks the workspace row and refuses, with the middleware's message, when it is suspended or archived (3-R16). */
+    private function lockWritableWorkspace(int $id): void
+    {
+        ($refusal = EnsureWorkspaceWritable::refusal(Workspace::whereKey($id)->sharedLock()->firstOrFail()))
+            && throw new AuthorizationException($refusal['message']);
+    }
+
     private function save(Issue $issue, User $actor, array $data, string $action, bool $may): Issue
     {
         $due = fn (Issue $current) => array_key_exists('due_date', $data) ? $data['due_date'] : $current->due_date?->format('Y-m-d');
@@ -277,9 +300,18 @@ class IssueService
             // The project row first (as moves and column changes do), so the status read can't race a column delete.
             $reparent = array_key_exists('parent', $data) || array_key_exists('epic', $data);
             $projects = [...(isset($data['status']) || isset($data['resolution']) || array_key_exists('fix_versions', $data) || array_key_exists('affects_versions', $data) || $reparent ? [$issue->project_id] : []), ...array_values($reach)];
-            if ($projects) {
-                Project::whereIn('id', array_unique($projects))->orderBy('id')->lockForUpdate()->get();
+            // Every save holds its own project row too (FOR SHARE unless it is one of the above, chosen here so a transaction
+            // never upgrades a lock), all in id order, and checks it under the lock: an archive committed since the policy
+            // check is seen, and one that starts now waits for this save (5-R2).
+            foreach (collect([...$projects, $issue->project_id])->unique()->sort() as $id) {
+                $row = Project::whereKey($id)->when(in_array($id, $projects, true), fn ($q) => $q->lockForUpdate(), fn ($q) => $q->sharedLock())->firstOrFail();
+                $id === $issue->project_id && ProjectPolicy::ensureWritable($row);
             }
+            // After the project rows and before any issue, type or field row (CLAUDE.md: project → workspace → issue), so a suspension
+            // or archive (workspace row) can't commit between the checks and this write, a run start (workspace row, then the issue)
+            // and a settings write (workspace row, then type and field rows) can't close a cycle, and an agent's Done request
+            // (its insert share-locks the workspace row) never asks for it after an issue row.
+            $this->lockWritableWorkspace(Project::whereKey($issue->project_id)->value('workspace_id'));
             if ($reach || $related) {
                 Issue::withTrashed()->whereIn('id', [$issue->id, ...array_keys($reach), ...$related])->orderBy('id')->lockForUpdate()->get(['id']);
             }
@@ -303,19 +335,24 @@ class IssueService
             $before = $this->snapshot($issue);
             [$fromStatus, $fromSprint, $fromParent] = [$issue->status, $issue->sprint, $issue->parent_id];
             $wasDone = $issue->status->isDone();
-            [$attributes, $labelIds, $status, $versionIds] = $this->resolveInput($issue->project, $actor, $data, $issue, restoring: $action === 'undid');
+            [$attributes, $labelIds, $status, $versionIds, $values] = $this->resolveInput($issue->project, $actor, $data, $issue, restoring: $action === 'undid');
+            // Read before the write below: what the values were (only when some are written or dropped).
+            $before += $values ? $this->fieldValues->readable($issue) : [];
+            $retype = isset($attributes['issue_type_id']) && $attributes['issue_type_id'] !== $issue->issue_type_id ? IssueType::find($attributes['issue_type_id']) : null;
             [$resolution, $original] = $this->resolution($issue->project, $issue, $status, $data, $actor);
             $this->checkDates($attributes, $issue);
             // 10-R10: a person's or agent's own move into a column at its WIP limit warns; Undo, overwrite and approvals don't.
             $wip = $action === 'updated' && $status ? $this->wipLimit($issue, $status) : null;
             $wip = $wip && $wip['count'] >= $wip['limit'] ? $wip : null;
             $web = ActivityLogger::via($actor) === 'web';
-            if ($action === 'updated' && $status && empty($data['confirm'])) {
-                // 2-D4 under `confirm`, a WIP limit (web only: API and MCP callers just get a warning) under `wip_limit`;
-                // one confirm: true answers both. The web confirm dialog shows the sentences; API and MCP callers are told how to go ahead.
+            if ($action === 'updated' && ($status || $retype) && empty($data['confirm'])) {
+                // 2-D4 under `confirm`, a WIP limit (web only: API and MCP callers just get a warning) under `wip_limit`, a
+                // retype dropping values (11-R12) under `custom_fields_dropped`; one confirm: true answers them all. The web
+                // confirm dialog shows the sentences; API and MCP callers are told how to go ahead.
                 $refusal = array_filter([
-                    'confirm' => ($links = $this->links->warnings($issue, $status, $actor)) ? implode(' ', $links).($web ? '' : ' Send confirm: true to move it anyway.') : null,
+                    'confirm' => $status && ($links = $this->links->warnings($issue, $status, $actor)) ? implode(' ', $links).($web ? '' : ' Send confirm: true to move it anyway.') : null,
                     'wip_limit' => $wip && $web ? self::wipQuestion($wip, $issue->key) : null,
+                    'custom_fields_dropped' => $retype && ($dropped = $this->fieldValues->retypeQuestion($issue, $retype)) ? $dropped.($web ? '' : ' Send confirm: true to change it anyway.') : null,
                 ]);
                 if ($refusal) {
                     throw ValidationException::withMessages($refusal);
@@ -337,16 +374,19 @@ class IssueService
                 $issue->labels()->sync($labelIds);
             }
             $this->syncVersions($issue, $versionIds, $actor);
+            $this->fieldValues->write($issue, $values);
             if ($issue->parent_id !== $fromParent) {
                 $this->history->scopeChanged($issue, 'parent', array_filter([$issue->parent_id]), array_filter([$fromParent]), $actor);
             }
             $issue->load(array_slice(self::DISPLAY, 1));
 
-            $after = $this->snapshot($issue);
+            $after = $this->snapshot($issue) + ($values ? $this->fieldValues->readable($issue) : []);
+            // 11-R13: a value set or cleared is a key on one side only.
+            [$before, $after] = [$before + array_fill_keys(array_keys($after), null), $after + array_fill_keys(array_keys($before), null)];
             $changes = collect($before)
                 ->filter(fn ($value, $field) => $value !== $after[$field])
-                // The full values decide what changed (1-D4); a long description is shortened only for the log.
-                ->map(fn ($value, $field) => $field === 'description'
+                // The full values decide what changed (1-D4); a long description (or long text field) is shortened only for the log.
+                ->map(fn ($value, $field) => $field === 'description' || str_starts_with($field, 'field:')
                     ? ['from' => $value === null ? null : Str::limit($value, 200), 'to' => $after[$field] === null ? null : Str::limit($after[$field], 200)]
                     : ['from' => $value, 'to' => $after[$field]])
                 ->all();
@@ -542,7 +582,9 @@ class IssueService
 
         return DB::transaction(function () use ($actor, $items, $issues, $parents) {
             // Every project row first, in id order, before any issue row: the order move and approve use, so no deadlock.
-            Project::whereIn('id', $issues->pluck('project_id')->unique())->orderBy('id')->lockForUpdate()->get();
+            $projects = Project::whereIn('id', $issues->pluck('project_id')->unique())->orderBy('id')->lockForUpdate()->get(['id', 'workspace_id']);
+            // As save() does for one issue, before any issue row (each update() then re-takes it, already held).
+            $projects->pluck('workspace_id')->unique()->sort()->each(fn ($id) => $this->lockWritableWorkspace($id));
             // Then every issue row and every parent named, in id order, so all stale items are found before anything changes (1-R11, 9-R8).
             $versions = Issue::whereIn('id', $issues->pluck('id')->merge($parents)->unique()->sort()->values())->orderBy('id')->lockForUpdate()->pluck('version', 'id');
             // Deleted meanwhile: the same not-found error as if it had been gone before the call.
@@ -560,8 +602,8 @@ class IssueService
                 try {
                     return $this->forItem("updates.{$i}", fn () => $this->update($issue, $actor, [...collect($items[$i])->except(['key', 'version'])->all(), 'shift_mode' => 'ask']));
                 } catch (ValidationException $e) {
-                    // Only the asks (2-D4, and a WIP limit for a web session caller) are gathered; anything else stops here.
-                    if (array_diff(array_keys($e->errors()), ["updates.{$i}.confirm", "updates.{$i}.wip_limit"])) {
+                    // Only the asks (2-D4, a WIP limit for a web session caller, a retype dropping values) are gathered; anything else stops here.
+                    if (array_diff(array_keys($e->errors()), ["updates.{$i}.confirm", "updates.{$i}.wip_limit", "updates.{$i}.custom_fields_dropped"])) {
                         throw $e;
                     }
                     $warned += $e->errors();
@@ -810,9 +852,9 @@ class IssueService
     /**
      * Turn the shared input shape into column values. Only keys present in $data are touched.
      *
-     * @return array{0: array<string, mixed>, 1: ?list<int>, 2: ?Status, 3: array<string, list<int>>} the status when `status` was given; the version ids by relation (fixVersions, affectsVersions) for the keys given
+     * @return array{0: array<string, mixed>, 1: ?list<int>, 2: ?Status, 3: array<string, list<int>>, 4: array<int, list<array<string, mixed>>>} the status when `status` was given; the version ids by relation (fixVersions, affectsVersions) for the keys given; the custom field rows to write (FieldValueService::resolve)
      */
-    private function resolveInput(Project $project, User $actor, array $data, ?Issue $issue, bool $restoring = false): array
+    private function resolveInput(Project $project, User $actor, array $data, ?Issue $issue, bool $restoring = false, ?string $cloneOf = null): array
     {
         $attributes = [...collect($data)->only(['title', 'description', 'story_points', 'estimate_hours', 'due_date', 'start_date'])->all(), ...$this->estimateInput($project, $data)];
         $labelIds = $status = null;
@@ -858,8 +900,12 @@ class IssueService
         if (! $issue || $sent || isset($data['type'])) {
             $this->validateParent($actor, $issue, $type ?? $issue->issueType, $parent, $project, $sent, $field);
         }
+        // 11-R10 to 11-R12: on create (defaults, required), when sent, and on a retype (values its type lacks).
+        $values = ! $issue || array_key_exists('custom_fields', $data) || ($type && $type->id !== $issue->issue_type_id)
+            ? $this->fieldValues->resolve($project, $type ?? $issue->issueType, (array) ($data['custom_fields'] ?? []), $issue, $restoring, $cloneOf)
+            : [];
 
-        return [$attributes, $labelIds, $status, $versionIds];
+        return [$attributes, $labelIds, $status, $versionIds, $values];
     }
 
     /**
