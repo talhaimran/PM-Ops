@@ -16,6 +16,7 @@ use App\Models\AgentRunChange;
 use App\Models\AiProvider;
 use App\Models\Column;
 use App\Models\Comment;
+use App\Models\CustomField;
 use App\Models\Dashboard;
 use App\Models\Issue;
 use App\Models\IssueType;
@@ -340,6 +341,17 @@ function isolationRouteCases(): array
         'POST {workspace}/settings/issue-types' => ['alpha/settings/issue-types', ['name' => 'x', 'icon' => 'Star', 'color' => 'teal', 'level' => 0], false],
         'PATCH {workspace}/settings/issue-types/{type}' => ['alpha/settings/issue-types/{IT}', ['name' => 'x']],
         'DELETE {workspace}/settings/issue-types/{type}' => ['alpha/settings/issue-types/{IT}', []],
+        // 11-R9, 11-R19, 11-R4: a type's fields and template (B's field named in the list is an unknown field in A), the presets.
+        'PUT {workspace}/settings/issue-types/{type}/fields' => ['alpha/settings/issue-types/{IT}/fields', ['fields' => [['field' => '{FDN}']]]],
+        'PUT {workspace}/settings/issue-types/{type}/template' => ['alpha/settings/issue-types/{IT}/template', ['description_template' => 'x']],
+        'POST {workspace}/settings/issue-types/presets' => ['alpha/settings/issue-types/presets', ['preset' => 'spike'], false],
+        // 11-R5: Settings → Fields; B's field (named with the marker) answers like a missing one.
+        'GET {workspace}/settings/fields' => ['alpha/settings/fields', []],
+        'POST {workspace}/settings/fields' => ['alpha/settings/fields', ['name' => 'Isolation score', 'type' => 'number'], false],
+        'PATCH {workspace}/settings/fields/{field}' => ['alpha/settings/fields/{FD}', ['name' => 'x']],
+        'POST {workspace}/settings/fields/{field}/archive' => ['alpha/settings/fields/{FD}/archive', []],
+        'POST {workspace}/settings/fields/{field}/restore' => ['alpha/settings/fields/{FD}/restore', []],
+        'DELETE {workspace}/settings/fields/{field}' => ['alpha/settings/fields/{FD}', []],
         'GET {workspace}/settings/audit-log' => ['alpha/settings/audit-log?actor={U}', []],
         'GET {workspace}/settings/audit-log/export' => ['alpha/settings/audit-log/export?actor={U}', []],
         // Takes no id: it must count only A's people and projects (B has more of both).
@@ -485,7 +497,7 @@ function isolationToolCases(): array
     ];
 }
 
-const CHILD_PLACEHOLDERS = ['{C}', '{COL}', '{COLN}', '{L}', '{LN}', '{S}', '{SN}', '{V}', '{VN}', '{T}', '{INV}', '{ST}', '{STN}', '{RCH}', '{CAT}', '{G}', '{GH}', '{WH}', '{WD}', '{GC}', '{IT}', '{DW}'];
+const CHILD_PLACEHOLDERS = ['{C}', '{COL}', '{COLN}', '{L}', '{LN}', '{S}', '{SN}', '{V}', '{VN}', '{T}', '{INV}', '{ST}', '{STN}', '{RCH}', '{CAT}', '{G}', '{GH}', '{WH}', '{WD}', '{GC}', '{IT}', '{DW}', '{FD}'];
 
 /** @return array<string, array<string, string>> variant name => placeholder values; paired variants must answer alike. */
 function isolationVariants($t): array
@@ -494,7 +506,7 @@ function isolationVariants($t): array
         '{P}' => 'OPS', '{I}' => 'OPS-1', '{C}' => (string) $t->bComment->id, '{COL}' => (string) $t->bColumn->id, '{COLN}' => 'B-SECRET col',
         '{L}' => (string) $t->bLabel->id, '{LN}' => 'b-secret', '{S}' => (string) $t->bSprint->id, '{SN}' => 'B-SECRET sprint', '{V}' => (string) $t->bVersion->id, '{VN}' => 'B-SECRET version',
         '{T}' => (string) $t->annB[0]->id, '{INV}' => (string) $t->bInvitation->id, '{U}' => (string) $t->bob->id, '{E}' => $t->bob->email,
-        '{AR}' => (string) $t->bApproval->id, '{N}' => (string) $t->bNotification->id, '{ST}' => (string) $t->bStatus->id, '{STN}' => $t->bStatus->name, '{IT}' => (string) $t->bIssueType->id, '{ITN}' => 'B-SECRET type',
+        '{AR}' => (string) $t->bApproval->id, '{N}' => (string) $t->bNotification->id, '{ST}' => (string) $t->bStatus->id, '{STN}' => $t->bStatus->name, '{IT}' => (string) $t->bIssueType->id, '{ITN}' => 'B-SECRET type', '{FD}' => (string) $t->bField->id, '{FDN}' => 'B-SECRET field',
         '{RUN}' => (string) $t->bRun->id, '{RCH}' => (string) $t->bRunChange->id, '{ROLE}' => (string) $t->bRole->id, '{SF}' => (string) $t->bSavedFilter->id, '{CAT}' => (string) $t->bCategory->id,
         '{G}' => (string) $t->bGroup->id, '{GH}' => $t->bGroup->handle,
         '{AT}' => (string) $t->bAttachment->id, '{ATS}' => signedAttachmentQuery($t->bAttachment->id), '{LGS}' => signedLogoQuery(),
@@ -505,7 +517,7 @@ function isolationVariants($t): array
         '{P}' => 'NOPE', '{I}' => 'NOPE-1', '{C}' => '999999', '{COL}' => '999998', '{COLN}' => 'No such col',
         '{L}' => '999997', '{LN}' => 'no-such', '{S}' => '999996', '{SN}' => 'No such sprint', '{V}' => '999980', '{VN}' => 'No such version',
         '{T}' => '999995', '{INV}' => '999994', '{U}' => '999993', '{E}' => 'nobody@example.com',
-        '{AR}' => '999992', '{N}' => '999990', '{ST}' => '999991', '{STN}' => 'No such status', '{IT}' => '999979', '{ITN}' => 'No such type',
+        '{AR}' => '999992', '{N}' => '999990', '{ST}' => '999991', '{STN}' => 'No such status', '{IT}' => '999979', '{ITN}' => 'No such type', '{FD}' => '999975', '{FDN}' => 'No such field',
         '{RUN}' => '999989', '{RCH}' => '999988', '{ROLE}' => '999987', '{SF}' => '999986', '{CAT}' => '999985', '{G}' => '999984', '{GH}' => 'nosuch',
         '{AT}' => '999983', '{ATS}' => signedAttachmentQuery(999983), '{LGS}' => signedLogoQuery(),
         '{WH}' => '999982', '{WD}' => '01ARZ3NDEKTSV4RRFFQ69G5FAV', '{GC}' => '999981',
@@ -609,6 +621,7 @@ beforeEach(function () {
     $this->bLabel = app(LabelService::class)->create($ops, ['name' => 'b-secret']);
     $this->bColumn = app(ColumnService::class)->create($ops, $this->bob, ['name' => 'B-SECRET col']);
     $this->bStatus = Status::where('workspace_id', $this->b->id)->where('name', 'B-SECRET col')->sole();
+    $this->bField = CustomField::forceCreate(['workspace_id' => $this->b->id, 'key' => 'b_secret_field', 'name' => 'B-SECRET field', 'type' => 'short_text', 'catalog' => false]);
     $this->bIssueType = IssueType::forceCreate(['workspace_id' => $this->b->id, 'name' => 'B-SECRET type', 'icon' => 'Star', 'color' => 'teal', 'level' => 0]);
     $this->bSprint = app(SprintService::class)->create($ops, ['name' => 'B-SECRET sprint']);
     $this->bVersion = app(VersionService::class)->create($ops, $this->bob, ['name' => 'B-SECRET version']);

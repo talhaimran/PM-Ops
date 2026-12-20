@@ -9,6 +9,7 @@ use App\Models\IssueFieldValue;
 use App\Models\IssueType;
 use App\Models\IssueTypeField;
 use App\Models\Project;
+use App\Models\Workspace;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -350,6 +351,27 @@ class FieldValueService
             FieldType::Number => self::number($rows[0]->value_number),
             default => (string) $this->value($field, $rows),
         };
+    }
+
+    /**
+     * 11-R20: what the forms, the issue view and the settings editor draw, by type id: the type's name and template and its
+     * live fields in order (options and defaults as names, as input reads them). Definitions only, never values: three queries.
+     *
+     * @return array<int, array{name: string, template: ?string, fields: list<array<string, mixed>>}>
+     */
+    public function definitions(Workspace $workspace): array
+    {
+        $types = $workspace->issueTypes()->get(['id', 'name', 'description_template']);
+        $bindings = IssueTypeField::whereIn('issue_type_id', $types->modelKeys())->with('field')->orderBy('position')->get()->groupBy('issue_type_id');
+
+        return $types->mapWithKeys(fn (IssueType $t) => [$t->id => [
+            'name' => $t->name, 'template' => $t->description_template,
+            'fields' => ($bindings[$t->id] ?? collect())->reject(fn ($b) => $b->field->archived_at)->map(fn ($b) => [
+                'key' => $b->field->key, 'name' => $b->field->name, 'type' => $b->field->type->value, 'help' => $b->field->help,
+                'options' => collect($b->field->options)->pluck('name')->all(), 'catalog' => $b->field->catalog,
+                'required' => $b->required, 'default' => $b->default === null ? null : $this->defaultOut($b->field, $b->default), 'on_card' => $b->on_card,
+            ])->values()->all(),
+        ]])->all();
     }
 
     /** A type default (option ids) as input reads it (option names). */

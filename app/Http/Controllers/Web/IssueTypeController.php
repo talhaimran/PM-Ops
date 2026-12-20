@@ -3,10 +3,14 @@
 namespace App\Http\Controllers\Web;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Fields\TypeFieldsRequest;
 use App\Http\Requests\IssueTypes\SaveIssueTypeRequest;
 use App\Services\CurrentWorkspace;
+use App\Services\FieldValueService;
 use App\Services\IssueTypeService;
+use App\Support\FieldCatalog;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -14,18 +18,27 @@ use Inertia\Response;
 /** Settings → Issue types (spec 7.6, 9-R5): Owners and Admins, web only; the rules are IssueTypeService's. */
 class IssueTypeController extends Controller
 {
-    public function __construct(private CurrentWorkspace $current, private IssueTypeService $types) {}
+    public function __construct(private CurrentWorkspace $current, private IssueTypeService $types, private FieldValueService $values) {}
 
     public function index(): Response
     {
         $workspace = $this->current->get();
         Gate::authorize('manageIssueTypes', $workspace);
         $used = $this->types->usage($workspace);
+        $defs = $this->values->definitions($workspace);
 
         return Inertia::render('Workspaces/Settings/IssueTypes', [
             'types' => $workspace->issueTypes()->orderByDesc('level')->orderBy('id')->get()->map(fn ($t) => [
                 'id' => $t->id, 'name' => $t->name, 'key' => $t->key, 'level' => $t->level, 'icon' => $t->icon, 'color' => $t->color, 'issues_count' => $used[$t->id] ?? 0,
+                // 11-R9, 11-R19: its live fields in order (defaults as names) and its description template.
+                'fields' => $defs[$t->id]['fields'], 'description_template' => $defs[$t->id]['template'],
             ])->values(),
+            // 11-R3: what a type can add, live fields only; the catalog by group.
+            'library' => $workspace->customFields()->live()->orderBy('name')->get()->map(fn ($f) => [
+                'key' => $f->key, 'name' => $f->name, 'type' => $f->type->value, 'catalog' => $f->catalog,
+                'group' => $f->catalog ? FieldCatalog::group($f->key) : null, 'options' => collect($f->options)->pluck('name')->all(),
+            ])->values(),
+            'presets' => collect(IssueTypeService::PRESETS)->map(fn ($p) => $workspace->issueTypes()->where('name', $p['name'])->exists())->all(),
             'icons' => IssueTypeService::ICONS,
             'colors' => IssueTypeService::COLORS,
         ]);
@@ -56,5 +69,35 @@ class IssueTypeController extends Controller
         $this->types->delete($this->types->find($workspace, $type), auth()->user());
 
         return back();
+    }
+
+    /** 11-R9: replaces the type's fields (all rows, in order). */
+    public function fields(TypeFieldsRequest $request, int $type): RedirectResponse
+    {
+        $workspace = $this->current->get();
+        Gate::authorize('manageIssueTypes', $workspace);
+        $this->types->setFields($this->types->find($workspace, $type), $request->user(), $request->validated()['fields']);
+
+        return back();
+    }
+
+    /** 11-R19: the description template; blank clears it. */
+    public function template(Request $request, int $type): RedirectResponse
+    {
+        $workspace = $this->current->get();
+        Gate::authorize('manageIssueTypes', $workspace);
+        $this->types->setTemplate($this->types->find($workspace, $type), $request->user(), $request->validate(['description_template' => ['nullable', 'string']])['description_template'] ?? null);
+
+        return back();
+    }
+
+    /** 11-R4: "Add Spike" / "Add Incident". */
+    public function preset(Request $request): RedirectResponse
+    {
+        $workspace = $this->current->get();
+        Gate::authorize('manageIssueTypes', $workspace);
+        $added = $this->types->addPreset($workspace, $request->user(), (string) $request->validate(['preset' => ['required', 'string', 'max:20']])['preset']);
+
+        return back()->with($added['left_off'] ? ['warning' => "{$added['type']->name} added. Left off: ".implode(', ', $added['left_off']).'.'] : []);
     }
 }

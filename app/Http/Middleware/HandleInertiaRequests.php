@@ -6,6 +6,7 @@ use App\Services\AiSettingsService;
 use App\Services\BillingLink;
 use App\Services\BulkEditService;
 use App\Services\CurrentWorkspace;
+use App\Services\FieldValueService;
 use App\Services\IssueTypeService;
 use App\Services\NotificationService;
 use App\Services\ProjectService;
@@ -79,6 +80,9 @@ class HandleInertiaRequests extends Middleware
             'sidebarProjects' => fn () => $request->user() && app(CurrentWorkspace::class)->id() ? app(ProjectService::class)->sidebar($request->user()) : ['groups' => [], 'more' => false],
             // 9-R4: the workspace's types once, for IssueTypeIcon and the type pickers.
             'issue_types' => fn () => $request->user() && app(CurrentWorkspace::class)->id() ? app(IssueTypeService::class)->options(app(CurrentWorkspace::class)->get()) : [],
+            // 11-R20: each type's template and live fields (definitions only, by type name) for the forms, the issue view and labels.
+            'field_defs' => fn () => $request->user() && app(CurrentWorkspace::class)->id()
+                ? collect(app(FieldValueService::class)->definitions(app(CurrentWorkspace::class)->get()))->mapWithKeys(fn ($t) => [$t['name'] => ['template' => $t['template'], 'fields' => $t['fields']]])->all() : (object) [],
             'bulkLimit' => fn () => BulkEditService::limit(),
             'edition' => config('pm.edition'),
             'flash' => [
