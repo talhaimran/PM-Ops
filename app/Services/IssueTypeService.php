@@ -36,6 +36,12 @@ class IssueTypeService
     /** 11-R19: the built-in Bug's description template. */
     public const BUG_TEMPLATE = "## Steps to reproduce\n\n1. \n\n## Expected\n\n\n## Actual\n";
 
+    /** 11-R4: Settings → Issue types offers these two; their fields are catalog keys. */
+    public const PRESETS = [
+        'spike' => ['name' => 'Spike', 'icon' => 'FlaskConical', 'color' => 'teal', 'level' => 0, 'fields' => ['acceptance_criteria']],
+        'incident' => ['name' => 'Incident', 'icon' => 'Siren', 'color' => 'bad', 'level' => 0, 'fields' => ['severity', 'environment', 'customer_impact']],
+    ];
+
     /** 9-R4: the icons a type may use (IssueTypeIcon maps them). */
     public const ICONS = ['SquareCheck', 'Bookmark', 'Bug', 'Zap', 'CornerDownRight', 'Flag', 'FlaskConical', 'Siren', 'Target', 'Layers', 'Rocket', 'Lightbulb', 'Wrench', 'FileText', 'Shield', 'Star'];
 
@@ -103,6 +109,39 @@ class IssueTypeService
             $this->audit->log('issue_type.created', $type, $type->only(['name', 'level', 'icon', 'color']), $workspace, $actor);
 
             return $type;
+        });
+    }
+
+    /**
+     * 11-R4: adds Spike or Incident with its catalog fields. A field the plan has no room to enable, or that is archived, is
+     * left off and named in `left_off` (nothing is refused for it); a failing name or limit race still throws.
+     *
+     * @return array{type: IssueType, left_off: list<string>} left_off: "Customer impact (your plan allows 3 enabled catalog fields)"
+     */
+    public function addPreset(Workspace $workspace, User $actor, string $preset): array
+    {
+        $def = self::PRESETS[$preset] ?? throw ValidationException::withMessages(['preset' => 'Unknown preset. Presets: '.implode(', ', array_keys(self::PRESETS)).'.']);
+        $catalog = $workspace->customFields()->where('catalog', true)->whereIn('key', $def['fields'])->get()->keyBy('key');
+        $on = IssueTypeField::whereIn('custom_field_id', $catalog->modelKeys())->distinct()->pluck('custom_field_id')->all();
+        $max = $this->entitlements->get($workspace, Entitlement::CustomFieldsEnabledMax);
+        $enabled = $this->fields->enabledCatalogCount($workspace);
+        $take = $leftOff = [];
+        foreach ($def['fields'] as $key) {
+            $field = $catalog[$key];
+            if ($field->archived_at) {
+                $leftOff[] = "{$field->name} (it's archived)";
+            } elseif (! in_array($field->id, $on, true) && $max !== null && $enabled >= $max) {
+                $leftOff[] = "{$field->name} (your plan allows ".Entitlement::CustomFieldsEnabledMax->count($max).')';
+            } else {
+                in_array($field->id, $on, true) || $enabled++;
+                $take[] = ['field' => $key];
+            }
+        }
+
+        return DB::transaction(function () use ($workspace, $actor, $def, $take, $leftOff) {
+            $type = $this->create($workspace, $actor, array_diff_key($def, ['fields' => 1]));
+
+            return ['type' => $take ? $this->setFields($type, $actor, $take) : $type, 'left_off' => $leftOff];
         });
     }
 

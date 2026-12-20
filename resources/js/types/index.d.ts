@@ -21,6 +21,8 @@ export interface CurrentWorkspace {
     state: 'active' | 'suspended' | 'archived';
     /** 6-D4: signed link to the logo, null without one. */
     logo: string | null;
+    /** 11-R5: sent on the settings pages only; project Admins get the Fields tab. */
+    can_manage_fields?: boolean;
 }
 
 export type PageProps<
@@ -36,6 +38,8 @@ export type PageProps<
     edition: 'self_hosted' | 'cloud';
     /** 9-R4: the workspace's issue types in level order (empty outside a workspace). */
     issue_types: IssueTypeOption[];
+    /** 11-R20: each type's description template and live fields, by type name (definitions only). */
+    field_defs: Record<string, { template: string | null; fields: FieldDef[] }>;
     ai: { enabled: boolean };
     /** 3-R25: unread inbox items you can still see, in the current workspace. */
     unread_notifications: number;
@@ -58,6 +62,26 @@ export interface IssueTypeOption {
     level: number;
     icon: string;
     color: string;
+}
+
+export type FieldKind = 'short_text' | 'long_text' | 'number' | 'date' | 'select' | 'multi_select' | 'user' | 'checkbox' | 'url';
+
+/** 11-R9, 11-R20: one field on a type; options and default as names (a person by email). */
+export interface FieldDef {
+    key: string;
+    name: string;
+    type: FieldKind;
+    help: string | null;
+    options: string[];
+    catalog: boolean;
+    required: boolean;
+    default: unknown;
+    on_card: boolean;
+    /** FieldType::fitsOnCard / takesDefault, from the server. */
+    fits_on_card: boolean;
+    takes_default: boolean;
+    /** Settings → Issue types only: live issues of the type the viewer can see holding a value. */
+    values?: number;
 }
 
 export type ProjectRole = 'admin' | 'member' | 'viewer';
@@ -205,6 +229,10 @@ export interface Issue {
     description: string | null;
     description_html?: string;
     type: string;
+    /** 11-R10: the type's fields that have a value, by key (a person as {name, email}). */
+    custom_fields?: Record<string, unknown>;
+    /** 11-R1: long text fields as the page shows them (rendered server-side). */
+    custom_fields_html?: Record<string, string>;
     priority: string;
     status: string;
     category: StatusCategory;

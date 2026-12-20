@@ -2,10 +2,12 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\CustomField;
 use App\Services\AiSettingsService;
 use App\Services\BillingLink;
 use App\Services\BulkEditService;
 use App\Services\CurrentWorkspace;
+use App\Services\FieldValueService;
 use App\Services\IssueTypeService;
 use App\Services\NotificationService;
 use App\Services\ProjectService;
@@ -53,6 +55,8 @@ class HandleInertiaRequests extends Middleware
                     // 3-R16: WorkspaceBanners shows the suspended notice.
                     'state' => $workspace->state(),
                     'logo' => $workspace->logoUrl(),
+                    // 11-R5: the settings header shows the Fields tab to whoever may create a field (project Admins too).
+                    ...(self::inSettings($request) ? ['can_manage_fields' => $request->user()->can('view', [CustomField::class, $workspace])] : []),
                 ] : null;
             },
             // 3-R19: "Support session: {staff} is viewing as {user}, ends at HH:MM" (server time).
@@ -79,6 +83,10 @@ class HandleInertiaRequests extends Middleware
             'sidebarProjects' => fn () => $request->user() && app(CurrentWorkspace::class)->id() ? app(ProjectService::class)->sidebar($request->user()) : ['groups' => [], 'more' => false],
             // 9-R4: the workspace's types once, for IssueTypeIcon and the type pickers.
             'issue_types' => fn () => $request->user() && app(CurrentWorkspace::class)->id() ? app(IssueTypeService::class)->options(app(CurrentWorkspace::class)->get()) : [],
+            // 11-R20: each type's template and live fields (definitions only, by type name) for the forms, the issue view and labels.
+            // shortcut: skipped on the settings pages only (they never draw issue fields), not per page; make it lazy per page if the rest show in profiling.
+            'field_defs' => fn () => $request->user() && app(CurrentWorkspace::class)->id() && ! self::inSettings($request)
+                ? collect(app(FieldValueService::class)->definitions(app(CurrentWorkspace::class)->get()))->mapWithKeys(fn ($t) => [$t['name'] => ['template' => $t['template'], 'fields' => $t['fields']]])->all() : (object) [],
             'bulkLimit' => fn () => BulkEditService::limit(),
             'edition' => config('pm.edition'),
             'flash' => [
@@ -108,5 +116,11 @@ class HandleInertiaRequests extends Middleware
                 'bulk' => fn () => $request->session()->get('bulk'),
             ],
         ];
+    }
+
+    /** Workspace settings pages: they carry their own field data and never draw an issue's fields. */
+    private static function inSettings(Request $request): bool
+    {
+        return str_starts_with((string) $request->route()?->getName(), 'settings.') || in_array(strstr((string) $request->route()?->getName(), '.', true), ['statuses', 'issue-types', 'fields'], true);
     }
 }

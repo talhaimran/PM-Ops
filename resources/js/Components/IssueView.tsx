@@ -5,11 +5,12 @@ import DevelopmentPanel from '@/Components/DevelopmentPanel';
 import Avatar from '@/Components/Avatar';
 import ChildIssues from '@/Components/ChildIssues';
 import CloneModal from '@/Components/CloneModal';
+import CustomFields from '@/Components/CustomFields';
 import DateShiftDialog from '@/Components/DateShiftDialog';
 import Dropdown from '@/Components/Dropdown';
 import EmptyState from '@/Components/EmptyState';
 import InputError from '@/Components/InputError';
-import IssueFormModal, { selectClass } from '@/Components/IssueFormModal';
+import IssueFormModal, { inlineField, selectClass } from '@/Components/IssueFormModal';
 import IssueLinks from '@/Components/IssueLinks';
 import IssueTypeIcon from '@/Components/IssueTypeIcon';
 import MentionInput from '@/Components/MentionInput';
@@ -38,8 +39,6 @@ import { ElementType, ReactNode, useEffect, useState } from 'react';
 export const proseClass =
     'break-words text-text [&_a]:text-primary [&_a]:underline [&_blockquote]:border-l-4 [&_blockquote]:border-line [&_blockquote]:pl-3 [&_.mention]:rounded-ctl [&_.mention]:px-1 [&_.mention]:tint-cobalt [&_a.issue-key]:no-underline [&_a.issue-key]:font-medium [&_code]:rounded-ctl [&_code]:bg-card-2 [&_code]:px-1 [&_h1]:text-lg [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-ctl [&_pre]:bg-card-2 [&_pre]:p-2 [&_ul]:list-disc [&_ul]:pl-5';
 
-// Inline field: looks like text until hovered or focused.
-const inlineField = `${selectClass} w-full !border-transparent !bg-transparent hover:!bg-card-2 focus:!border-primary focus:!bg-bg disabled:hover:!bg-transparent`;
 
 /** What the server sends for one issue, to the full page and to the peek drawer alike (PresentsIssue). */
 export interface IssueViewData {
@@ -435,6 +434,8 @@ export default function IssueView({
                                 </div>,
                                 errors.type,
                             )}
+                            {/* 11-R20: the type's fields; empty ones behind "Show N more fields" (the drawer shows the filled ones only). */}
+                            <CustomFields issue={issue} defs={page.props.field_defs?.[issue.type]?.fields ?? []} members={options.members} full={full} canEdit={can.contribute} row={field} errors={errors} save={save} settled={settled} proseClass={proseClass} />
                         </dl>
                         {issue.schedule_warning && (
                             <p role="status" className="mx-4 mb-3 flex items-start gap-2 rounded-ctl tint-warn px-3 py-2 text-sm">
@@ -681,7 +682,12 @@ function OlderActivityHidden() {
     );
 }
 
+/** 11-R13: a `field:key` change is labelled by the field's current name (any type's, else the key). */
+const activityLabel = (name: string, names: Record<string, string>) => (name.startsWith('field:') ? (names[name.slice(6)] ?? name.slice(6).replaceAll('_', ' ')) : name.replaceAll('_', ' '));
+
 function ActivityList({ entries, limited }: { entries: ActivityEntry[]; limited: boolean }) {
+    const defs = usePage().props.field_defs ?? {};
+    const fieldNames = Object.fromEntries(Object.values(defs).flatMap((t) => t.fields.map((f) => [f.key, f.name])));
     const show = (v: unknown) => (v === null || v === undefined || v === '' ? 'None' : String(v));
 
     if (entries.length === 0) return limited ? <OlderActivityHidden /> : <EmptyState compact title="No history yet." hint="Changes to this issue show up here." />;
@@ -722,7 +728,7 @@ function ActivityList({ entries, limited }: { entries: ActivityEntry[]; limited:
                                                 <>{show(c.to)}</>
                                             ) : (
                                                 <>
-                                                    <span className="font-medium capitalize">{name === 'group' ? 'Team' : name.replace(/^field:/, '').replaceAll('_', ' ')}</span>: {show(c.from)} → {show(c.to)}
+                                                    <span className={`font-medium ${name.startsWith('field:') ? '' : 'capitalize'}`}>{name === 'group' ? 'Team' : activityLabel(name, fieldNames)}</span>: {show(c.from)} → {show(c.to)}
                                                 </>
                                             )}
                                         </li>

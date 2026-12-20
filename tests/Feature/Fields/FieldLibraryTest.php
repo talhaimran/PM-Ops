@@ -217,3 +217,31 @@ test('11-R2: a type\'s field refs match like resolve: any case and any accent', 
 
     expect($task->fields()->with('field')->get()->map(fn ($b) => $b->field->name)->all())->toBe(['Café crème', 'Severity']);
 });
+
+test('11-R8: an option refusal counts only what the person can see and says "and others" for the rest; a hidden project is never named', function () {
+    $ops = makeProject($this->owner, 'OPS', 'Operations');
+    $tier = ($this->tier)();
+    $sam = addMember($this->web, User::factory()->create(), ProjectRole::Member);
+    fieldValue(makeIssue($this->web, $this->owner), $tier, ['value_number' => 2]);
+    fieldValue(makeIssue($ops, $this->owner), $tier, ['value_number' => 2]);
+    // The policy keeps such a person from editing, so the wording is checked on the check itself.
+    $refuse = function (User $who) use ($tier) {
+        $check = new ReflectionMethod(CustomFieldService::class, 'ensureOptionsUnused');
+
+        try {
+            $check->invoke($this->fields, $tier->fresh(), [2], $who);
+        } catch (ValidationException $e) {
+            return $e->errors()['options'][0];
+        }
+    };
+    $both = ($refuse)($this->owner);
+    $some = ($refuse)($sam);
+    fieldValue(makeIssue($ops, $this->owner), $tier, ['value_number' => 1]);
+    DB::table('issue_field_values')->whereIn('issue_id', fn ($q) => $q->select('id')->from('issues')->where('project_id', $this->web->id))->delete();
+    $none = ($refuse)($sam);
+
+    expect($both)->toBe('Silver is used by 2 issues. Change them first.')
+        ->and($some)->toBe("Silver is used by 1 issue, and others in projects you can't see. Change them first.")
+        ->and($none)->toBe("Silver is used by issues in projects you can't see. Change them first.")
+        ->and($some.$none)->not->toContain('OPS')->not->toContain('Operations');
+});

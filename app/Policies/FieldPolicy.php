@@ -20,13 +20,45 @@ use Illuminate\Support\Facades\Gate;
  */
 class FieldPolicy
 {
-    /** Workspace Owners and Admins, and any project Admin. */
+    /** Workspace Owners and Admins, and any project Admin, in a workspace that can be written. */
     public function create(User $user, Workspace $workspace): Response
     {
-        return $this->guard($user, $workspace) ?? match (true) {
+        return $this->guard($user, $workspace) ?? $this->view($user, $workspace);
+    }
+
+    /** Reading the library (Settings → Fields): who may create one, with no writable-workspace check, so a read-only workspace stays readable. */
+    public function view(User $user, Workspace $workspace): Response
+    {
+        return match (true) {
+            $user->viaToken() => Response::deny('Only people can change fields and issue types. Do this in the web app.'),
             $this->workspaceAdmin($user, $workspace), $this->adminProjects($user, $workspace)->containsStrict(null) => Response::allow(),
             default => Response::deny('Only Owners, Admins and project Admins can add fields.'),
         };
+    }
+
+    /**
+     * `update` for many fields at once (the page's can_edit): the same rule in a fixed number of queries.
+     *
+     * @param  list<int>  $fieldIds
+     * @return array<int, bool> by field id
+     */
+    public function editable(User $user, Workspace $workspace, array $fieldIds): array
+    {
+        $all = fn (bool $to) => array_fill_keys($fieldIds, $to);
+        if ($this->guard($user, $workspace)) {
+            return $all(false);
+        }
+        if ($this->workspaceAdmin($user, $workspace)) {
+            return $all(true);
+        }
+        $mine = $this->adminProjects($user, $workspace);
+        if (! $mine->containsStrict(null)) {
+            return $all(false);
+        }
+        $outside = DB::table('issue_field_values')->join('issues', 'issues.id', '=', 'issue_field_values.issue_id')->whereIn('issue_field_values.custom_field_id', $fieldIds)
+            ->whereNotIn('issues.project_id', $mine->keys())->distinct()->pluck('issue_field_values.custom_field_id')->flip();
+
+        return array_map(fn ($id) => ! $outside->has($id), array_combine($fieldIds, $fieldIds));
     }
 
     /**

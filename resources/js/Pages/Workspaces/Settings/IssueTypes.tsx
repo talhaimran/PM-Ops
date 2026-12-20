@@ -5,12 +5,14 @@ import IssueTypeIcon, { typeIcons, typeTints } from '@/Components/IssueTypeIcon'
 import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
+import TypeFieldsEditor, { LibraryField } from '@/Components/TypeFieldsEditor';
 import TextInput from '@/Components/TextInput';
 import WarningConfirm from '@/Components/WarningConfirm';
 import WorkspaceSettingsHeader from '@/Components/WorkspaceSettingsHeader';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, router } from '@inertiajs/react';
 import { Ellipsis, Plus, SquareCheck } from 'lucide-react';
+import type { FieldDef } from '@/types';
 import { FormEvent, useState } from 'react';
 
 interface TypeRow {
@@ -21,6 +23,8 @@ interface TypeRow {
     icon: string;
     color: string;
     issues_count: number;
+    fields: FieldDef[];
+    description_template: string | null;
 }
 
 type Dialog = { kind: 'form'; type: TypeRow | null } | { kind: 'delete'; type: TypeRow } | null;
@@ -33,10 +37,12 @@ const levels = [
 ];
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 /** The first refusal among the fields these actions can fail on. */
-const firstError = (e: Record<string, string>) => ['name', 'type', 'icon', 'color', 'level'].map((k) => e[k]).find(Boolean);
+const firstError = (e: Record<string, string>) => ['name', 'type', 'icon', 'color', 'level', 'preset'].map((k) => e[k]).find(Boolean);
 
 /** Spec 7.6, 9-R5: the workspace's issue types. Name, icon and colour change freely; a level changes or a type goes only while no issue uses it. */
-export default function IssueTypes({ types, icons, colors }: { types: TypeRow[]; icons: string[]; colors: string[] }) {
+export default function IssueTypes({ types, icons, colors, library, presets }: { types: TypeRow[]; icons: string[]; colors: string[]; library: LibraryField[]; presets: { key: string; name: string; icon: string; added: boolean }[] }) {
+    // 11-R9: the type whose fields tab is open.
+    const [fieldsOf, setFieldsOf] = useState<number | null>(null);
     const [dialog, setDialog] = useState<Dialog>(null);
     const [form, setForm] = useState({ name: '', level: 0, icon: icons[0], color: colors[0] });
     const [processing, setProcessing] = useState(false);
@@ -85,10 +91,22 @@ export default function IssueTypes({ types, icons, colors }: { types: TypeRow[];
                                 A type's level sets where it sits in the hierarchy: a parent is always one level above its child. Rename, re-icon and recolour any type; a level changes, or a type is deleted, only while no issue uses it.
                             </p>
                         </div>
-                        <PrimaryButton onClick={() => open({ kind: 'form', type: null })}>
-                            <Plus className="me-1 h-4 w-4" aria-hidden="true" />
-                            Add type
-                        </PrimaryButton>
+                        <div className="flex flex-wrap gap-2">
+                            {/* 11-R4: ready-made types with their catalog fields; gone once added. */}
+                            {presets.filter((p) => !p.added).map((p) => {
+                                const Icon = typeIcons[p.icon] ?? SquareCheck;
+                                return (
+                                    <SecondaryButton key={p.key} disabled={processing} onClick={() => send('post', route('issue-types.presets'), { preset: p.key })}>
+                                        <Icon className="h-4 w-4" aria-hidden="true" />
+                                        Add {p.name}
+                                    </SecondaryButton>
+                                );
+                            })}
+                            <PrimaryButton onClick={() => open({ kind: 'form', type: null })}>
+                                <Plus className="me-1 h-4 w-4" aria-hidden="true" />
+                                Add type
+                            </PrimaryButton>
+                        </div>
                     </div>
                     {!dialog && <InputError className="mt-3" message={error} />}
 
@@ -110,6 +128,7 @@ export default function IssueTypes({ types, icons, colors }: { types: TypeRow[];
                                                         <span className="truncate text-text">{t.name}</span>
                                                     </div>
                                                     <span className="w-40 text-sm text-muted">Used by {plural(t.issues_count, 'issue')}</span>
+                                                    <span className="w-24 text-sm text-muted">{plural(t.fields.length, 'field')}</span>
                                                 </div>
                                                 {/* Outside the wrapping group, so the right-aligned menu always opens on screen. */}
                                                 <Dropdown>
@@ -121,6 +140,9 @@ export default function IssueTypes({ types, icons, colors }: { types: TypeRow[];
                                                     <Dropdown.Content>
                                                         <button type="button" className="block w-full px-4 py-2 text-start hover:bg-card-2" onClick={() => open({ kind: 'form', type: t })}>
                                                             Edit
+                                                        </button>
+                                                        <button type="button" className="block w-full px-4 py-2 text-start hover:bg-card-2" onClick={() => setFieldsOf(t.id)}>
+                                                            Fields and template…
                                                         </button>
                                                         <button type="button" className="block w-full border-l-2 border-transparent px-4 py-2 text-start text-t-bad hover:border-c-bad hover:bg-card-2" onClick={() => open({ kind: 'delete', type: t })}>
                                                             Delete
@@ -206,6 +228,8 @@ export default function IssueTypes({ types, icons, colors }: { types: TypeRow[];
                     </div>
                 </form>
             </Modal>
+
+            <TypeFieldsEditor type={types.find((t) => t.id === fieldsOf) ?? null} library={library} onClose={() => setFieldsOf(null)} />
 
             <WarningConfirm
                 open={dialog?.kind === 'delete'}

@@ -1,3 +1,4 @@
+import CustomFieldInput from '@/Components/CustomFieldInput';
 import VersionPicker from '@/Components/VersionPicker';
 import InputError from '@/Components/InputError';
 import InputLabel from '@/Components/InputLabel';
@@ -5,13 +6,17 @@ import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
+import { defaultsFor, isEmpty, keepValues, numberProblem, templateFor } from '@/customFields';
 import { defaultType } from '@/issueTypes';
 import { IssueOptions, PageProps } from '@/types';
 import { useForm, usePage } from '@inertiajs/react';
-import { FormEventHandler } from 'react';
+import { FormEventHandler, useState } from 'react';
 
 export const selectClass =
     'h-input-h rounded-ctl border-line-2 bg-card px-3 text-body text-text placeholder:text-faint hover:border-muted focus:border-primary focus:ring-0 pe-8';
+
+// Inline field: looks like text until hovered or focused (the issue page's Details list).
+export const inlineField = `${selectClass} w-full !border-transparent !bg-transparent hover:!bg-card-2 focus:!border-primary focus:!bg-bg disabled:hover:!bg-transparent`;
 
 export default function IssueFormModal({
     show,
@@ -30,11 +35,17 @@ export default function IssueFormModal({
     parentLevel?: number;
 }) {
     // A child takes the types one level below its parent; a new issue level 0 and up. The default is the server's (9-R3).
-    const types = usePage<PageProps>().props.issue_types.filter((t) => (parent ? t.level === (parentLevel ?? 0) - 1 : t.level >= 0));
+    const { issue_types, field_defs } = usePage<PageProps>().props;
+    const types = issue_types.filter((t) => (parent ? t.level === (parentLevel ?? 0) - 1 : t.level >= 0));
+    const startType = defaultType(types)?.name ?? '';
+    const templates = Object.values(field_defs).map((d) => d.template);
+    // 11-R19: the type's template fills the description; 11-R9: its fields start at their defaults.
+    const [customFields, setCustomFields] = useState<Record<string, unknown>>(() => defaultsFor(field_defs[startType]?.fields ?? []));
+    const [fieldError, setFieldError] = useState<string | null>(null);
     const form = useForm({
         title: '',
-        description: '',
-        type: defaultType(types)?.name ?? '',
+        description: templateFor('', templates, field_defs[startType]?.template ?? null),
+        type: startType,
         priority: 'medium',
         status: options.statuses[0]?.name ?? '',
         assignee: '',
@@ -47,8 +58,19 @@ export default function IssueFormModal({
         parent: parent ?? '',
     });
 
+    const defs = field_defs[form.data.type]?.fields ?? [];
+    const pickType = (name: string) => {
+        form.setData((d) => ({ ...d, type: name, description: templateFor(d.description, templates, field_defs[name]?.template ?? null) }));
+        setCustomFields((typed) => keepValues(typed, field_defs[name]?.fields ?? []));
+        setFieldError(null);
+    };
+
     const submit: FormEventHandler = (e) => {
         e.preventDefault();
+        // The server's number rule, checked here too so the refusal comes before the request.
+        const bad = defs.map((f) => (f.type === 'number' ? numberProblem(f.name, String(customFields[f.key] ?? '')) : null)).find(Boolean);
+        setFieldError(bad ?? null);
+        if (bad) return;
         form.transform((d) => ({
             ...d,
             assignee: d.assignee || null,
@@ -56,10 +78,12 @@ export default function IssueFormModal({
             estimate: d.estimate === '' ? null : Number(d.estimate),
             due_date: d.due_date || null,
             parent: d.parent || null,
+            custom_fields: Object.fromEntries(defs.filter((f) => !isEmpty(customFields[f.key])).map((f) => [f.key, customFields[f.key]])),
         }));
         form.post(route('projects.issues.store', projectKey), {
             onSuccess: () => {
                 form.reset();
+                setCustomFields(defaultsFor(field_defs[startType]?.fields ?? []));
                 onClose();
             },
         });
@@ -106,7 +130,7 @@ export default function IssueFormModal({
                     {field(
                         'Type',
                         'type',
-                        <select id="type" className={`${selectClass} w-full`} value={form.data.type} onChange={(e) => form.setData('type', e.target.value)}>
+                        <select id="type" className={`${selectClass} w-full`} value={form.data.type} onChange={(e) => pickType(e.target.value)}>
                             {types.map((t) => (
                                 <option key={t.name}>{t.name}</option>
                             ))}
@@ -204,6 +228,23 @@ export default function IssueFormModal({
                         ))}
                     </div>
                 )}
+
+                {defs.length > 0 && (
+                    <fieldset className="grid gap-4 sm:grid-cols-2">
+                        <legend className="sr-only">{form.data.type} fields</legend>
+                        {defs.map((def) => (
+                            <div key={`${form.data.type}-${def.key}`} className={def.type === 'long_text' || def.type === 'multi_select' ? 'sm:col-span-2' : undefined}>
+                                <InputLabel htmlFor={`cf-${def.key}`} value={def.required ? `${def.name} (required)` : def.name} />
+                                <div className="mt-1">
+                                    <CustomFieldInput def={def} value={customFields[def.key]} members={options.members} id={`cf-${def.key}`} required={def.required && !['checkbox', 'multi_select'].includes(def.type)} onChange={(v) => setCustomFields((c) => ({ ...c, [def.key]: v }))} />
+                                </div>
+                                {def.help && <p className="mt-1 text-xs text-muted">{def.help}</p>}
+                                <InputError className="mt-1" message={(form.errors as Record<string, string>)[`custom_fields.${def.key}`]} />
+                            </div>
+                        ))}
+                    </fieldset>
+                )}
+                <InputError message={fieldError ?? (form.errors as Record<string, string>).custom_fields} />
 
                 {field(
                     'Description (Markdown)',
