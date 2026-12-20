@@ -10,7 +10,7 @@ import WarningConfirm from '@/Components/WarningConfirm';
 import WorkspaceSettingsHeader from '@/Components/WorkspaceSettingsHeader';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import type { FieldKind } from '@/types';
-import { Head, router } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import { ArrowDown, ArrowUp, Ellipsis, ListPlus, Plus, X } from 'lucide-react';
 import { FormEvent, useState } from 'react';
 
@@ -64,9 +64,12 @@ export default function Fields({ fields, limits, read_only }: { fields: FieldRow
     const [form, setForm] = useState({ name: '', type: 'short_text' as FieldKind, help: '', options: [] as Option[] });
     const [processing, setProcessing] = useState(false);
     const [error, setError] = useState<string | undefined>();
+    // 11-R8: an option still in use is refused with a link to the issues holding it.
+    const [link, setLink] = useState<string | undefined>();
 
     const open = (d: NonNullable<Dialog>) => {
         setError(undefined);
+        setLink(undefined);
         if (d.kind === 'form') {
             const f = d.field;
             setForm(f ? { name: f.name, type: f.type, help: f.help ?? '', options: (f.options ?? []).map((o) => ({ ...o })) } : { name: '', type: 'short_text', help: '', options: [] });
@@ -75,6 +78,7 @@ export default function Fields({ fields, limits, read_only }: { fields: FieldRow
     };
     const close = () => {
         setError(undefined);
+        setLink(undefined);
         setDialog(null);
     };
     // A refusal keeps the dialog open (preserveState), where it shows; field_similar becomes its own confirm.
@@ -93,7 +97,7 @@ export default function Fields({ fields, limits, read_only }: { fields: FieldRow
                     // Back to the form first, so a later refusal shows there.
                     setDialog({ kind: 'similar', message: e.field_similar, back, run: () => { setDialog(back); send(method, url, { ...data, confirm: true }); } });
                 }
-                else if (!e.plan_limit) setError(firstError(e));
+                else if (!e.plan_limit) (setError(firstError(e)), setLink(e.options && e.options_link ? e.options_link : undefined));
                 else close();
             },
         });
@@ -277,6 +281,11 @@ export default function Fields({ fields, limits, read_only }: { fields: FieldRow
                         <TextInput id="field-help" className="mt-1 block w-full" value={form.help} onChange={(e) => setForm({ ...form, help: e.target.value })} maxLength={500} />
                     </div>
                     <InputError message={error} />
+                    {link && (
+                        <Link href={link} className="block text-sm text-primary hover:underline">
+                            See the issues
+                        </Link>
+                    )}
                     <div className="flex justify-end gap-2">
                         <SecondaryButton onClick={close}>Cancel</SecondaryButton>
                         <PrimaryButton disabled={processing}>{editing ? 'Save' : 'Add field'}</PrimaryButton>

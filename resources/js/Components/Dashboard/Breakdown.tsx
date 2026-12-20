@@ -19,7 +19,7 @@ export default function Breakdown({ by, chart, rows }: { by: string; chart: 'pie
     if (rows.length === 0) return <EmptyState compact title="No issues to break down." />;
     const total = rows.reduce((n, r) => n + r.count, 0);
     const max = Math.max(1, ...rows.map((r) => r.count));
-    const summary = `Issues by ${by}: ${rows.map((r) => `${r.label} ${r.count}`).join(', ')}.`;
+    const summary = `Issues by ${by.replace(/^field:/, '')}: ${rows.map((r) => `${r.label} ${r.count}`).join(', ')}.`;
 
     const chartBody = (
         <div className="flex flex-wrap items-center gap-4">

@@ -30,7 +30,8 @@ import { UNDO_LIFETIME } from '@/undo';
 import { cellKey, clearedQuery, dropAnnouncement, isCompact, moveQuestions, SHOW_FIRST, splitCell, wipNote } from '@/board';
 import { useLiveReload, useProjectChannel } from '@/useLiveReload';
 import { Filter, FilterOptions, queryFor, SavedFilterItem } from '@/filters';
-import { EstimateUnit, IssueOptions, PageProps, Project, Resolution, StatusCategory } from '@/types';
+import { cellText, pillText } from '@/fieldColumns';
+import { EstimateUnit, FieldKind, IssueOptions, PageProps, Project, Resolution, StatusCategory } from '@/types';
 import { unitLabel } from '@/rollup';
 import { closestCorners, DndContext, DragOverlay } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
@@ -62,6 +63,8 @@ export interface Card {
     pr?: 'open' | 'merged' | null;
     /** 10-R11: the swimlane key, when the board has swimlanes. */
     lane?: string;
+    /** 11-R15: the type's on-card fields that have a value (at most 3), in type order. */
+    card_fields?: { key: string; name: string; type: FieldKind; value: unknown }[];
 }
 
 interface BoardColumn {
@@ -534,6 +537,16 @@ function CardView({ card, dragging = false, compact = false, chip }: { card: Car
                 </div>
             )}
             {card.labels.length > 0 && <p className="mt-1 truncate text-sm text-muted">{card.labels.join(' · ')}</p>}
+            {card.card_fields && card.card_fields.length > 0 && (
+                <ul className="mt-2 flex flex-wrap gap-1">
+                    {card.card_fields.map((f) => (
+                        <li key={f.key} title={`${f.name}: ${cellText(f, f.value)}`} className="inline-flex max-w-full items-center gap-1 rounded-pill bg-well px-2 text-xs text-muted">
+                            {f.type === 'user' && <Avatar name={cellText(f, f.value)} email={(f.value as { email?: string }).email} />}
+                            <span className="truncate">{pillText(f, f.value)}</span>
+                        </li>
+                    ))}
+                </ul>
+            )}
             <div className="mt-2 flex items-center gap-2 text-sm text-muted">
                 {card.estimate !== null && <span>{unitLabel(card.estimate, card.estimate_unit)}</span>}
                 <PriorityIcon priority={card.priority} />
