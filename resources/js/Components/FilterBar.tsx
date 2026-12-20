@@ -2,7 +2,7 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import SavedFilters from '@/Components/SavedFilters';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
-import { activeFields, addable, chipValue, def, type Estimate, FIELD_DEFS, type FieldDef, type Filter, type FilterOptions, type FilterValue, presetRanges, type Range, type SavedFilterItem, withField } from '@/filters';
+import { activeFields, addable, chipValue, customDefs, type Estimate, FIELD_DEFS, type FieldDef, type Filter, type FilterOptions, type FilterValue, flattenFilter, nestFilter, presetRanges, type Range, type SavedFilterItem, withField } from '@/filters';
 import { Listbox, ListboxButton, ListboxOption, ListboxOptions, Menu, MenuButton, MenuItem, MenuItems, Popover, PopoverButton, PopoverPanel } from '@headlessui/react';
 import { usePage } from '@inertiajs/react';
 import { Check, Plus, Search, Sparkles, X } from 'lucide-react';
@@ -24,6 +24,12 @@ const forms = {
         hint: "In each issue's project unit (points or hours)",
         read: (v: Estimate) => ({ min: v.min?.toString() ?? '', max: v.max?.toString() ?? '' }),
         parse: (t: Record<string, string>): Estimate => Object.fromEntries(Object.entries(t).filter(([, v]) => v.trim() !== '' && !isNaN(Number(v)) && Number(v) >= 0).map(([k, v]) => [k, Number(v)])),
+    },
+    number: {
+        inputs: [{ name: 'min', label: 'At least' }, { name: 'max', label: 'At most' }],
+        hint: 'A number; negatives are fine',
+        read: (v: Estimate) => ({ min: v.min?.toString() ?? '', max: v.max?.toString() ?? '' }),
+        parse: (t: Record<string, string>): Estimate => Object.fromEntries(Object.entries(t).filter(([, v]) => v.trim() !== '' && !isNaN(Number(v))).map(([k, v]) => [k, Number(v)])),
     },
     keys: {
         inputs: [{ name: 'keys', label: 'Issue keys' }],
@@ -89,7 +95,7 @@ function BoolValue({ d, value, text, open, onSet }: { d: FieldDef; value: boolea
 function FormValue({ d, value, text, open, onSet }: { d: FieldDef; value: FilterValue | undefined; text: string; open: boolean; onSet: (v: FilterValue) => void }) {
     const button = useRef<HTMLButtonElement>(null);
     useOpenOnce(button, open);
-    const kind = forms[d.kind as 'date' | 'estimate' | 'keys'];
+    const kind = forms[d.kind as 'date' | 'estimate' | 'number' | 'keys'];
     const [draft, setDraft] = useState<Record<string, string>>(() => (kind.read as (v: unknown) => Record<string, string>)(value ?? (d.kind === 'keys' ? [] : {})));
     // A preset or another visit changed the value: the inputs show it.
     const shown = JSON.stringify(value);
@@ -131,7 +137,7 @@ function FormValue({ d, value, text, open, onSet }: { d: FieldDef; value: Filter
                                     <TextInput
                                         className="mt-1 w-full !h-control-h-sm"
                                         value={draft[input.name] ?? ''}
-                                        inputMode={d.kind === 'estimate' ? 'decimal' : undefined}
+                                        inputMode={d.kind === 'estimate' || d.kind === 'number' ? 'decimal' : undefined}
                                         onChange={(e) => setDraft({ ...draft, [input.name]: e.target.value })}
                                     />
                                 </label>
@@ -155,7 +161,7 @@ function Chip({ d, value, options, open, onSet, onRemove, noMe = false }: { d: F
             <span className="flex shrink-0 items-center pe-2 ps-2.5 text-muted">{d.label}</span>
             {d.kind === 'list' && <ListValue d={d} value={(value as string[]) ?? []} options={options} text={text} open={open} onSet={onSet} noMe={noMe} />}
             {d.kind === 'bool' && <BoolValue d={d} value={value as boolean | undefined} text={text} open={open} onSet={onSet} />}
-            {(d.kind === 'date' || d.kind === 'estimate' || d.kind === 'keys') && <FormValue d={d} value={value} text={text} open={open} onSet={onSet} />}
+            {(d.kind === 'date' || d.kind === 'estimate' || d.kind === 'number' || d.kind === 'keys') && <FormValue d={d} value={value} text={text} open={open} onSet={onSet} />}
             <button
                 type="button"
                 aria-label={`Remove ${d.label} filter`}
@@ -177,7 +183,7 @@ const xsrf = () => decodeURIComponent(document.cookie.match(/(?:^|; )XSRF-TOKEN=
  * Plain-English search (4-R20): the words go to the server, which asks the workspace's AI provider and answers with a
  * proposed filter. The proposal shows as chips the person can adjust; the results change only on Apply.
  */
-function PlainSearch({ options, onApply }: { options: FilterOptions; onApply: (next: Filter) => void }) {
+function PlainSearch({ options, defs, onApply }: { options: FilterOptions; defs: FieldDef[]; onApply: (next: Filter) => void }) {
     const [text, setText] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -195,7 +201,7 @@ function PlainSearch({ options, onApply }: { options: FilterOptions; onApply: (n
                 body: JSON.stringify({ text }),
             });
             const body = await response.json().catch(() => ({}));
-            if (response.ok) setProposal({ filter: body.filter ?? {}, dropped: body.dropped ?? [] });
+            if (response.ok) setProposal({ filter: flattenFilter(body.filter ?? {}), dropped: body.dropped ?? [] });
             else setError(response.status === 429 ? 'Too many searches. Wait a minute and try again.' : (body.errors?.text?.[0] ?? body.message ?? 'Plain-English search didn’t answer. Try again.'));
         } catch {
             setError('Plain-English search didn’t answer. Try again.');
@@ -203,7 +209,7 @@ function PlainSearch({ options, onApply }: { options: FilterOptions; onApply: (n
             setBusy(false);
         }
     };
-    const fields = proposal ? activeFields(proposal.filter) : [];
+    const fields = proposal ? activeFields(proposal.filter, defs) : [];
     const q = proposal?.filter.q as string | undefined;
     const set = (name: string, value: FilterValue | undefined) => setProposal((p) => p && { ...p, filter: withField(p.filter, name, value) });
 
@@ -248,7 +254,7 @@ function PlainSearch({ options, onApply }: { options: FilterOptions; onApply: (n
                             </span>
                         )}
                         {fields.map((name) => (
-                            <Chip key={name} d={def(name)!} value={proposal.filter[name]} options={options} open={false} onSet={(v) => set(name, v)} onRemove={() => set(name, undefined)} />
+                            <Chip key={name} d={defs.find((d) => d.name === name)!} value={proposal.filter[name]} options={options} open={false} onSet={(v) => set(name, v)} onRemove={() => set(name, undefined)} />
                         ))}
                         {fields.length === 0 && !q && <span className="text-sm text-muted">No filters left to apply.</span>}
                     </div>
@@ -258,7 +264,7 @@ function PlainSearch({ options, onApply }: { options: FilterOptions; onApply: (n
                             <ul className="list-disc ps-5">
                                 {proposal.dropped.map((d, i) => (
                                     <li key={i} className="break-words">
-                                        {def(d.field)?.label ?? d.field} “{d.value}”: {d.reason}
+                                        {defs.find((x) => x.name === d.field)?.label ?? d.field} “{d.value}”: {d.reason}
                                     </li>
                                 ))}
                             </ul>
@@ -270,7 +276,7 @@ function PlainSearch({ options, onApply }: { options: FilterOptions; onApply: (n
                             className="!h-control-h-sm"
                             disabled={fields.length === 0 && !q}
                             onClick={() => {
-                                onApply(proposal.filter);
+                                onApply(nestFilter(proposal.filter));
                                 setProposal(null);
                             }}
                         >
@@ -293,9 +299,9 @@ function PlainSearch({ options, onApply }: { options: FilterOptions; onApply: (n
  * `ai` adds the plain-English search box (Search only; the page passes it only when the workspace has an AI provider).
  */
 export default function FilterBar({
-    filter,
+    filter: given,
     options,
-    onChange,
+    onChange: emit,
     onClear,
     count,
     actions,
@@ -314,12 +320,16 @@ export default function FilterBar({
     /** Fields the page can't use, left out of "Add filter"; `q` also drops the search box and `me` the Me choice (a webhook's filter can't depend on who is looking). */
     exclude?: string[];
 }) {
+    // A custom field is a chip like any other: the bar works on a flat filter (`custom_fields.severity`) and hands pages the nested one.
+    const defs = [...FIELD_DEFS, ...customDefs(options)];
+    const filter = flattenFilter(given);
+    const onChange = (next: Filter) => emit(nestFilter(next));
     const [search, setSearch] = useState((filter.q as string | undefined) ?? '');
     // The latest filter, so a debounced search never sends an older one.
     const latest = useRef(filter);
     latest.current = filter;
     const [pending, setPending] = useState<string[]>([]);
-    const active = activeFields(filter);
+    const active = activeFields(filter, defs);
     const pendingNow = pending.filter((name) => !active.includes(name));
 
     // The layout's search box changes q too.
@@ -333,8 +343,8 @@ export default function FilterBar({
 
     // A bad value comes back as a validation error on the visit: say so instead of dropping it.
     // Only the filter's own fields: other forms on the page (Save view, bulk edit, new issue) show their own errors.
-    const error = Object.entries((usePage().props.errors ?? {}) as Record<string, string>).find(([k]) => ['q', 'sort', ...FIELD_DEFS.map((d) => d.name)].includes(k.split('.')[0]))?.[1];
-    const choose = addable(filter, options, exclude).filter((d) => !pending.includes(d.name));
+    const error = Object.entries((usePage().props.errors ?? {}) as Record<string, string>).find(([k]) => ['q', 'sort', 'custom_fields', ...FIELD_DEFS.map((d) => d.name)].includes(k.split('.')[0]))?.[1];
+    const choose = addable(filter, options, exclude, customDefs(options)).filter((d) => !pending.includes(d.name));
 
     return (
         <div className="flex flex-wrap items-center gap-2">
@@ -344,9 +354,9 @@ export default function FilterBar({
                     <TextInput type="search" aria-label="Filter issues by text" placeholder="Filter issues" maxLength={100} className="w-full !h-control-h ps-9" value={search} onChange={(e) => setSearch(e.target.value)} />
                 </div>
             )}
-            {ai && <PlainSearch options={options} onApply={onChange} />}
+            {ai && <PlainSearch options={options} defs={defs} onApply={emit} />}
             {[...active, ...pendingNow].map((name) => {
-                const d = def(name)!;
+                const d = defs.find((x) => x.name === name)!;
                 return (
                     <Chip
                         key={name}
@@ -399,7 +409,7 @@ export default function FilterBar({
                 )}
                 {saved && (
                     <SavedFilters
-                        filter={filter}
+                        filter={given}
                         items={saved.items}
                         saveTo={saved.saveTo}
                         // A shared filter picked where the Project field exists (Search) shows its project as a chip.
