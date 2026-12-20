@@ -29,6 +29,44 @@ class FieldPolicy
         };
     }
 
+    /** Reading the library (Settings → Fields): who may create one, with no writable-workspace check, so a read-only workspace stays readable. */
+    public function view(User $user, Workspace $workspace): Response
+    {
+        if ($user->viaToken()) {
+            return Response::deny('Only people can change fields and issue types. Do this in the web app.');
+        }
+
+        return match (true) {
+            $this->workspaceAdmin($user, $workspace), $this->adminProjects($user, $workspace)->containsStrict(null) => Response::allow(),
+            default => Response::deny('Only Owners, Admins and project Admins can see fields settings.'),
+        };
+    }
+
+    /**
+     * `update` for many fields at once (the page's can_edit): the same rule in a fixed number of queries.
+     *
+     * @param  list<int>  $fieldIds
+     * @return array<int, bool> by field id
+     */
+    public function editable(User $user, Workspace $workspace, array $fieldIds): array
+    {
+        $all = fn (bool $to) => array_fill_keys($fieldIds, $to);
+        if ($this->guard($user, $workspace)) {
+            return $all(false);
+        }
+        if ($this->workspaceAdmin($user, $workspace)) {
+            return $all(true);
+        }
+        $mine = $this->adminProjects($user, $workspace);
+        if (! $mine->containsStrict(null)) {
+            return $all(false);
+        }
+        $outside = DB::table('issue_field_values')->join('issues', 'issues.id', '=', 'issue_field_values.issue_id')->whereIn('issue_field_values.custom_field_id', $fieldIds)
+            ->whereNotIn('issues.project_id', $mine->keys())->distinct()->pluck('issue_field_values.custom_field_id')->flip();
+
+        return array_map(fn ($id) => ! $outside->has($id), array_combine($fieldIds, $fieldIds));
+    }
+
     /**
      * Owners and Admins; a project Admin (of a live project) when they administer every project with an issue holding a
      * value of it. An archived project they administer still covers its values; it just grants no right on its own.

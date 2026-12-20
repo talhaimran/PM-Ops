@@ -9,6 +9,7 @@ use App\Models\IssueFieldValue;
 use App\Models\IssueType;
 use App\Models\IssueTypeField;
 use App\Models\Project;
+use App\Models\User;
 use App\Models\Workspace;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
@@ -372,6 +373,22 @@ class FieldValueService
                 'required' => $b->required, 'default' => $b->default === null ? null : $this->defaultOut($b->field, $b->default), 'on_card' => $b->on_card,
             ])->values()->all(),
         ]])->all();
+    }
+
+    /**
+     * 11-R9: live issues of each type holding a value of each field, over the projects $viewer can see (never a hidden one's).
+     *
+     * @return array<int, array<int, int>> type id => field id => issues
+     */
+    public function valueCounts(Workspace $workspace, User $viewer): array
+    {
+        $rows = DB::table('issue_field_values')->join('issues', 'issues.id', '=', 'issue_field_values.issue_id')->whereNull('issues.deleted_at')
+            ->whereIn('issues.project_id', $viewer->accessibleProjects()->select('projects.id')->getQuery())
+            ->whereIn('issues.issue_type_id', $workspace->issueTypes()->select('id')->getQuery())
+            ->groupBy('issues.issue_type_id', 'issue_field_values.custom_field_id')
+            ->selectRaw('issues.issue_type_id as t, issue_field_values.custom_field_id as f, count(distinct issues.id) as n')->get();
+
+        return $rows->groupBy('t')->map(fn ($r) => $r->pluck('n', 'f')->map(fn ($n) => (int) $n)->all())->all();
     }
 
     /** A type default (option ids) as input reads it (option names). */

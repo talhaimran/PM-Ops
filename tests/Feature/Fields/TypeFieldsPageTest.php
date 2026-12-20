@@ -133,3 +133,22 @@ test('every page carries each type\'s template and live fields as definitions (n
         ->where('field_defs.Task.fields', [])
         ->where('issue.custom_fields.severity', 'S1'));
 });
+
+test('the fields editor carries how many live issues hold a value of each field (soft-deleted ones do not count)', function () {
+    $ops = makeProject($this->owner, 'OPS', 'Operations');
+    $bug = ($this->type)('bug');
+    makeIssue($this->web, $this->owner, ['type' => 'Bug', 'custom_fields' => ['severity' => 'S1']]);
+    makeIssue($this->web, $this->owner, ['type' => 'Bug', 'custom_fields' => ['severity' => 'S2']]);
+    makeIssue($this->web, $this->owner, ['type' => 'Bug'])->delete();
+    makeIssue($ops, $this->owner, ['type' => 'Bug', 'custom_fields' => ['severity' => 'S3']]);
+    makeIssue($this->web, $this->owner, ['type' => 'Task']);
+    $values = fn ($who) => $this->actingAs($who)->get(w('/settings/issue-types'))->viewData('page')['props']['types'];
+    $severity = fn ($types) => collect(collect($types)->firstWhere('key', 'bug')['fields'])->firstWhere('key', 'severity')['values'];
+
+    expect($severity($values($this->owner)))->toBe(3);
+});
+
+test('field_defs is left off pages that never draw issue fields (settings, profile)', function () {
+    $this->actingAs($this->owner)->get(w('/settings/issue-types'))->assertInertia(fn (Assert $p) => $p->where('field_defs', []));
+    $this->actingAs($this->owner)->get(w('/projects/WEB'))->assertInertia(fn (Assert $p) => $p->has('field_defs.Bug'));
+});

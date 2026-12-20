@@ -161,3 +161,14 @@ test('another workspace\'s field id answers 404 with the valid choices', functio
     $this->actingAs($this->owner)->deleteJson(w('/settings/fields/999999'))->assertNotFound();
     expect($theirs->fresh()->name)->toBe('Severity');
 });
+
+test('a missing field id is a 403 for anyone who may not manage fields, so the field names are never listed', function () {
+    $this->actingAs($this->sam)->patchJson(w('/settings/fields/999999'), ['name' => 'x'])->assertForbidden();
+    $this->actingAs($this->sam)->deleteJson(w('/settings/fields/999999'))->assertForbidden();
+    $this->actingAs($this->owner)->patchJson(w('/settings/fields/999999'), ['name' => 'x'])->assertNotFound();
+});
+
+test('a project Admin gets the page and its tab right; the Member does not', function () {
+    $this->actingAs($this->pat)->get(w('/settings/fields'))->assertOk()->assertInertia(fn (Assert $p) => $p->where('workspace.can_manage_fields', true));
+    $this->actingAs($this->sam)->get(w('/settings/usage'))->assertOk()->assertInertia(fn (Assert $p) => $p->where('workspace.can_manage_fields', false));
+});

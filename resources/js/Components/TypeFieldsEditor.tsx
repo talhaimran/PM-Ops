@@ -5,7 +5,7 @@ import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import { useWarningConfirm } from '@/Components/WarningConfirm';
-import { isEmpty, numberProblem } from '@/customFields';
+import { isEmpty, numberProblem, removalText } from '@/customFields';
 import type { FieldDef, FieldKind } from '@/types';
 import { closestCenter, DndContext, DragEndEvent, KeyboardSensor, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
@@ -83,7 +83,7 @@ function Editor({ type, library, onClose }: { type: TypeWithFields; library: Lib
         if (removed.length === 0) return send();
         ask({
             title: `Save the fields of ${type.name}?`,
-            warnings: removed.map((f) => ({ text: `${f.name} comes off ${type.name}.`, reason: `Values already on ${type.name} issues are kept, hidden, and come back if you add ${f.name} again.` })),
+            warnings: removed.map((f) => ({ text: `${f.name} comes off ${type.name}.`, reason: removalText(type.name, f.name, f.values ?? 0) })),
             confirmLabel: 'Save fields',
             run: send,
         });

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { defaultsFor, displayValue, NUMBER_RULE, numberProblem, splitByValue, templateFor } from './customFields.ts';
+import { defaultsFor, displayValue, NUMBER_RULE, numberProblem, removalText, splitByValue, templateFor } from './customFields.ts';
 import type { FieldDef } from '@/types';
 
 const def = (over: Partial<FieldDef>): FieldDef => ({ key: 'k', name: 'Score', type: 'number', help: null, options: [], catalog: false, required: false, default: null, on_card: false, ...over });
@@ -44,4 +44,10 @@ test('defaultsFor and splitByValue', () => {
     assert.deepEqual(defaultsFor([a, b, c]), { a: 'S2' });
     const s = splitByValue([a, b, c], { a: 'S1', c: [] });
     assert.deepEqual([s.filled.map((f) => f.key), s.empty.map((f) => f.key)], [['a'], ['b', 'c']]);
+});
+
+test('removalText counts what the type keeps (11-R9) and reads right for one, many and none', () => {
+    assert.equal(removalText('Bug', 'Severity', 34), '34 Bug issues have a Severity; it is kept and comes back if you add the field again.');
+    assert.equal(removalText('Bug', 'Severity', 1), '1 Bug issue has a Severity; it is kept and comes back if you add the field again.');
+    assert.equal(removalText('Bug', 'Severity', 0), 'No Bug issue you can see has a Severity yet.');
 });

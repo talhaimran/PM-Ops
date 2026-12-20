@@ -21,6 +21,8 @@ export interface CurrentWorkspace {
     state: 'active' | 'suspended' | 'archived';
     /** 6-D4: signed link to the logo, null without one. */
     logo: string | null;
+    /** 11-R5: sent on the settings pages only; project Admins get the Fields tab. */
+    can_manage_fields?: boolean;
 }
 
 export type PageProps<
@@ -75,6 +77,8 @@ export interface FieldDef {
     required: boolean;
     default: unknown;
     on_card: boolean;
+    /** Settings → Issue types only: live issues of the type the viewer can see holding a value. */
+    values?: number;
 }
 
 export type ProjectRole = 'admin' | 'member' | 'viewer';

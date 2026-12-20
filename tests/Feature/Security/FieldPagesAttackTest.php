@@ -134,6 +134,7 @@ test('Settings → Fields runs a fixed number of queries whatever the number of 
 
         return $n;
     };
+    $count(); // warms what only the first request of a person reads
     $few = $count();
     foreach (range(1, 10) as $i) {
         $this->fields->create($this->ws, $this->owner, ['name' => "Own {$i}", 'type' => 'number', 'confirm' => true]);

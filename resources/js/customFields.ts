@@ -45,3 +45,8 @@ export function defaultsFor(fields: FieldDef[]): Record<string, unknown> {
 export function splitByValue(fields: FieldDef[], values: Record<string, unknown>): { filled: FieldDef[]; empty: FieldDef[] } {
     return { filled: fields.filter((f) => !isEmpty(values[f.key])), empty: fields.filter((f) => isEmpty(values[f.key])) };
 }
+
+/** 11-R9: what removing a field from a type does to the values the person can see: they stay, hidden. */
+export function removalText(type: string, field: string, count: number): string {
+    return count === 0 ? `No ${type} issue you can see has a ${field} yet.` : `${count} ${type} ${count === 1 ? 'issue has' : 'issues have'} a ${field}; it is kept and comes back if you add the field again.`;
+}

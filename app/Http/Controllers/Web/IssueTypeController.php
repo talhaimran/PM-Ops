@@ -26,12 +26,15 @@ class IssueTypeController extends Controller
         Gate::authorize('manageIssueTypes', $workspace);
         $used = $this->types->usage($workspace);
         $defs = $this->values->definitions($workspace);
+        $counts = $this->values->valueCounts($workspace, auth()->user());
+        $ids = $workspace->customFields()->pluck('id', 'key');
 
         return Inertia::render('Workspaces/Settings/IssueTypes', [
             'types' => $workspace->issueTypes()->orderByDesc('level')->orderBy('id')->get()->map(fn ($t) => [
                 'id' => $t->id, 'name' => $t->name, 'key' => $t->key, 'level' => $t->level, 'icon' => $t->icon, 'color' => $t->color, 'issues_count' => $used[$t->id] ?? 0,
                 // 11-R9, 11-R19: its live fields in order (defaults as names) and its description template.
-                'fields' => $defs[$t->id]['fields'], 'description_template' => $defs[$t->id]['template'],
+                // `values`: live issues of this type holding one, for the remove confirm (11-R9).
+                'fields' => array_map(fn ($f) => [...$f, 'values' => $counts[$t->id][$ids[$f['key']]] ?? 0], $defs[$t->id]['fields']), 'description_template' => $defs[$t->id]['template'],
             ])->values(),
             // 11-R3: what a type can add, live fields only; the catalog by group.
             'library' => $workspace->customFields()->live()->orderBy('name')->get()->map(fn ($f) => [
