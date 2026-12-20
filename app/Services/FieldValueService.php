@@ -172,6 +172,50 @@ class FieldValueService
     }
 
     /**
+     * 11-R15: the field columns `columns=key,key` names (keys, any case), live fields of $workspaceId in that order; an
+     * unknown or archived key is left out, so an old link still opens. IssueListRequest caps them at 8.
+     *
+     * @return Collection<int, CustomField>
+     */
+    public function columns(int $workspaceId, ?string $keys): Collection
+    {
+        $keys = collect(explode(',', (string) $keys))->map(fn ($k) => strtolower(trim($k)))->filter()->unique()->values();
+        $fields = $keys->isEmpty() ? collect() : CustomField::where('workspace_id', $workspaceId)->live()->whereIn('key', $keys)->get()->keyBy('key');
+
+        return $keys->map(fn ($k) => $fields->get($k))->filter()->values();
+    }
+
+    /** 11-R15: the CSV cells of $fields (columns()) for $issue: option names, a person's name, Yes, as text; null when empty. */
+    public function cells(Issue $issue, Collection $fields): array
+    {
+        $values = $this->present($issue);
+
+        return $fields->map(fn (CustomField $f) => match (true) {
+            ! array_key_exists($f->key, $values) => null,
+            $f->type === FieldType::User => $values[$f->key]['name'],
+            $f->type === FieldType::MultiSelect => implode(', ', $values[$f->key]),
+            $f->type === FieldType::Checkbox => 'Yes',
+            default => (string) $values[$f->key],
+        })->all();
+    }
+
+    /**
+     * 11-R15: the board card's fields: its type's on_card fields that have a value (live), at most 3, in type order, each
+     * {key, name, type, value} with the value as present() gives it. Call loadFor() on the board's issues first.
+     *
+     * @return list<array{key: string, name: string, type: string, value: mixed}>
+     */
+    public function cardFields(Issue $issue): array
+    {
+        $values = $this->present($issue);
+        $byId = $issue->fieldValues->keyBy('custom_field_id');
+
+        return $issue->issueType->fields->where('on_card', true)->map(fn ($b) => $byId->get($b->custom_field_id)?->field)
+            ->filter(fn ($f) => $f && array_key_exists($f->key, $values))->take(3)
+            ->map(fn (CustomField $f) => ['key' => $f->key, 'name' => $f->name, 'type' => $f->type->value, 'value' => $values[$f->key]])->values()->all();
+    }
+
+    /**
      * $issue's values in the input shape (option names, emails), so they can be sent back: every value (Undo), plus null for
      * each of $refs it lacks; or with $onType only the live fields of its type, null when empty (clone, 11-R17).
      *
