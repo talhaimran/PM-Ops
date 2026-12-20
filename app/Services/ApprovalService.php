@@ -109,6 +109,9 @@ class ApprovalService
 
             $projectId = Issue::withTrashed()->whereKey($approval->issue_id)->value('project_id');
             $project = Project::whereKey($projectId)->lockForUpdate()->firstOrFail();
+            // The move below saves through IssueService, which share-locks the workspace row: taken now, before the issue row
+            // (project → workspace → issue), so a run start (workspace row, then the issue) can't close a cycle with it.
+            Workspace::whereKey($project->workspace_id)->sharedLock()->first();
             // 1-R2: the target must still be one of the project's statuses; the project lock holds column changes off.
             $status = $project->statuses()->where('statuses.id', $approval->action['to_status_id'])->first();
             $issue = Issue::withTrashed()->with('status')->whereKey($approval->issue_id)->lockForUpdate()->firstOrFail()->setRelation('project', $project);

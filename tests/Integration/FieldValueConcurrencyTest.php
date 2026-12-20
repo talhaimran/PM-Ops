@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\EnsureWorkspaceWritable;
 use App\Models\CustomField;
 use App\Models\Issue;
 use App\Models\IssueFieldValue;
@@ -29,7 +30,7 @@ function valueLocker()
 
 /**
  * A real process: 'save' (IssueService::update), 'field' (a CustomFieldService method), 'bind' (IssueTypeService::setFields), 'bulk' (IssueService::updateMany), 'create' (IssueService::create),
- * 'archive' (ProjectService::archive) or 'run' (AgentRunService::start),
+ * 'archive' (ProjectService::archive), 'suspend' (WorkspaceService::changeState) or 'run' (AgentRunService::start),
  * as $user (with token $token: their agent). Prints saved, refused: <message> or db: <error>.
  */
 function valueProcess(int $workspace, int $user, string $op, array $arg, ?int $token = null): InvokedProcess
@@ -49,6 +50,7 @@ function valueProcess(int $workspace, int $user, string $op, array $arg, ?int $t
                 'bind' => app(App\Services\IssueTypeService::class)->setFields(App\Models\IssueType::findOrFail($arg['type']), $user, $arg['fields']),
                 'bulk' => app(App\Services\IssueService::class)->updateMany($user, $arg['items']),
                 'create' => app(App\Services\IssueService::class)->create(App\Models\Project::findOrFail($arg['project']), $user, $arg['data']),
+                'suspend' => app(App\Services\WorkspaceService::class)->changeState($ws, 'workspace.suspended', $user),
                 'archive' => app(App\Services\ProjectService::class)->archive(App\Models\Project::findOrFail($arg['project']), $user),
                 'run' => app(App\Services\AgentRunService::class)->start($user, App\Models\Agent::findOrFail($arg['agent']), App\Models\Issue::findOrFail($arg['issue']), null, 'Triage it'),
             };
@@ -111,7 +113,7 @@ test('a save choosing S4 racing the removal of S4: one passes, the other is refu
     $save = valueProcess($this->ws->id, $this->ann->id, 'save', ['issue' => $this->bug->id, 'data' => ['custom_fields' => ['severity' => 'S4']]]);
     waitForWaiters(1, ['%`custom_fields`%share mode%']);
     $remove = valueProcess($this->ws->id, $this->ann->id, 'field', ['method' => 'update', 'field' => $this->severity->id, 'args' => [['options' => ['S1', 'S2', 'S3']]]]);
-    waitForWaiters(2, ['%`custom_fields`%share mode%', '%`custom_fields`%for update%']);
+    waitForWaiters(2, ['%`custom_fields`%share mode%', '%`workspaces`%for update%']);
     $locker->commit();
 
     [$saved, $removed] = outputs([$save, $remove]);
@@ -128,7 +130,7 @@ test('a save writing a value racing an archive or a delete of the field: no FK e
     $save = valueProcess($this->ws->id, $this->ann->id, 'save', ['issue' => $this->bug->id, 'data' => ['custom_fields' => ['score' => 5]]]);
     waitForWaiters(1, ['%`custom_fields`%share mode%']);
     $settings = valueProcess($this->ws->id, $this->ann->id, 'field', ['method' => $method, 'field' => $this->score->id]);
-    waitForWaiters(2, ['%`custom_fields`%share mode%', '%`custom_fields`%for update%']);
+    waitForWaiters(2, ['%`custom_fields`%share mode%', '%`workspaces`%for update%']);
     $locker->commit();
 
     [$saved, $other] = outputs([$save, $settings]);
@@ -253,5 +255,43 @@ test('PR 105 review: a create racing an archive is refused once the archive comm
     $locker->commit();
 
     expect(outputs([$archive, $create]))->toBe(['saved', 'refused: WEB is archived. Restore it to make changes.'])
+        ->and(Issue::where('title', 'Late')->exists())->toBeFalse();
+});
+
+test('PR 105 rescan: a field-only save racing a workspace suspension commits before it or is refused, never written after it', function () {
+    // The save holds its workspace row (shared) while it waits for the issue row, so the suspension waits for the save.
+    $locker = valueLocker();
+    $locker->beginTransaction();
+    $locker->table('issues')->where('id', $this->bug->id)->lockForUpdate()->first();
+    $save = valueProcess($this->ws->id, $this->ann->id, 'save', ['issue' => $this->bug->id, 'data' => ['custom_fields' => ['score' => 7]]]);
+    waitForWaiters(1, ['%`issues`%for update%']);
+    $suspend = valueProcess($this->ws->id, $this->ann->id, 'suspend', []);
+    waitForWaiters(2, ['%`issues`%for update%', '%`workspaces`%for update%']);
+    $locker->commit();
+    expect(outputs([$save, $suspend]))->toBe(['saved', 'saved']);
+
+    // A save that already waits on the workspace row when the suspension commits sees it and is refused.
+    $locker->beginTransaction();
+    $locker->table('workspaces')->where('id', $this->ws->id)->lockForUpdate()->first();
+    $locker->table('workspaces')->where('id', $this->ws->id)->update(['suspended_at' => null]);
+    $late = valueProcess($this->ws->id, $this->ann->id, 'save', ['issue' => $this->bug->id, 'data' => ['custom_fields' => ['score' => 9]]]);
+    waitForWaiters(1, ['%`workspaces`%share mode%']);
+    $locker->table('workspaces')->where('id', $this->ws->id)->update(['suspended_at' => now()]);
+    $locker->commit();
+
+    expect(outputs([$late]))->toBe(['refused: '.EnsureWorkspaceWritable::MESSAGES['suspended']])
+        ->and(IssueFieldValue::where('issue_id', $this->bug->id)->where('custom_field_id', $this->score->id)->value('value_number'))->toBe('7.0000');
+});
+
+test('PR 105 rescan: a create racing a workspace suspension is refused once the suspension commits', function () {
+    $locker = valueLocker();
+    $locker->beginTransaction();
+    $locker->table('workspaces')->where('id', $this->ws->id)->lockForUpdate()->first();
+    $create = valueProcess($this->ws->id, $this->ann->id, 'create', ['project' => $this->web->id, 'data' => ['title' => 'Late', 'type' => 'bug', 'custom_fields' => ['score' => 3]]]);
+    waitForWaiters(1, ['%`workspaces`%share mode%']);
+    $locker->table('workspaces')->where('id', $this->ws->id)->update(['suspended_at' => now()]);
+    $locker->commit();
+
+    expect(outputs([$create]))->toBe(['refused: '.EnsureWorkspaceWritable::MESSAGES['suspended']])
         ->and(Issue::where('title', 'Late')->exists())->toBeFalse();
 });

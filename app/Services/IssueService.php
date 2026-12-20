@@ -10,6 +10,7 @@ use App\Enums\SprintState;
 use App\Enums\StatusCategory;
 use App\Exceptions\EditConflict;
 use App\Exceptions\PlanLimitReached;
+use App\Http\Middleware\EnsureWorkspaceWritable;
 use App\Models\Activity;
 use App\Models\Attachment;
 use App\Models\Column;
@@ -24,6 +25,7 @@ use App\Models\Status;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Policies\ProjectPolicy;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -66,7 +68,10 @@ class IssueService
         return DB::transaction(function () use ($project, $actor, $data, $clonedFrom, $attached) {
             // The project row first (as moves and column changes do), so the status read below can't race a column delete,
             // and checked under it: an archive committed since the policy check is seen (5-R2).
-            ProjectPolicy::ensureWritable(Project::whereKey($project->id)->lockForUpdate()->firstOrFail());
+            $row = Project::whereKey($project->id)->lockForUpdate()->firstOrFail();
+            ProjectPolicy::ensureWritable($row);
+            // Then the workspace row (shared), checked too, before any type or field row resolveInput share-locks.
+            $this->lockWritableWorkspace($row->workspace_id);
             // A clone copies what the original has, so an archived version is kept as it is on an Undo.
             [$attributes, $labelIds, $status, $versionIds, $values] = $this->resolveInput($project, $actor, $data, null, restoring: (bool) $clonedFrom, cloneOf: $clonedFrom?->key);
             $this->checkDates($attributes, null);
@@ -277,6 +282,13 @@ class IssueService
         return ($may = $this->mayShift($data, $actor, $action)) ? $this->links->withLinkLock($issue, fn () => $this->save($issue, $actor, $data, $action, $may)) : $this->save($issue, $actor, $data, $action, $may);
     }
 
+    /** Share-locks the workspace row and refuses, with the middleware's message, when it is suspended or archived (3-R16). */
+    private function lockWritableWorkspace(int $id): void
+    {
+        ($refusal = EnsureWorkspaceWritable::refusal(Workspace::whereKey($id)->sharedLock()->firstOrFail()))
+            && throw new AuthorizationException($refusal['message']);
+    }
+
     private function save(Issue $issue, User $actor, array $data, string $action, bool $may): Issue
     {
         $due = fn (Issue $current) => array_key_exists('due_date', $data) ? $data['due_date'] : $current->due_date?->format('Y-m-d');
@@ -295,13 +307,11 @@ class IssueService
                 $row = Project::whereKey($id)->when(in_array($id, $projects, true), fn ($q) => $q->lockForUpdate(), fn ($q) => $q->sharedLock())->firstOrFail();
                 $id === $issue->project_id && ProjectPolicy::ensureWritable($row);
             }
-            if (isset($data['status']) && $actor->agent()) {
-                // An agent's move may open a Done request, whose insert share-locks the workspace row (FK). Taken now, after the
-                // project rows (status was sent) and before any issue, type or field row: CLAUDE.md's project → workspace → issue
-                // order, so neither a run start (workspace row, then the issue) nor a settings write (workspace row, then type
-                // and field rows) can close a cycle with it.
-                Workspace::whereKey(Project::whereKey($issue->project_id)->value('workspace_id'))->sharedLock()->first();
-            }
+            // After the project rows and before any issue, type or field row (CLAUDE.md: project → workspace → issue), so a suspension
+            // or archive (workspace row) can't commit between the checks and this write, a run start (workspace row, then the issue)
+            // and a settings write (workspace row, then type and field rows) can't close a cycle, and an agent's Done request
+            // (its insert share-locks the workspace row) never asks for it after an issue row.
+            $this->lockWritableWorkspace(Project::whereKey($issue->project_id)->value('workspace_id'));
             if ($reach || $related) {
                 Issue::withTrashed()->whereIn('id', [$issue->id, ...array_keys($reach), ...$related])->orderBy('id')->lockForUpdate()->get(['id']);
             }
@@ -573,11 +583,8 @@ class IssueService
         return DB::transaction(function () use ($actor, $items, $issues, $parents) {
             // Every project row first, in id order, before any issue row: the order move and approve use, so no deadlock.
             $projects = Project::whereIn('id', $issues->pluck('project_id')->unique())->orderBy('id')->lockForUpdate()->get(['id', 'workspace_id']);
-            if ($items->contains(fn ($data) => isset($data['status'])) && $actor->agent()) {
-                // As save() does for one issue: an agent's move may open a Done request (its insert share-locks the workspace
-                // row), so the workspace row comes before any issue row (CLAUDE.md order); each update() then re-takes it.
-                Workspace::whereKey($projects->pluck('workspace_id')->unique())->sharedLock()->get();
-            }
+            // As save() does for one issue, before any issue row (each update() then re-takes it, already held).
+            $projects->pluck('workspace_id')->unique()->sort()->each(fn ($id) => $this->lockWritableWorkspace($id));
             // Then every issue row and every parent named, in id order, so all stale items are found before anything changes (1-R11, 9-R8).
             $versions = Issue::whereIn('id', $issues->pluck('id')->merge($parents)->unique()->sort()->values())->orderBy('id')->lockForUpdate()->pluck('version', 'id');
             // Deleted meanwhile: the same not-found error as if it had been gone before the call.
