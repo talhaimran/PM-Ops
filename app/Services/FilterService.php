@@ -457,6 +457,7 @@ class FilterService
         return match ($field->type) {
             FieldType::Select, FieldType::MultiSelect => collect($list() ?? $fail("{$field->name} takes option names or none. Options: ".collect($field->options)->pluck('name')->implode(', ').'.'))
                 // Lowercase none is the keyword; another case of it is an option of that name when the field has one.
+                // shortcut: an option named exactly "none" filters as empty, add a by-id form if one turns up.
                 ->map(fn ($v) => ($v = trim($v)) === 'none' || (strtolower($v) === 'none' && ! $field->option($v)) ? 'none' : ($field->option($v)['name'] ?? $v))
                 ->filter(fn ($v) => $v !== '')->unique()->values()->all(),
             FieldType::User => collect($list() ?? $fail("{$field->name} takes emails, me or none."))->map(fn ($v) => strtolower(trim($v)))->filter(fn ($v) => $v !== '')->unique()->values()->all(),
