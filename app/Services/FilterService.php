@@ -410,7 +410,7 @@ class FilterService
         return is_array($value) && ($value === [] || ! array_is_list($value)) && count($value) <= 50
             && collect($value)->every(fn ($v, $k) => mb_strlen((string) $k) <= 40 && match (true) {
                 ! is_array($v) => $scalar($v),
-                array_is_list($v) => count($v) <= self::MAX_VALUES && collect($v)->every($text),
+                array_is_list($v) => count($v) <= self::MAX_VALUES && collect($v)->every(fn ($x) => $x === null || $text($x)),
                 default => ! array_diff_key($v, array_flip(['from', 'to', 'min', 'max'])) && collect($v)->every(fn ($b) => $scalar($b) && ! is_bool($b)),
             });
     }
@@ -438,7 +438,10 @@ class FilterService
                 continue;
             }
             try {
-                $out[$field->key] = $this->fieldValue($field, $value);
+                // Empty after trimming ([""], {from: ""}) is dropped, as the built-in fields drop it; false (a checkbox) stays.
+                if (($canonical = $this->fieldValue($field, $value)) !== []) {
+                    $out[$field->key] = $canonical;
+                }
             } catch (\UnexpectedValueException $e) {
                 $errors["custom_fields.{$field->key}"] = $e->getMessage();
             }
@@ -459,9 +462,9 @@ class FilterService
             FieldType::Select, FieldType::MultiSelect => collect($list() ?? $fail("{$field->name} takes option names or none. Options: ".collect($field->options)->pluck('name')->implode(', ').'.'))
                 // Lowercase none is the keyword; another case of it is an option of that name when the field has one.
                 // shortcut: an option named exactly "none" filters as empty, add a by-id form if one turns up.
-                ->map(fn ($v) => ($v = trim($v)) === 'none' || (strtolower($v) === 'none' && ! $field->option($v)) ? 'none' : ($field->option($v)['name'] ?? $v))
+                ->map(fn ($v) => ($v = trim((string) $v)) === 'none' || (strtolower($v) === 'none' && ! $field->option($v)) ? 'none' : ($field->option($v)['name'] ?? $v))
                 ->filter(fn ($v) => $v !== '')->unique()->values()->all(),
-            FieldType::User => collect($list() ?? $fail("{$field->name} takes emails, me or none."))->map(fn ($v) => strtolower(trim($v)))->filter(fn ($v) => $v !== '')->unique()->values()->all(),
+            FieldType::User => collect($list() ?? $fail("{$field->name} takes emails, me or none."))->map(fn ($v) => strtolower(trim((string) $v)))->filter(fn ($v) => $v !== '')->unique()->values()->all(),
             FieldType::Date => $range(['from', 'to'], fn ($v) => is_string($v) && self::date($v) !== null)
                 ? collect($value)->filter(fn ($v) => $v !== null && $v !== '')->map(fn ($v) => strtolower(trim($v)))->all()
                 : $fail("{$field->name} takes {from, to} with dates as YYYY-MM-DD or relative days like today, -7d, +3d or -2w."),

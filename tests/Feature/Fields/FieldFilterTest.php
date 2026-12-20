@@ -144,3 +144,10 @@ test('the board and the web list filter by a field too', function () {
     expect($keys($board))->toBe(['WEB-1']);
     expect(app(IssueService::class)->query($this->ann, null, ['custom_fields' => ['severity' => 'S1']])->pluck('number')->all())->toBe([1]);
 });
+
+test('PR 4 review: an empty value is dropped like the built-in fields do; a false checkbox is still a filter', function () {
+    $filters = app(FilterService::class);
+    expect($filters->normalize(['custom_fields' => ['severity' => [''], 'reviewer' => [' '], 'target_launch_date' => ['from' => '', 'to' => ''], 'business_value' => ['min' => '']]], $this->ann))->toBe([])
+        ->and($filters->normalize(['custom_fields' => ['target_launch_date' => ['from' => ''], 'approved' => false]], $this->ann))->toBe(['custom_fields' => ['approved' => false]])
+        ->and(($this->find)(['severity' => [''], 'business_value' => ['min' => '']]))->toBe(['WEB-1', 'WEB-2', 'WEB-3', 'WEB-4']);
+});
