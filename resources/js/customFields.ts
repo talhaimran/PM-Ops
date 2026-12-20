@@ -50,3 +50,16 @@ export function splitByValue(fields: FieldDef[], values: Record<string, unknown>
 export function removalText(type: string, field: string, count: number): string {
     return count === 0 ? `No ${type} issue you can see has a ${field} yet.` : `${count} ${type} ${count === 1 ? 'issue has' : 'issues have'} a ${field}; it is kept and comes back if you add the field again.`;
 }
+
+/** A value as the page holds it (a person as {name, email}, a number as a number) against what an input sent (an email, text): same means no save. */
+export function sameValue(sent: unknown, held: unknown): boolean {
+    const was = typeof held === 'object' && held !== null && !Array.isArray(held) ? (held as { email?: string }).email : held;
+    const norm = (v: unknown) => (Array.isArray(v) ? JSON.stringify(v) : String(v));
+    return isEmpty(sent) ? isEmpty(was) : !isEmpty(was) && norm(sent) === norm(was);
+}
+
+/** Picking another type on the create form: values typed for a field the new type also has stay (an empty one takes the new default); the rest start at their defaults. */
+export function keepValues(typed: Record<string, unknown>, fields: FieldDef[]): Record<string, unknown> {
+    const defaults = defaultsFor(fields);
+    return Object.fromEntries(fields.flatMap((f) => (isEmpty(typed[f.key]) ? (f.key in defaults ? [[f.key, defaults[f.key]]] : []) : [[f.key, typed[f.key]]])));
+}

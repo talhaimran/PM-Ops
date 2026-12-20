@@ -22,7 +22,6 @@ export default function CustomFieldInput({
     disabled = false,
     required = false,
     id,
-    error,
 }: {
     def: FieldDef;
     value: unknown;
@@ -33,7 +32,6 @@ export default function CustomFieldInput({
     /** The create form marks a field required on create (11-R11). */
     required?: boolean;
     id: string;
-    error?: string;
 }) {
     const [problem, setProblem] = useState<string | null>(null);
     const both = (v: unknown) => {
@@ -115,7 +113,7 @@ export default function CustomFieldInput({
                             if (!numberProblem(def.name, v)) onCommit?.(v === '' ? null : v);
                         }}
                     />
-                    <InputError className="mt-1" message={problem ?? error} />
+                    <InputError className="mt-1" message={problem ?? undefined} />
                 </div>
             );
         default:

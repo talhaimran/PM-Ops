@@ -2,14 +2,12 @@
 
 namespace App\Http\Controllers\Web;
 
-use App\Enums\Entitlement;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Fields\SaveFieldRequest;
 use App\Models\CustomField;
 use App\Policies\FieldPolicy;
 use App\Services\CurrentWorkspace;
 use App\Services\CustomFieldService;
-use App\Services\Entitlements;
 use App\Support\FieldCatalog;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Gate;
@@ -19,7 +17,7 @@ use Inertia\Response;
 /** Settings → Fields (spec 7.6, 11-R5): the workspace field library, web only and people only; the rules are CustomFieldService's and FieldPolicy's. */
 class CustomFieldController extends Controller
 {
-    public function __construct(private CurrentWorkspace $current, private CustomFieldService $fields, private Entitlements $entitlements) {}
+    public function __construct(private CurrentWorkspace $current, private CustomFieldService $fields) {}
 
     public function index(): Response
     {
@@ -30,9 +28,6 @@ class CustomFieldController extends Controller
         $all = $workspace->customFields()->orderBy('name')->get();
         $editable = app(FieldPolicy::class)->editable($user, $workspace, $all->modelKeys());
         $types = $workspace->issueTypes()->orderByDesc('level')->orderBy('id')->with('fields')->get();
-        $own = $all->where('catalog', false)->whereNull('archived_at')->count();
-        // 11-D2: the cap is a product rule everywhere; the plan can only lower it.
-        $cap = min((int) config('pm.custom_fields_cap'), $this->entitlements->get($workspace, Entitlement::CustomFieldsOwnMax) ?? PHP_INT_MAX);
 
         return Inertia::render('Workspaces/Settings/Fields', [
             'fields' => $all->map(fn (CustomField $f) => [
@@ -43,10 +38,9 @@ class CustomFieldController extends Controller
                 // FieldPolicy::editable: the update rule for every field in a fixed number of queries.
                 'can_edit' => $editable[$f->id],
             ])->values(),
-            'limits' => [
-                'own' => $own, 'cap' => $cap, 'catalog_only' => $this->entitlements->get($workspace, Entitlement::CustomFieldsMode) === 'catalog_only',
-                'enabled' => $this->fields->enabledCatalogCount($workspace), 'enabled_max' => $this->entitlements->get($workspace, Entitlement::CustomFieldsEnabledMax),
-            ],
+            'limits' => $this->fields->limits($workspace),
+            // A suspended or archived workspace can be read, not changed.
+            'read_only' => ! $this->current->get()->isWritable(),
         ]);
     }
 

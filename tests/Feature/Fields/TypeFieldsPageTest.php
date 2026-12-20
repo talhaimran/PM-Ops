@@ -39,7 +39,12 @@ test('the page carries each type\'s fields (defaults as names), its template and
         })
         ->where('library', fn ($lib) => count($lib) === 18 && collect($lib)->firstWhere('key', 'severity')['group'] === 'Bugs'
             && collect($lib)->firstWhere('key', 'severity')['options'] === ['S1', 'S2', 'S3', 'S4'])
-        ->where('presets', ['spike' => false, 'incident' => false]));
+        ->where('presets', [
+            ['key' => 'spike', 'name' => 'Spike', 'icon' => 'FlaskConical', 'added' => false],
+            ['key' => 'incident', 'name' => 'Incident', 'icon' => 'Siren', 'added' => false],
+        ])
+        ->where('library', fn ($lib) => collect($lib)->firstWhere('key', 'severity')['fits_on_card'] === true && collect($lib)->firstWhere('key', 'root_cause')['fits_on_card'] === false
+            && collect($lib)->firstWhere('key', 'customer')['takes_default'] === true));
 });
 
 test('Owners and Admins save a type\'s fields in order with required, default and on card; the audit row lists them', function () {
@@ -102,7 +107,7 @@ test('presets: Spike and Incident are added with their fields; a second Spike is
         ->and($incident->only(['level', 'icon', 'color']))->toBe(['level' => 0, 'icon' => 'Siren', 'color' => 'bad'])->and($keys($incident))->toBe(['severity', 'environment', 'customer_impact']);
 
     $this->actingAs($this->owner)->post(w('/settings/issue-types/presets'), ['preset' => 'spike'])->assertSessionHasErrors();
-    $this->actingAs($this->owner)->post(w('/settings/issue-types/presets'), ['preset' => 'epic'])->assertSessionHasErrors('preset');
+    $this->actingAs($this->owner)->post(w('/settings/issue-types/presets'), ['preset' => 'epic'])->assertSessionHasErrors(['preset' => 'Presets: spike, incident.']);
 });
 
 test('presets on Free leave a catalog field off when the plan has no room, and say which', function () {
@@ -127,7 +132,7 @@ test('every page carries each type\'s template and live fields as definitions (n
 
     $this->actingAs($this->owner)->get(w("/issues/{$issue->key}"))->assertOk()->assertInertia(fn (Assert $p) => $p
         ->where('field_defs.Bug.template', IssueTypeService::BUG_TEMPLATE)
-        ->where('field_defs.Bug.fields', fn ($f) => array_column($f->toArray(), 'key') === ['severity', 'browser_device']
+        ->where('field_defs.Bug.fields', fn ($f) => array_column($f->toArray(), 'key') === ['severity', 'browser_device'] && $f[0]['fits_on_card'] === true && $f[1]['takes_default'] === true
             && $f[0]['required'] === true && $f[0]['default'] === 'S2' && $f[0]['on_card'] === true && $f[0]['options'] === ['S1', 'S2', 'S3', 'S4']
             && $f[1]['default'] === ['Safari'])
         ->where('field_defs.Task.fields', [])

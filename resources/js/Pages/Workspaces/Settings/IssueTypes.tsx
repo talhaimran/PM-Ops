@@ -11,7 +11,7 @@ import WarningConfirm from '@/Components/WarningConfirm';
 import WorkspaceSettingsHeader from '@/Components/WorkspaceSettingsHeader';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, router } from '@inertiajs/react';
-import { Ellipsis, FlaskConical, Plus, Siren, SquareCheck } from 'lucide-react';
+import { Ellipsis, Plus, SquareCheck } from 'lucide-react';
 import type { FieldDef } from '@/types';
 import { FormEvent, useState } from 'react';
 
@@ -40,7 +40,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const firstError = (e: Record<string, string>) => ['name', 'type', 'icon', 'color', 'level', 'preset'].map((k) => e[k]).find(Boolean);
 
 /** Spec 7.6, 9-R5: the workspace's issue types. Name, icon and colour change freely; a level changes or a type goes only while no issue uses it. */
-export default function IssueTypes({ types, icons, colors, library, presets }: { types: TypeRow[]; icons: string[]; colors: string[]; library: LibraryField[]; presets: Record<'spike' | 'incident', boolean> }) {
+export default function IssueTypes({ types, icons, colors, library, presets }: { types: TypeRow[]; icons: string[]; colors: string[]; library: LibraryField[]; presets: { key: string; name: string; icon: string; added: boolean }[] }) {
     // 11-R9: the type whose fields tab is open.
     const [fieldsOf, setFieldsOf] = useState<number | null>(null);
     const [dialog, setDialog] = useState<Dialog>(null);
@@ -93,14 +93,15 @@ export default function IssueTypes({ types, icons, colors, library, presets }: {
                         </div>
                         <div className="flex flex-wrap gap-2">
                             {/* 11-R4: ready-made types with their catalog fields; gone once added. */}
-                            {([['spike', 'Add Spike', FlaskConical], ['incident', 'Add Incident', Siren]] as const).map(([preset, label, Icon]) =>
-                                presets[preset] ? null : (
-                                    <SecondaryButton key={preset} disabled={processing} onClick={() => send('post', route('issue-types.presets'), { preset })}>
+                            {presets.filter((p) => !p.added).map((p) => {
+                                const Icon = typeIcons[p.icon] ?? SquareCheck;
+                                return (
+                                    <SecondaryButton key={p.key} disabled={processing} onClick={() => send('post', route('issue-types.presets'), { preset: p.key })}>
                                         <Icon className="h-4 w-4" aria-hidden="true" />
-                                        {label}
+                                        Add {p.name}
                                     </SecondaryButton>
-                                ),
-                            )}
+                                );
+                            })}
                             <PrimaryButton onClick={() => open({ kind: 'form', type: null })}>
                                 <Plus className="me-1 h-4 w-4" aria-hidden="true" />
                                 Add type

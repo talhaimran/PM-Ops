@@ -370,6 +370,7 @@ class FieldValueService
             'fields' => ($bindings[$t->id] ?? collect())->reject(fn ($b) => $b->field->archived_at)->map(fn ($b) => [
                 'key' => $b->field->key, 'name' => $b->field->name, 'type' => $b->field->type->value, 'help' => $b->field->help,
                 'options' => collect($b->field->options)->pluck('name')->all(), 'catalog' => $b->field->catalog,
+                'fits_on_card' => $b->field->type->fitsOnCard(), 'takes_default' => $b->field->type->takesDefault(),
                 'required' => $b->required, 'default' => $b->default === null ? null : $this->defaultOut($b->field, $b->default), 'on_card' => $b->on_card,
             ])->values()->all(),
         ]])->all();

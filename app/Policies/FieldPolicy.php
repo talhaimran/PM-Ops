@@ -20,25 +20,19 @@ use Illuminate\Support\Facades\Gate;
  */
 class FieldPolicy
 {
-    /** Workspace Owners and Admins, and any project Admin. */
+    /** Workspace Owners and Admins, and any project Admin, in a workspace that can be written. */
     public function create(User $user, Workspace $workspace): Response
     {
-        return $this->guard($user, $workspace) ?? match (true) {
-            $this->workspaceAdmin($user, $workspace), $this->adminProjects($user, $workspace)->containsStrict(null) => Response::allow(),
-            default => Response::deny('Only Owners, Admins and project Admins can add fields.'),
-        };
+        return $this->guard($user, $workspace) ?? $this->view($user, $workspace);
     }
 
     /** Reading the library (Settings → Fields): who may create one, with no writable-workspace check, so a read-only workspace stays readable. */
     public function view(User $user, Workspace $workspace): Response
     {
-        if ($user->viaToken()) {
-            return Response::deny('Only people can change fields and issue types. Do this in the web app.');
-        }
-
         return match (true) {
+            $user->viaToken() => Response::deny('Only people can change fields and issue types. Do this in the web app.'),
             $this->workspaceAdmin($user, $workspace), $this->adminProjects($user, $workspace)->containsStrict(null) => Response::allow(),
-            default => Response::deny('Only Owners, Admins and project Admins can see fields settings.'),
+            default => Response::deny('Only Owners, Admins and project Admins can add fields.'),
         };
     }
 

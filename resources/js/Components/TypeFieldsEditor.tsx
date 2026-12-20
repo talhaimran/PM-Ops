@@ -21,6 +21,8 @@ export interface LibraryField {
     catalog: boolean;
     group: string | null;
     options: string[];
+    fits_on_card: boolean;
+    takes_default: boolean;
 }
 export interface TypeWithFields {
     id: number;
@@ -29,10 +31,9 @@ export interface TypeWithFields {
     description_template: string | null;
 }
 
-const CARD_KINDS: FieldKind[] = ['select', 'multi_select', 'user', 'date', 'number', 'checkbox'];
-const DEFAULT_KINDS: FieldKind[] = ['select', 'multi_select', 'checkbox', 'number', 'short_text'];
+// Mirrors the `> 3` check in IssueTypeService::setFields; which kinds fit a card or take a default come from the server (fits_on_card, takes_default).
 const MAX_CARD = 3;
-const asDef = (f: LibraryField): FieldDef => ({ key: f.key, name: f.name, type: f.type, help: null, options: f.options, catalog: f.catalog, required: false, default: null, on_card: false });
+const asDef = (f: LibraryField): FieldDef => ({ key: f.key, name: f.name, type: f.type, help: null, options: f.options, catalog: f.catalog, required: false, default: null, on_card: false, fits_on_card: f.fits_on_card, takes_default: f.takes_default });
 
 /** The fields tab of one issue type (spec 7.6, 11-R9, 11-R19): order, required on create, defaults, up to 3 on cards, and the description template. */
 export default function TypeFieldsEditor({ type, library, onClose }: { type: TypeWithFields | null; library: LibraryField[]; onClose: () => void }) {
@@ -169,7 +170,7 @@ function Editor({ type, library, onClose }: { type: TypeWithFields; library: Lib
 
 function Row({ row, index, last, cardFull, errors, set, move, remove }: { row: FieldDef; index: number; last: boolean; cardFull: boolean; errors: Record<string, string>; set: (key: string, patch: Partial<FieldDef>) => void; move: (i: number, by: number) => void; remove: () => void }) {
     const { attributes, listeners, setNodeRef, transform, transition } = useSortable({ id: row.key });
-    const cardOk = CARD_KINDS.includes(row.type) && (row.on_card || !cardFull);
+    const cardOk = row.fits_on_card && (row.on_card || !cardFull);
     const err = (k: string) => errors[`fields.${index}.${k}`];
     const icon = 'flex h-8 w-8 items-center justify-center rounded-ctl text-muted enabled:hover:bg-card-2 disabled:opacity-40';
 
@@ -184,7 +185,7 @@ function Row({ row, index, last, cardFull, errors, set, move, remove }: { row: F
                     <input type="checkbox" className="h-4 w-4 rounded-xs border-line-2 bg-card text-primary focus:ring-0 focus:ring-offset-0" checked={row.required} onChange={(e) => set(row.key, { required: e.target.checked })} />
                     Required
                 </label>
-                <label className={`flex items-center gap-2 text-sm ${cardOk ? 'text-text' : 'text-muted'}`} title={CARD_KINDS.includes(row.type) ? undefined : 'Text and link fields stay off cards'}>
+                <label className={`flex items-center gap-2 text-sm ${cardOk ? 'text-text' : 'text-muted'}`} title={row.fits_on_card ? undefined : 'Text and link fields stay off cards'}>
                     <input type="checkbox" className="h-4 w-4 rounded-xs border-line-2 bg-card text-primary focus:ring-0 focus:ring-offset-0" checked={row.on_card} disabled={!cardOk} onChange={(e) => set(row.key, { on_card: e.target.checked })} />
                     On card
                 </label>
@@ -198,7 +199,7 @@ function Row({ row, index, last, cardFull, errors, set, move, remove }: { row: F
                     <X className="h-4 w-4" aria-hidden="true" />
                 </button>
             </div>
-            {DEFAULT_KINDS.includes(row.type) && (
+            {row.takes_default && (
                 <div className="ps-10">
                     <label htmlFor={`default-${row.key}`} className="text-sm text-muted">
                         Default

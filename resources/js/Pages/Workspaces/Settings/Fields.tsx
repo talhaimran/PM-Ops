@@ -38,6 +38,7 @@ interface Limits {
 type Option = { id?: number; name: string };
 type Dialog = { kind: 'form'; field: FieldRow | null } | { kind: 'delete'; field: FieldRow } | { kind: 'similar'; message: string; back: Dialog; run: () => void } | null;
 
+// Mirrors App\Enums\FieldType (the kinds, in the order the form offers them).
 const kinds: [FieldKind, string][] = [
     ['short_text', 'Short text'],
     ['long_text', 'Long text (Markdown)'],
@@ -58,7 +59,7 @@ const usageText = ({ issues, projects, hidden }: FieldRow['usage']) =>
     issues === 0 && !hidden ? 'Not used yet' : issues === 0 ? "Used in projects you can't see" : `Used by ${plural(issues, 'issue')} in ${plural(projects, 'project')}${hidden ? ", and others in projects you can't see" : ''}`;
 
 /** Spec 7.6, 11-R5: the workspace's field library. Types bundle these on Settings → Issue types. */
-export default function Fields({ fields, limits }: { fields: FieldRow[]; limits: Limits }) {
+export default function Fields({ fields, limits, read_only }: { fields: FieldRow[]; limits: Limits; read_only: boolean }) {
     const [dialog, setDialog] = useState<Dialog>(null);
     const [form, setForm] = useState({ name: '', type: 'short_text' as FieldKind, help: '', options: [] as Option[] });
     const [processing, setProcessing] = useState(false);
@@ -154,8 +155,8 @@ export default function Fields({ fields, limits }: { fields: FieldRow[]; limits:
                     </Dropdown.Content>
                 </Dropdown>
             ) : (
-                <span className="text-sm text-muted" title="Ask a workspace Admin to change it">
-                    Admins only
+                <span className="text-sm text-muted" title={read_only ? undefined : 'Ask a workspace Admin to change it'}>
+                    {read_only ? 'Read-only' : 'Admins only'}
                 </span>
             )}
         </li>
@@ -173,6 +174,7 @@ export default function Fields({ fields, limits }: { fields: FieldRow[]; limits:
                             <p className="mt-1 text-sm text-muted">
                                 Fields are shared by the whole workspace. A field shows on an issue only after an issue type includes it (Settings → Issue types). Archive hides a field and keeps its values.
                             </p>
+                            {read_only && <p className="mt-1 text-sm text-text">This workspace is read-only. Fields can be read, not changed.</p>}
                             <p className="mt-1 text-sm text-muted">
                                 {limits.catalog_only
                                     ? 'Your plan includes the predefined catalog only.'
@@ -180,10 +182,12 @@ export default function Fields({ fields, limits }: { fields: FieldRow[]; limits:
                                 {limits.enabled_max !== null && ` ${limits.enabled} of ${limits.enabled_max} catalog fields on.`}
                             </p>
                         </div>
-                        <PrimaryButton onClick={() => open({ kind: 'form', field: null })}>
-                            <Plus className="me-1 h-4 w-4" aria-hidden="true" />
-                            Add field
-                        </PrimaryButton>
+                        {!read_only && (
+                            <PrimaryButton onClick={() => open({ kind: 'form', field: null })}>
+                                <Plus className="me-1 h-4 w-4" aria-hidden="true" />
+                                Add field
+                            </PrimaryButton>
+                        )}
                     </div>
                     {!dialog && <InputError className="mt-3" message={error} />}
 

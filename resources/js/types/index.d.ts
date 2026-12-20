@@ -77,6 +77,9 @@ export interface FieldDef {
     required: boolean;
     default: unknown;
     on_card: boolean;
+    /** FieldType::fitsOnCard / takesDefault, from the server. */
+    fits_on_card: boolean;
+    takes_default: boolean;
     /** Settings → Issue types only: live issues of the type the viewer can see holding a value. */
     values?: number;
 }

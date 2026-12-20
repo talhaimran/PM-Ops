@@ -172,3 +172,18 @@ test('a project Admin gets the page and its tab right; the Member does not', fun
     $this->actingAs($this->pat)->get(w('/settings/fields'))->assertOk()->assertInertia(fn (Assert $p) => $p->where('workspace.can_manage_fields', true));
     $this->actingAs($this->sam)->get(w('/settings/usage'))->assertOk()->assertInertia(fn (Assert $p) => $p->where('workspace.can_manage_fields', false));
 });
+
+test('a suspended workspace shows the page read-only: read_only is sent and nothing is editable', function () {
+    $this->ws->forceFill(['suspended_at' => now()])->save();
+
+    $this->actingAs($this->owner)->get(w('/settings/fields'))->assertOk()->assertInertia(fn (Assert $p) => $p
+        ->where('read_only', true)->where('fields', fn ($f) => collect($f)->every(fn ($row) => $row['can_edit'] === false)));
+});
+
+test('the limits on the page are the service\'s (the rule create and restore enforce)', function () {
+    ($this->tier)();
+    $expected = $this->fields->limits($this->ws);
+
+    $this->actingAs($this->owner)->get(w('/settings/fields'))->assertInertia(fn (Assert $p) => $p->where('limits', $expected)->where('read_only', false));
+    expect($expected)->toBe(['own' => 1, 'cap' => 25, 'catalog_only' => false, 'enabled' => 3, 'enabled_max' => null]);
+});

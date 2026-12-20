@@ -6,7 +6,7 @@ import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
-import { defaultsFor, isEmpty, numberProblem, templateFor } from '@/customFields';
+import { defaultsFor, isEmpty, keepValues, numberProblem, templateFor } from '@/customFields';
 import { defaultType } from '@/issueTypes';
 import { IssueOptions, PageProps } from '@/types';
 import { useForm, usePage } from '@inertiajs/react';
@@ -58,7 +58,7 @@ export default function IssueFormModal({
     const defs = field_defs[form.data.type]?.fields ?? [];
     const pickType = (name: string) => {
         form.setData((d) => ({ ...d, type: name, description: templateFor(d.description, templates, field_defs[name]?.template ?? null) }));
-        setCustomFields(defaultsFor(field_defs[name]?.fields ?? []));
+        setCustomFields((typed) => keepValues(typed, field_defs[name]?.fields ?? []));
         setFieldError(null);
     };
 

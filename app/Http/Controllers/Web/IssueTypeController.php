@@ -3,14 +3,15 @@
 namespace App\Http\Controllers\Web;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Fields\PresetRequest;
 use App\Http\Requests\Fields\TypeFieldsRequest;
+use App\Http\Requests\Fields\TypeTemplateRequest;
 use App\Http\Requests\IssueTypes\SaveIssueTypeRequest;
 use App\Services\CurrentWorkspace;
 use App\Services\FieldValueService;
 use App\Services\IssueTypeService;
 use App\Support\FieldCatalog;
 use Illuminate\Http\RedirectResponse;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -25,12 +26,13 @@ class IssueTypeController extends Controller
         $workspace = $this->current->get();
         Gate::authorize('manageIssueTypes', $workspace);
         $used = $this->types->usage($workspace);
+        $types = $workspace->issueTypes()->orderByDesc('level')->orderBy('id')->get();
         $defs = $this->values->definitions($workspace);
         $counts = $this->values->valueCounts($workspace, auth()->user());
         $ids = $workspace->customFields()->pluck('id', 'key');
 
         return Inertia::render('Workspaces/Settings/IssueTypes', [
-            'types' => $workspace->issueTypes()->orderByDesc('level')->orderBy('id')->get()->map(fn ($t) => [
+            'types' => $types->map(fn ($t) => [
                 'id' => $t->id, 'name' => $t->name, 'key' => $t->key, 'level' => $t->level, 'icon' => $t->icon, 'color' => $t->color, 'issues_count' => $used[$t->id] ?? 0,
                 // 11-R9, 11-R19: its live fields in order (defaults as names) and its description template.
                 // `values`: live issues of this type holding one, for the remove confirm (11-R9).
@@ -39,9 +41,13 @@ class IssueTypeController extends Controller
             // 11-R3: what a type can add, live fields only; the catalog by group.
             'library' => $workspace->customFields()->live()->orderBy('name')->get()->map(fn ($f) => [
                 'key' => $f->key, 'name' => $f->name, 'type' => $f->type->value, 'catalog' => $f->catalog,
+                'fits_on_card' => $f->type->fitsOnCard(), 'takes_default' => $f->type->takesDefault(),
                 'group' => $f->catalog ? FieldCatalog::group($f->key) : null, 'options' => collect($f->options)->pluck('name')->all(),
             ])->values(),
-            'presets' => collect(IssueTypeService::PRESETS)->map(fn ($p) => $workspace->issueTypes()->where('name', $p['name'])->exists())->all(),
+            // 11-R4: one entry per preset; `added` when a type of that name exists (any case).
+            'presets' => collect(IssueTypeService::PRESETS)->map(fn ($p, $key) => [
+                'key' => $key, 'name' => $p['name'], 'icon' => $p['icon'], 'added' => $types->contains(fn ($t) => mb_strtolower($t->name) === mb_strtolower($p['name'])),
+            ])->values(),
             'icons' => IssueTypeService::ICONS,
             'colors' => IssueTypeService::COLORS,
         ]);
@@ -85,21 +91,21 @@ class IssueTypeController extends Controller
     }
 
     /** 11-R19: the description template; blank clears it. */
-    public function template(Request $request, int $type): RedirectResponse
+    public function template(TypeTemplateRequest $request, int $type): RedirectResponse
     {
         $workspace = $this->current->get();
         Gate::authorize('manageIssueTypes', $workspace);
-        $this->types->setTemplate($this->types->find($workspace, $type), $request->user(), $request->validate(['description_template' => ['nullable', 'string']])['description_template'] ?? null);
+        $this->types->setTemplate($this->types->find($workspace, $type), $request->user(), $request->validated()['description_template'] ?? null);
 
         return back();
     }
 
     /** 11-R4: "Add Spike" / "Add Incident". */
-    public function preset(Request $request): RedirectResponse
+    public function preset(PresetRequest $request): RedirectResponse
     {
         $workspace = $this->current->get();
         Gate::authorize('manageIssueTypes', $workspace);
-        $added = $this->types->addPreset($workspace, $request->user(), (string) $request->validate(['preset' => ['required', 'string', 'max:20']])['preset']);
+        $added = $this->types->addPreset($workspace, $request->user(), $request->validated()['preset']);
 
         return back()->with($added['left_off'] ? ['warning' => "{$added['type']->name} added. Left off: ".implode(', ', $added['left_off']).'.'] : []);
     }

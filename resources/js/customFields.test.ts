@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { defaultsFor, displayValue, NUMBER_RULE, numberProblem, removalText, splitByValue, templateFor } from './customFields.ts';
+import { defaultsFor, displayValue, NUMBER_RULE, numberProblem, removalText, sameValue, splitByValue, keepValues, templateFor } from './customFields.ts';
 import type { FieldDef } from '@/types';
 
-const def = (over: Partial<FieldDef>): FieldDef => ({ key: 'k', name: 'Score', type: 'number', help: null, options: [], catalog: false, required: false, default: null, on_card: false, ...over });
+const def = (over: Partial<FieldDef>): FieldDef => ({ key: 'k', name: 'Score', type: 'number', help: null, options: [], catalog: false, required: false, default: null, on_card: false, fits_on_card: false, takes_default: false, ...over });
 
 test('numberProblem follows the server rule: 15 digits, 4 after the point, zeros at the ends do not count', () => {
     assert.equal(numberProblem('Score', ''), null);
@@ -50,4 +50,26 @@ test('removalText counts what the type keeps (11-R9) and reads right for one, ma
     assert.equal(removalText('Bug', 'Severity', 34), '34 Bug issues have a Severity; it is kept and comes back if you add the field again.');
     assert.equal(removalText('Bug', 'Severity', 1), '1 Bug issue has a Severity; it is kept and comes back if you add the field again.');
     assert.equal(removalText('Bug', 'Severity', 0), 'No Bug issue you can see has a Severity yet.');
+});
+
+test('sameValue: a blur saves only when the value differs from what the page holds', () => {
+    assert.equal(sameValue('sam@x.test', { name: 'Sam', email: 'sam@x.test' }), true);
+    assert.equal(sameValue('al@x.test', { name: 'Sam', email: 'sam@x.test' }), false);
+    assert.equal(sameValue(['A', 'B'], ['A', 'B']), true);
+    assert.equal(sameValue(['B', 'A'], ['A', 'B']), false);
+    assert.equal(sameValue('8', 8), true);
+    assert.equal(sameValue('9', 8), false);
+    assert.equal(sameValue(null, undefined), true);
+    assert.equal(sameValue('', null), true);
+    assert.equal(sameValue(null, true), false);
+    assert.equal(sameValue(true, true), true);
+    assert.equal(sameValue('x', null), false);
+});
+
+test('keepValues carries typed values over to a type that has the same fields and takes the new defaults for the rest', () => {
+    const sev = def({ key: 'severity', default: 'S2' });
+    const env = def({ key: 'environment', default: 'Production' });
+    assert.deepEqual(keepValues({ severity: 'S1', root: 'x' }, [sev, env]), { severity: 'S1', environment: 'Production' });
+    assert.deepEqual(keepValues({ severity: null }, [sev]), { severity: 'S2' });
+    assert.deepEqual(keepValues({}, []), {});
 });

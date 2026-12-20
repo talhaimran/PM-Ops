@@ -2,7 +2,7 @@ import CustomFieldInput from '@/Components/CustomFieldInput';
 import InputError from '@/Components/InputError';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
-import { displayValue, isEmpty, splitByValue } from '@/customFields';
+import { displayValue, sameValue, splitByValue } from '@/customFields';
 import type { FieldDef, Issue } from '@/types';
 import { Fragment, ReactNode, useState } from 'react';
 
@@ -73,15 +73,16 @@ export default function CustomFields({
                 error,
             );
         }
-        // Read-only people see the value as text; editors get the input (a checkbox carries its own label).
+        // Read-only people see the value as text; editors get the input. A refusal shows under the field for every kind, and the
+        // input remounts on it, so the rejected text doesn't stay as if it were saved.
         return row(
             def.name,
             canEdit ? (
-                <CustomFieldInput key={`${settled}-${JSON.stringify(value ?? null)}`} def={def} value={value} members={members} id={`cf-${def.key}`} onCommit={(v) => !sameValue(v, value) && send(def.key, v)} error={error} />
+                <CustomFieldInput key={`${settled}-${JSON.stringify(value ?? null)}-${error ?? ''}`} def={def} value={value} members={members} id={`cf-${def.key}`} onCommit={(v) => !sameValue(v, value) && send(def.key, v)} />
             ) : (
                 <span className="block pt-2 text-text">{displayValue(def, value) || <span className="text-muted">None</span>}</span>
             ),
-            canEdit ? undefined : error,
+            error,
         );
     };
 
@@ -102,10 +103,3 @@ export default function CustomFields({
         </>
     );
 }
-
-/** A value as the page holds it (a person as {name, email}) against what the input sent (an email). */
-const sameValue = (sent: unknown, held: unknown) => {
-    const was = typeof held === 'object' && held !== null && !Array.isArray(held) ? (held as { email?: string }).email : held;
-    const norm = (v: unknown) => (Array.isArray(v) ? JSON.stringify(v) : String(v));
-    return isEmpty(sent) ? isEmpty(was) : !isEmpty(was) && norm(sent) === norm(was);
-};

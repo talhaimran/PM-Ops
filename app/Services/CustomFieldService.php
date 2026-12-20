@@ -318,16 +318,33 @@ class CustomFieldService
         });
     }
 
+    /**
+     * 11-R6, 11-D2: what the Fields page shows and ensureRoomForOwn enforces: the cap is a product rule in every edition,
+     * the plan can only lower it.
+     *
+     * @return array{own: int, cap: int, catalog_only: bool, enabled: int, enabled_max: ?int}
+     */
+    public function limits(Workspace $workspace): array
+    {
+        $max = $this->entitlements->get($workspace, Entitlement::CustomFieldsOwnMax);
+
+        return [
+            'own' => $workspace->customFields()->where('catalog', false)->live()->count(),
+            'cap' => min((int) config('pm.custom_fields_cap'), $max ?? PHP_INT_MAX),
+            'catalog_only' => $this->entitlements->get($workspace, Entitlement::CustomFieldsMode) === 'catalog_only',
+            'enabled' => $this->enabledCatalogCount($workspace),
+            'enabled_max' => $this->entitlements->get($workspace, Entitlement::CustomFieldsEnabledMax),
+        ];
+    }
+
     /** 11-R6: own fields need custom_fields_mode full and a free slot under min(cap, custom_fields_own_max). */
     private function ensureRoomForOwn(Workspace $workspace): void
     {
-        $own = $workspace->customFields()->where('catalog', false)->live()->count();
-        if ($this->entitlements->get($workspace, Entitlement::CustomFieldsMode) === 'catalog_only') {
+        ['own' => $own, 'cap' => $cap, 'catalog_only' => $catalogOnly] = $this->limits($workspace);
+        if ($catalogOnly) {
             throw new PlanLimitReached(Entitlement::CustomFieldsMode, 0, $own);
         }
-        $cap = (int) config('pm.custom_fields_cap');
-        $max = $this->entitlements->get($workspace, Entitlement::CustomFieldsOwnMax);
-        if ($max !== null && $max < $cap) {
+        if ($cap < (int) config('pm.custom_fields_cap')) {
             $this->entitlements->ensureCount($workspace, Entitlement::CustomFieldsOwnMax, $own);
         } elseif ($own >= $cap) {
             throw ValidationException::withMessages(['field' => "You have {$own} custom fields, the most a workspace can have. Archive one you no longer use, or enable a catalog field."]);
