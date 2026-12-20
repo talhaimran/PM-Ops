@@ -45,15 +45,17 @@ test('11-R2: keys are readable, collide to _2 with any field (catalog and archiv
     expect($renamed->key)->toBe('root_cause_2')->and($renamed->name)->toBe('Cause of failure');
 });
 
-test('11-R2: resolve takes the key or the name in any case, prefers a name equal to another field\'s key, and lists this workspace\'s fields only', function () {
+test('11-R2: resolve takes the key or the name in any case, the exact key before a name equal to it, and lists this workspace\'s fields only', function () {
     $tier = ($this->tier)();
-    // A field named like the catalog QA owner's key: its own key collides (qa_owner_2), and "qa_owner" by name resolves to it.
+    // A field named like the catalog QA owner's key: its own key collides (qa_owner_2). The exact key "qa_owner" stays the
+    // catalog field (keys are fixed); another case of it is a name match, so it resolves to the new field.
     $named = $this->fields->create($this->ws, $this->owner, ['name' => 'qa_owner', 'type' => 'short_text', 'confirm' => true]);
 
     expect($named->key)->toBe('qa_owner_2')
         ->and($this->fields->resolve($this->ws, 'CUSTOMER TIER')->id)->toBe($tier->id)
         ->and($this->fields->resolve($this->ws, 'customer_tier')->id)->toBe($tier->id)
-        ->and($this->fields->resolve($this->ws, 'qa_owner')->id)->toBe($named->id)
+        ->and($this->fields->resolve($this->ws, 'qa_owner')->key)->toBe('qa_owner')
+        ->and($this->fields->resolve($this->ws, 'QA_OWNER')->id)->toBe($named->id)
         ->and($this->fields->resolve($this->ws, 'QA owner')->key)->toBe('qa_owner');
 
     $eve = User::factory()->create();

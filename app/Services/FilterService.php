@@ -423,11 +423,12 @@ class FilterService
     private function customFields(array $input, array &$errors): array
     {
         $fields = CustomField::where('workspace_id', app(CurrentWorkspace::class)->id() ?? 0)->get();
+        // Key first (keys are fixed, 11-R2), then name, then key in any case: CustomFieldService's one order.
+        $found = app(CustomFieldService::class)->resolveMany($fields, array_map('strval', array_keys($input)));
         $out = [];
-        foreach ($input as $ref => $value) {
-            $ref = trim((string) $ref);
-            $lower = mb_strtolower($ref);
-            $field = $fields->first(fn (CustomField $f) => mb_strtolower($f->name) === $lower) ?? $fields->firstWhere('key', $lower);
+        foreach (array_values($input) as $i => $value) {
+            $ref = trim((string) array_keys($input)[$i]);
+            $field = $found[$i];
             if ($value === null || $value === '' || $value === []) {
                 continue;
             }

@@ -28,7 +28,7 @@ class IssueExportController extends Controller
 
         return response()->streamDownload(function () use ($query, $cap, $fields) {
             $out = fopen('php://output', 'w');
-            fputcsv($out, ['Key', 'Title', 'Type', 'Status', 'Priority', 'Assignee', 'Team', 'Estimate', 'Unit', 'Story points', 'Hours', 'Due', 'Created', 'Updated', ...$fields->pluck('name')], escape: '');
+            fputcsv($out, ['Key', 'Title', 'Type', 'Status', 'Priority', 'Assignee', 'Team', 'Estimate', 'Unit', 'Story points', 'Hours', 'Due', 'Created', 'Updated', ...$fields->pluck('name')->map(Csv::cell(...))], escape: '');
             for ($page = 0, $sent = 0; $sent < $cap; $page++) {
                 $issues = (clone $query)->with(['project', 'status', 'assignee', 'group'])->offset($page * self::CHUNK)->limit(min(self::CHUNK, $cap - $sent))->get();
                 $fields->isNotEmpty() && $this->fieldValues->loadFor($issues);

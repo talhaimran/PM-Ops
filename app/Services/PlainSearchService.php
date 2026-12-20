@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\AiRequest;
+use App\Models\CustomField;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Ai\AiClient;
@@ -162,9 +163,12 @@ class PlainSearchService
             return [];
         }
         $out = [];
-        foreach ($value as $ref => $v) {
-            $lower = mb_strtolower(trim((string) $ref));
-            $def = collect($defs)->first(fn ($d) => mb_strtolower($d['name']) === $lower || $d['key'] === $lower);
+        // The fields the options list, matched in CustomFieldService's one order (key, then name, then key in any case).
+        $models = CustomField::where('workspace_id', app(CurrentWorkspace::class)->id() ?? 0)->whereIn('key', array_column($defs, 'key'))->get();
+        $found = app(CustomFieldService::class)->resolveMany($models, array_map('strval', array_keys($value)));
+        foreach (array_keys($value) as $i => $ref) {
+            $v = $value[$ref];
+            $def = ($key = $found[$i]?->key) ? collect($defs)->firstWhere('key', $key) : null;
             if ($def && in_array($def['type'], ['select', 'multi_select', 'user'], true)) {
                 $v = collect(is_array($v) && array_is_list($v) ? $v : [$v])->map(function ($one) use ($def, $people, &$dropped) {
                     $one = is_string($one) ? trim($one) : null;

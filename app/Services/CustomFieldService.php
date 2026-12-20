@@ -153,14 +153,15 @@ class CustomFieldService
     }
 
     /**
-     * A field of $workspace by name or key, any case; a name wins over another field's equal key. In a transaction the
-     * row is share-locked until commit, so an archive, option change or delete of it waits for the write that read it.
+     * A field of $workspace by key or name, in resolveMany()'s order. In a transaction the candidate rows are share-locked
+     * until commit, so an archive, option change or delete of the field waits for the write that read it.
      */
     public function resolve(Workspace $workspace, string $ref, string $field = 'custom_fields'): CustomField
     {
         $ref = trim($ref);
-        $found = $this->inLockOrder($workspace->id)->reorder()->where(fn ($q) => $q->where('name', $ref)->orWhere('key', $ref))->orderByRaw('name = ? desc', [$ref])
-            ->when(DB::transactionLevel() > 0, fn ($q) => $q->sharedLock())->first();
+        $candidates = $this->inLockOrder($workspace->id)->where(fn ($q) => $q->where('name', $ref)->orWhere('key', $ref))
+            ->when(DB::transactionLevel() > 0, fn ($q) => $q->sharedLock())->get();
+        $found = $this->resolveMany($candidates, [$ref])[0];
 
         return $found ?? throw ValidationException::withMessages([
             $field => "Unknown field \"{$ref}\". Fields in this workspace: ".$workspace->customFields()->live()->orderBy('id')->pluck('name')->implode(', ').'.',
@@ -272,9 +273,10 @@ class CustomFieldService
     }
 
     /**
-     * Which of $fields each of $refs names (name or key, compared as resolve() does: by the connection's collation, the
-     * columns' own, so case and accents match the same way; a name wins over another field's equal key), in one query
-     * over the given rows only: it reads no table, so it takes no lock and sees exactly the rows the caller locked.
+     * Which of $fields each of $refs names, the one order every field lookup uses (issue input, filters, plain-English
+     * search, resolve()): the exact key (binary: keys are fixed, 11-R2, so saved filters and agents keep their field after
+     * a rename), else a name in any case, else a key in any case (by the connection's collation, the columns' own). One
+     * query over the given rows only: it reads no table, so it takes no lock and sees exactly the rows the caller locked.
      *
      * @param  Collection<int, CustomField>  $fields
      * @param  list<string>  $refs
@@ -290,12 +292,12 @@ class CustomFieldService
         $rows = fn (int $n, string $cols) => implode(' union all ', array_fill(0, $n, "select {$cols}"));
         $matches = DB::select(
             'select r.i, f.id from ('.$rows(count($refs), '? as ref, ? as i').') r join ('.$rows($fields->count(), '? as id, ? as name, ? as k').') f'
-            .' on f.name = r.ref or f.k = r.ref order by r.i, f.name = r.ref',
+            .' on f.name = r.ref or f.k = r.ref order by r.i, case when cast(f.k as binary) = cast(r.ref as binary) then 3 when f.name = r.ref then 2 else 1 end',
             [...collect($refs)->flatMap(fn ($r, $i) => [$r, $i]), ...$fields->flatMap(fn ($f) => [$f->id, $f->name, $f->key])],
         );
         $byId = $fields->keyBy('id');
         foreach ($matches as $m) {
-            $found[(int) $m->i] = $byId[(int) $m->id]; // name matches sort last, so they win
+            $found[(int) $m->i] = $byId[(int) $m->id]; // the best match sorts last, so it wins
         }
 
         return $found;
