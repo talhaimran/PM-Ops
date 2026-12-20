@@ -30,7 +30,7 @@ function valueLocker()
 
 /**
  * A real process: 'save' (IssueService::update), 'field' (a CustomFieldService method), 'bind' (IssueTypeService::setFields), 'bulk' (IssueService::updateMany), 'create' (IssueService::create),
- * 'archive' (ProjectService::archive), 'suspend' (WorkspaceService::changeState) or 'run' (AgentRunService::start),
+ * 'archive' (ProjectService::archive), 'approve' (ApprovalService::approve), 'suspend' (WorkspaceService::changeState) or 'run' (AgentRunService::start),
  * as $user (with token $token: their agent). Prints saved, refused: <message> or db: <error>.
  */
 function valueProcess(int $workspace, int $user, string $op, array $arg, ?int $token = null): InvokedProcess
@@ -52,6 +52,7 @@ function valueProcess(int $workspace, int $user, string $op, array $arg, ?int $t
                 'create' => app(App\Services\IssueService::class)->create(App\Models\Project::findOrFail($arg['project']), $user, $arg['data']),
                 'suspend' => app(App\Services\WorkspaceService::class)->changeState($ws, 'workspace.suspended', $user),
                 'archive' => app(App\Services\ProjectService::class)->archive(App\Models\Project::findOrFail($arg['project']), $user),
+                'approve' => app(App\Services\ApprovalService::class)->approve(App\Models\ApprovalRequest::findOrFail($arg['approval']), $user),
                 'run' => app(App\Services\AgentRunService::class)->start($user, App\Models\Agent::findOrFail($arg['agent']), App\Models\Issue::findOrFail($arg['issue']), null, 'Triage it'),
             };
             echo 'saved';
@@ -294,4 +295,26 @@ test('PR 105 rescan: a create racing a workspace suspension is refused once the 
 
     expect(outputs([$create]))->toBe(['refused: '.EnsureWorkspaceWritable::MESSAGES['suspended']])
         ->and(Issue::where('title', 'Late')->exists())->toBeFalse();
+});
+
+test('PR 105 rescan review: approving an agent\'s Done request racing a run start on the same issue doesn\'t deadlock', function () {
+    aiReady($this->ws);
+    [$agent] = makeAgent($this->ann);
+    $asAgent = User::findOrFail($this->ann->id)->withAccessToken($agent->token()->sole());
+    $approval = app(IssueService::class)->update($this->bug, $asAgent, ['status' => 'Done'])->heldApproval;
+    $locker = valueLocker();
+    $locker->beginTransaction();
+    $locker->table('workspaces')->where('id', $this->ws->id)->lockForUpdate()->first();
+    // The run start queues first on the workspace row; once it has it, its agent_runs insert share-locks the issue.
+    $run = valueProcess($this->ws->id, $this->ann->id, 'run', ['agent' => $agent->id, 'issue' => $this->bug->id]);
+    waitForWaiters(1, ['%`workspaces`%for update%']);
+    // The approve waits on the workspace row too: before the issue row, or (out of order) holding it, which deadlocks.
+    $approve = valueProcess($this->ws->id, $this->ann->id, 'approve', ['approval' => $approval->id]);
+    waitForWaiters(2, ['%`workspaces`%for update%', '%`workspaces`%share mode%']);
+    $locker->commit();
+
+    expect(outputs([$run, $approve]))->toBe(['saved', 'saved'])
+        ->and(DB::table('agent_runs')->where('issue_id', $this->bug->id)->count())->toBe(1)
+        ->and(Issue::find($this->bug->id)->status->name)->toBe('Done')
+        ->and(DB::table('approval_requests')->where('id', $approval->id)->value('status'))->toBe('approved');
 });
