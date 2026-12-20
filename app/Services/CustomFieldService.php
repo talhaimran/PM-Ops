@@ -46,10 +46,7 @@ class CustomFieldService
             $this->ensureRoomForOwn($workspace);
             $all = $workspace->customFields()->get();
             $this->ensureNameFree($workspace, $data['name']);
-            if (empty($data['confirm']) && ($similar = $this->similar($all, $data['name']))) {
-                $where = array_filter([$similar->catalog ? FieldCatalog::group($similar->key).' catalog' : null, $similar->archived_at ? 'archived' : null]);
-                throw ValidationException::withMessages(['field_similar' => "{$similar->name} already exists".($where ? ' ('.implode(', ', $where).')' : '').". Add {$data['name']} anyway?"]);
-            }
+            empty($data['confirm']) && $this->warnIfSimilar($all, $data['name'], 'Add');
             $field = new CustomField(['name' => $data['name'], 'options' => $options, 'help' => $data['help'] ?? null]);
             $field->forceFill(['workspace_id' => $workspace->id, 'key' => $this->newKey($all, $data['name']), 'type' => $type, 'catalog' => false])->save();
             $this->audit->log('field.created', $field, ['key' => $field->key, 'type' => $type->value, 'options' => $options ? array_column($options, 'name') : null], $workspace, $actor);
@@ -64,11 +61,15 @@ class CustomFieldService
         if (array_key_exists('type', $data) && $data['type'] !== $field->type->value) {
             throw ValidationException::withMessages(['type' => "A field's type can't change. Make a new field instead."]);
         }
-        $data = $this->validated($data, ['name' => ['sometimes', 'required', 'string', 'max:40'], 'help' => ['sometimes', 'nullable', 'string', 'max:500']], ['name', 'options', 'help']);
+        $data = $this->validated($data, ['name' => ['sometimes', 'required', 'string', 'max:40'], 'help' => ['sometimes', 'nullable', 'string', 'max:500']], ['name', 'options', 'help', 'confirm']);
+        $confirmed = ! empty($data['confirm']);
+        unset($data['confirm']);
 
-        return $this->write($field, $actor, 'update', function (CustomField $fresh, Workspace $workspace) use ($actor, $data) {
+        return $this->write($field, $actor, 'update', function (CustomField $fresh, Workspace $workspace) use ($actor, $data, $confirmed) {
             if (isset($data['name']) && $data['name'] !== $fresh->name) {
                 $this->ensureNameFree($workspace, $data['name'], $fresh->id);
+                // 11-R2: a rename warns like a create does (the field itself doesn't count).
+                $confirmed || $this->warnIfSimilar($workspace->customFields()->whereKeyNot($fresh->id)->get(), $data['name'], 'Rename to');
             }
             if (array_key_exists('options', $data)) {
                 $data['options'] = $this->options($fresh->type, $data['options'], $fresh->options ?? [], max([0, ...array_column($fresh->allOptions(), 'id')]));
@@ -92,6 +93,14 @@ class CustomFieldService
 
             return $fresh;
         });
+    }
+
+    /** A field of $workspace by id (the settings routes); another workspace's id is a 404 like a missing one. */
+    public function find(Workspace $workspace, int $id): CustomField
+    {
+        return $workspace->customFields()->whereKey($id)->first() ?? throw ValidationException::withMessages([
+            'field' => "No field {$id} in this workspace. Fields: ".$workspace->customFields()->orderBy('name')->pluck('name')->implode(', ').'.',
+        ])->status(404);
     }
 
     /** 11-R7: hidden from forms and choices; values, type bindings and exports keep it. */
@@ -333,6 +342,15 @@ class CustomFieldService
         }
         if ($workspace->customFields()->where('name', $name)->when($except, fn ($q) => $q->whereKeyNot($except))->exists()) {
             throw ValidationException::withMessages(['name' => "A field named \"{$name}\" already exists. Pick another name."]);
+        }
+    }
+
+    /** 11-R2: refuses with `field_similar` ("Severity already exists (Bugs catalog). Add Severiti anyway?") until the caller confirms. */
+    private function warnIfSimilar(Collection $others, string $name, string $ask): void
+    {
+        if ($similar = $this->similar($others, $name)) {
+            $where = array_filter([$similar->catalog ? FieldCatalog::group($similar->key).' catalog' : null, $similar->archived_at ? 'archived' : null]);
+            throw ValidationException::withMessages(['field_similar' => "{$similar->name} already exists".($where ? ' ('.implode(', ', $where).')' : '').". {$ask} {$name} anyway?"]);
         }
     }
 
