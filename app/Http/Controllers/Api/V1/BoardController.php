@@ -22,7 +22,8 @@ class BoardController extends Controller
      * The project's board: columns in order with issue cards sorted by rank (epics and initiatives hidden).
      *
      * Filters: `assignee` (email or "unassigned"), `type`, `priority`, `label` (name), `q` (title text or key),
-     * `blocked` (true/false), `blocked_by` (an issue key). Cards carry `blocked`.
+     * `blocked` (true/false), `blocked_by` (an issue key), and the rest of the filter model (`custom_fields` too). Cards carry
+     * `blocked` and `card_fields`: up to 3 of the type's card fields that have a value, `[{key, name, type, value}]`.
      *
      * Each column has `wip_limit` (null: none) and `wip_count` (its board issues, unfiltered), `estimate_total` (in the
      * project's `estimate_unit`) and `issue_count` over its cards, and `cleared`: Done issues resolved before the latest
