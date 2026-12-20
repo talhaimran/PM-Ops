@@ -1,6 +1,7 @@
 import AskAgent from '@/Components/AskAgent';
 import BulkEditBar from '@/Components/BulkEditBar';
 import EmptyState from '@/Components/EmptyState';
+import ColumnPicker from '@/Components/ColumnPicker';
 import ExportCsv from '@/Components/ExportCsv';
 import FilterBar from '@/Components/FilterBar';
 import IssueTable from '@/Components/IssueTable';
@@ -9,6 +10,7 @@ import IssueDrawer from '@/Components/IssueDrawer';
 import SecondaryButton from '@/Components/SecondaryButton';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Filter, FilterOptions, queryFor, SavedFilterItem } from '@/filters';
+import type { FieldChoice } from '@/fieldColumns';
 import { AskAgentData, Issue } from '@/types';
 import { Head, router, usePage } from '@inertiajs/react';
 import { Bot, Inbox } from 'lucide-react';
@@ -22,6 +24,7 @@ export default function Search({
     filter,
     sort,
     filter_options,
+    columns,
     ask,
     saved_filters,
     save_to,
@@ -31,6 +34,8 @@ export default function Search({
     filter: Filter;
     sort: string | null;
     filter_options: FilterOptions;
+    /** 11-R15: the chosen custom field columns, in the URL's order. */
+    columns: FieldChoice[];
     ask: AskAgentData | null;
     saved_filters: SavedFilterItem[];
     save_to: string[];
@@ -46,9 +51,10 @@ export default function Search({
     const [asking, setAsking] = useState(false);
     const clear = () => (setSelected([]), setAll(false), setAsking(false));
     // A new filter is a new set: the selection doesn't carry over.
-    const visit = (next: Filter, nextSort = sort) => {
+    const keys = columns.map((c) => c.key);
+    const visit = (next: Filter, nextSort = sort, nextKeys = keys) => {
         if (next !== filter) clear();
-        router.get(route('search'), queryFor(next, nextSort), { preserveState: true, replace: true });
+        router.get(route('search'), queryFor(next, nextSort, nextKeys), { preserveState: true, replace: true });
     };
     // Said once after starting, so the person knows where the runs went.
     const [started, setStarted] = useState<string | null>(null);
@@ -62,7 +68,12 @@ export default function Search({
             <Head title={q ? `Search: ${q}` : 'Search'} />
 
             <div className="space-y-4 px-4 pb-10 md:px-8">
-                <FilterBar filter={filter} options={filter_options} onChange={visit} onClear={() => visit({})} count={issues.meta.total} saved={{ items: saved_filters, saveTo: save_to }} ai={ai} actions={<ExportCsv filter={filter} sort={sort} />} />
+                <FilterBar filter={filter} options={filter_options} onChange={visit} onClear={() => visit({})} count={issues.meta.total} saved={{ items: saved_filters, saveTo: save_to }} ai={ai} actions={
+                        <>
+                            <ColumnPicker page="search" columns={columns} onChange={(next) => visit(filter, sort, next)} />
+                            <ExportCsv filter={filter} sort={sort} columns={keys} />
+                        </>
+                    } />
                 {started && selected.length === 0 && (
                     <p role="status" className="text-sm text-muted">
                         {started}
@@ -105,6 +116,7 @@ export default function Search({
                         <IssueTable
                             peek
                             issues={issues.data}
+                            fields={columns}
                             sort={sort ?? undefined}
                             onSort={(next) => visit(filter, next)}
                             selection={can.bulk ? { keys: selected, max: limit, onChange: (keys) => (setSelected(keys), setAll(false)) } : undefined}

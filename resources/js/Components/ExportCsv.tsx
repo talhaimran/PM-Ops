@@ -4,7 +4,7 @@ import { Download } from 'lucide-react';
 import { useState } from 'react';
 
 /** 4-R19: downloads the current results as CSV; a cut-off export says so. `project` narrows a project's list to it. */
-export default function ExportCsv({ filter, sort, project }: { filter: Filter; sort?: string | null; project?: string }) {
+export default function ExportCsv({ filter, sort, project, columns = [] }: { filter: Filter; sort?: string | null; project?: string; /** The chosen custom field columns (11-R15): the CSV carries them. */ columns?: string[] }) {
     const [note, setNote] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
 
@@ -13,7 +13,7 @@ export default function ExportCsv({ filter, sort, project }: { filter: Filter; s
         setBusy(true);
         setNote(null);
         try {
-            const query = queryString(queryFor(project ? { ...filter, project: [project] } : filter, sort));
+            const query = queryString(queryFor(project ? { ...filter, project: [project] } : filter, sort, columns));
             const response = await fetch(`${route('issues.export')}?${query}`, { headers: { Accept: 'text/csv' }, credentials: 'same-origin' });
             if (!response.ok) throw new Error(String(response.status));
             const link = document.createElement('a');

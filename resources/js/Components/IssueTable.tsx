@@ -5,6 +5,7 @@ import PriorityIcon from '@/Components/PriorityIcon';
 import { resolutionLabels } from '@/Components/ResolutionChip';
 import StatusLozenge from '@/Components/StatusLozenge';
 import { issueUrl, onPeekClick } from '@/issueUrl';
+import { cellText, type FieldChoice, sortable } from '@/fieldColumns';
 import { Issue } from '@/types';
 import { unitLabel } from '@/rollup';
 import Checkbox from '@/Components/Checkbox';
@@ -13,7 +14,7 @@ import { ArrowDown, ArrowUp, Ban } from 'lucide-react';
 
 type Column = { sort?: string; label: string; className?: string; cell: (i: Issue, peek?: boolean) => React.ReactNode };
 
-const columns: Column[] = [
+const builtIn: Column[] = [
     { sort: 'type', label: 'Type', className: 'w-12', cell: (i) => <IssueTypeIcon type={i.type} /> },
     {
         sort: 'key',
@@ -90,6 +91,19 @@ const columns: Column[] = [
     },
 ];
 
+/** 11-R15: a chosen custom field as a column; sorts where the server can (select, person, date, number, checkbox). */
+const fieldColumn = (f: FieldChoice): Column => ({
+    sort: sortable(f.type) ? `field.${f.key}` : undefined,
+    label: f.name,
+    className: 'min-w-28 max-w-56',
+    cell: (i) => {
+        const value = i.custom_fields?.[f.key];
+        const text = cellText(f, value);
+        if (f.type === 'user' && text) return <span className="flex items-center gap-2"><Avatar name={text} email={(value as { email?: string }).email} /><span className="truncate">{text}</span></span>;
+        return <span className="line-clamp-1 break-words" title={text}>{text}</span>;
+    },
+});
+
 /**
  * Compact issue list as a real table (th scope, aria-sort) with clickable sortable headers. `sort` is the current value ("-" prefix = descending).
  */
@@ -101,8 +115,11 @@ export default function IssueTable({
     empty = 'No issues match these filters.',
     selection,
     matching,
+    fields = [],
 }: {
     issues: Issue[];
+    /** The chosen custom field columns, after the built-in ones. */
+    fields?: FieldChoice[];
     sort?: string;
     onSort?: (sort: string) => void;
     peek?: boolean;
@@ -112,6 +129,7 @@ export default function IssueTable({
     /** "Select all N matching" (4-R16), offered once the whole page is selected: `total` is the filter's count. */
     matching?: { total: number; all: boolean; onChange: (all: boolean) => void };
 }) {
+    const columns = [...builtIn, ...fields.map(fieldColumn)];
     const current = sort ?? '-key';
     const chosen = selection?.keys ?? [];
     const toggle = (key: string) => selection?.onChange(chosen.includes(key) ? chosen.filter((k) => k !== key) : [...chosen, key]);
@@ -144,7 +162,7 @@ export default function IssueTable({
                             const desc = current.startsWith('-');
                             return (
                                 <th
-                                    key={c.label}
+                                    key={`${c.sort}-${c.label}`}
                                     scope="col"
                                     className={`px-3 py-2.5 ${c.className ?? ''}`}
                                     aria-sort={active ? (desc ? 'descending' : 'ascending') : 'none'}
@@ -186,7 +204,7 @@ export default function IssueTable({
                                 </td>
                             )}
                             {columns.map((c) => (
-                                <td key={c.label} className={`px-3 py-1.5 ${c.className ?? ''}`}>
+                                <td key={`${c.sort}-${c.label}`} className={`px-3 py-1.5 ${c.className ?? ''}`}>
                                     {c.cell(i, peek)}
                                 </td>
                             ))}
