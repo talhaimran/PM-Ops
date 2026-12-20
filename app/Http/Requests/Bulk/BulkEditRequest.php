@@ -33,7 +33,7 @@ class BulkEditRequest extends FormRequest
             ? ['items' => ['required', 'array', 'min:1', $max], ...$items, 'confirm' => ['sometimes', 'boolean']]
             // The filter is checked by FilterService::normalize, which names the forms each field takes.
             : ['keys' => ['required_without:all', 'array', 'min:1', $max], 'keys.*' => ['string', $key], 'all' => ['sometimes', 'accepted'], 'filter' => ['sometimes', 'array']];
-        $fields = ['assignee', 'group', 'status', 'priority', 'labels_add', 'labels_remove', 'fix_versions_add', 'fix_versions_remove', 'affects_versions_add', 'affects_versions_remove', 'sprint', 'estimate'];
+        $fields = ['assignee', 'group', 'status', 'priority', 'labels_add', 'labels_remove', 'fix_versions_add', 'fix_versions_remove', 'affects_versions_add', 'affects_versions_remove', 'sprint', 'estimate', 'custom_fields'];
 
         return [
             ...$selection,
@@ -56,6 +56,8 @@ class BulkEditRequest extends FormRequest
             'changes.sprint' => ['nullable', 'string', 'max:100'],
             // 10-R2: in each issue's project unit (IssueService checks whole points or half hours).
             'changes.estimate' => ['nullable', 'numeric', 'min:0', 'max:1000'],
+            // 11-R16: {key or name: value} for one field; null clears. The value is checked per issue (IssueService).
+            'changes.custom_fields' => ['sometimes', 'array', fn (string $attribute, mixed $value, \Closure $fail) => (count($value) !== 1 || array_is_list($value)) && $fail('Bulk edit sets or clears one field at a time.')],
             'changes.delete' => ['sometimes', 'accepted', 'prohibits:'.collect($fields)->map(fn ($f) => "changes.{$f}")->implode(',')],
         ];
     }
@@ -68,7 +70,7 @@ class BulkEditRequest extends FormRequest
             'keys.max' => $tooMany,
             'items.max' => $tooMany,
             'changes.required' => 'Choose at least one change.',
-            'changes.array' => 'Changes can be: assignee, group, status, priority, labels_add, labels_remove, fix_versions_add, fix_versions_remove, affects_versions_add, affects_versions_remove, sprint, estimate or delete.',
+            'changes.array' => 'Changes can be: assignee, group, status, priority, labels_add, labels_remove, fix_versions_add, fix_versions_remove, affects_versions_add, affects_versions_remove, sprint, estimate, custom_fields or delete.',
             'changes.delete.prohibits' => 'Delete goes on its own, without other changes.',
             'changes.priority.enum' => 'The priority must be one of: '.implode(', ', IssuePriority::values()).'.',
         ];
