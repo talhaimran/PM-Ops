@@ -1,5 +1,5 @@
 import InputError from '@/Components/InputError';
-import { selectClass } from '@/Components/IssueFormModal';
+import { inlineField, selectClass } from '@/Components/IssueFormModal';
 import TextInput from '@/Components/TextInput';
 import { numberProblem } from '@/customFields';
 import type { FieldDef } from '@/types';
@@ -21,6 +21,7 @@ export default function CustomFieldInput({
     onCommit,
     disabled = false,
     required = false,
+    inline = false,
     id,
 }: {
     def: FieldDef;
@@ -31,6 +32,8 @@ export default function CustomFieldInput({
     disabled?: boolean;
     /** The create form marks a field required on create (11-R11). */
     required?: boolean;
+    /** The issue page's in-place look (borderless until hovered). */
+    inline?: boolean;
     id: string;
 }) {
     const [problem, setProblem] = useState<string | null>(null);
@@ -38,13 +41,14 @@ export default function CustomFieldInput({
         onChange?.(v);
         onCommit?.(v);
     };
+    const box = inline ? inlineField : `${selectClass} w-full`;
     const common = { id, disabled, required, 'aria-label': def.name };
     const text = typeof value === 'string' ? value : value === null || value === undefined ? '' : String(value);
 
     switch (def.type) {
         case 'select':
             return (
-                <select {...common} className={`${selectClass} w-full`} value={text} onChange={(e) => both(e.target.value === '' ? null : e.target.value)}>
+                <select {...common} className={box} value={text} onChange={(e) => both(e.target.value === '' ? null : e.target.value)}>
                     <option value="">None</option>
                     {def.options.map((o) => (
                         <option key={o}>{o}</option>
@@ -76,7 +80,7 @@ export default function CustomFieldInput({
         case 'user': {
             const email = typeof value === 'object' && value !== null ? ((value as { email?: string }).email ?? '') : text;
             return (
-                <select {...common} className={`${selectClass} w-full`} value={email} onChange={(e) => both(e.target.value === '' ? null : e.target.value)}>
+                <select {...common} className={box} value={email} onChange={(e) => both(e.target.value === '' ? null : e.target.value)}>
                     <option value="">Nobody</option>
                     {members.map((m) => (
                         <option key={m.email} value={m.email}>
@@ -100,7 +104,7 @@ export default function CustomFieldInput({
                     <TextInput
                         {...common}
                         inputMode="decimal"
-                        className="block w-full"
+                        className={inline ? `${inlineField} py-1.5` : 'block w-full'}
                         defaultValue={text}
                         aria-invalid={problem ? true : undefined}
                         onChange={(e) => {
@@ -122,7 +126,7 @@ export default function CustomFieldInput({
                     {...common}
                     type={def.type === 'date' ? 'date' : 'text'}
                     inputMode={def.type === 'url' ? 'url' : undefined}
-                    className="block w-full"
+                    className={inline ? `${inlineField} py-1.5` : 'block w-full'}
                     maxLength={def.type === 'url' ? 2048 : def.type === 'short_text' ? 255 : undefined}
                     defaultValue={text}
                     onChange={(e) => onChange?.(e.target.value === '' ? null : e.target.value)}

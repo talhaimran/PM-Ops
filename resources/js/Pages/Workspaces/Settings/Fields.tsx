@@ -250,7 +250,7 @@ export default function Fields({ fields, limits, read_only }: { fields: FieldRow
                             <ul className="mt-1 space-y-2">
                                 {form.options.map((o, i) => (
                                     <li key={o.id ?? `new-${i}`} className="flex items-center gap-1">
-                                        <TextInput aria-label={`Option ${i + 1}`} className="min-w-0 flex-1" value={o.name} maxLength={60} onChange={(e) => setOption(i, { name: e.target.value })} />
+                                        <TextInput aria-label={`Option ${i + 1}`} autoFocus={o.id === undefined && o.name === ''} className="min-w-0 flex-1" value={o.name} maxLength={60} onChange={(e) => setOption(i, { name: e.target.value })} />
                                         <button type="button" aria-label={`Move ${o.name || 'option'} up`} disabled={i === 0} className="flex h-8 w-8 items-center justify-center rounded-ctl text-muted enabled:hover:bg-card-2 disabled:opacity-40" onClick={() => moveOption(i, -1)}>
                                             <ArrowUp className="h-4 w-4" aria-hidden="true" />
                                         </button>

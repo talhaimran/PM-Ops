@@ -15,6 +15,9 @@ import { FormEventHandler, useState } from 'react';
 export const selectClass =
     'h-input-h rounded-ctl border-line-2 bg-card px-3 text-body text-text placeholder:text-faint hover:border-muted focus:border-primary focus:ring-0 pe-8';
 
+// Inline field: looks like text until hovered or focused (the issue page's Details list).
+export const inlineField = `${selectClass} w-full !border-transparent !bg-transparent hover:!bg-card-2 focus:!border-primary focus:!bg-bg disabled:hover:!bg-transparent`;
+
 export default function IssueFormModal({
     show,
     onClose,

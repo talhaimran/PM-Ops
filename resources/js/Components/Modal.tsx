@@ -41,7 +41,7 @@ export default function Modal({
                         initial={hidden}
                         animate={{ opacity: 1, scale: 1, y: 0, transition: transition(sheet ? 'drawerIn' : 'dialogIn') }}
                         exit={{ ...hidden, transition: transition(sheet ? 'drawerOut' : 'dialogOut') }}
-                        className={`relative w-full overflow-hidden rounded-t-sheet bg-card text-text shadow-pop md:mx-auto md:rounded-card ${maxWidthClass}`}
+                        className={`relative max-h-dvh w-full overflow-y-auto rounded-t-sheet bg-card text-text shadow-pop md:mx-auto md:max-h-[calc(100dvh-3rem)] md:rounded-card ${maxWidthClass}`}
                     >
                         {children}
                     </DialogPanel>

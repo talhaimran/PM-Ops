@@ -78,7 +78,7 @@ export default function CustomFields({
         return row(
             def.name,
             canEdit ? (
-                <CustomFieldInput key={`${settled}-${JSON.stringify(value ?? null)}-${error ?? ''}`} def={def} value={value} members={members} id={`cf-${def.key}`} onCommit={(v) => !sameValue(v, value) && send(def.key, v)} />
+                <CustomFieldInput inline key={`${settled}-${JSON.stringify(value ?? null)}-${error ?? ''}`} def={def} value={value} members={members} id={`cf-${def.key}`} onCommit={(v) => !sameValue(v, value) && send(def.key, v)} />
             ) : (
                 <span className="block pt-2 text-text">{displayValue(def, value) || <span className="text-muted">None</span>}</span>
             ),
