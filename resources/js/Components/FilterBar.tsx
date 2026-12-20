@@ -2,7 +2,7 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import SavedFilters from '@/Components/SavedFilters';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
-import { activeFields, addable, chipValue, customDefs, type Estimate, FIELD_DEFS, type FieldDef, type Filter, type FilterOptions, type FilterValue, flattenFilter, nestFilter, presetRanges, type Range, type SavedFilterItem, withField } from '@/filters';
+import { activeFields, addable, chipValue, customDefs, goneDefs, type Estimate, FIELD_DEFS, type FieldDef, type Filter, type FilterOptions, type FilterValue, flattenFilter, nestFilter, presetRanges, type Range, type SavedFilterItem, withField } from '@/filters';
 import { Listbox, ListboxButton, ListboxOption, ListboxOptions, Menu, MenuButton, MenuItem, MenuItems, Popover, PopoverButton, PopoverPanel } from '@headlessui/react';
 import { usePage } from '@inertiajs/react';
 import { Check, Plus, Search, Sparkles, X } from 'lucide-react';
@@ -161,6 +161,7 @@ function Chip({ d, value, options, open, onSet, onRemove, noMe = false }: { d: F
             <span className="flex shrink-0 items-center pe-2 ps-2.5 text-muted">{d.label}</span>
             {d.kind === 'list' && <ListValue d={d} value={(value as string[]) ?? []} options={options} text={text} open={open} onSet={onSet} noMe={noMe} />}
             {d.kind === 'bool' && <BoolValue d={d} value={value as boolean | undefined} text={text} open={open} onSet={onSet} />}
+            {d.kind === 'gone' && <span className="sr-only">{d.label}: this field no longer exists; the filter matches nothing</span>}
             {(d.kind === 'date' || d.kind === 'estimate' || d.kind === 'number' || d.kind === 'keys') && <FormValue d={d} value={value} text={text} open={open} onSet={onSet} />}
             <button
                 type="button"
@@ -321,8 +322,9 @@ export default function FilterBar({
     exclude?: string[];
 }) {
     // A custom field is a chip like any other: the bar works on a flat filter (`custom_fields.severity`) and hands pages the nested one.
-    const defs = [...FIELD_DEFS, ...customDefs(options)];
     const filter = flattenFilter(given);
+    const live = [...FIELD_DEFS, ...customDefs(options)];
+    const defs = [...live, ...goneDefs(filter, live)];
     const onChange = (next: Filter) => emit(nestFilter(next));
     const [search, setSearch] = useState((filter.q as string | undefined) ?? '');
     // The latest filter, so a debounced search never sends an older one.

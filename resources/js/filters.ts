@@ -43,7 +43,7 @@ export interface SavedFilterItem {
 
 export type Choice = { value: string; label: string };
 /** list: pick from choices; keys: type issue keys; date, estimate and number (a custom field, negatives allowed): ranges; bool: yes or no. */
-export type Kind = 'list' | 'keys' | 'date' | 'estimate' | 'number' | 'bool';
+export type Kind = 'list' | 'keys' | 'date' | 'estimate' | 'number' | 'bool' | 'gone';
 export interface FieldDef {
     name: string;
     label: string;
@@ -110,7 +110,12 @@ export const isEmpty = (value: unknown) =>
     value === undefined || value === null || value === '' || (Array.isArray(value) && value.length === 0) || (typeof value === 'object' && !Array.isArray(value) && Object.keys(value as object).length === 0);
 
 /** The chips in use, in field order. */
-export const activeFields = (filter: Filter, extra: FieldDef[] = []) => [...FIELD_DEFS, ...extra].filter((d) => !isEmpty(filter[d.name])).map((d) => d.name);
+export const activeFields = (filter: Filter, extra: FieldDef[] = []) => {
+    const known = [...FIELD_DEFS, ...extra];
+    // A custom field key with no definition (archived or unknown) stays active: it gets a remove-only chip (goneDefs).
+    const unknown = Object.keys(filter).filter((name) => name.startsWith('custom_fields.') && !known.some((d) => d.name === name) && !isEmpty(filter[name]));
+    return [...known.filter((d) => !isEmpty(filter[d.name])).map((d) => d.name), ...unknown];
+};
 
 /**
  * What "Add filter" offers: fields not in use; Project only where the page spans projects. `exclude` names fields a page
@@ -141,6 +146,15 @@ export function customDefs(options: FilterOptions): FieldDef[] {
         return { ...d, kind: 'bool' as const };
     });
 }
+
+/**
+ * A filter the server kept on a field that was archived or doesn't exist matches nothing (4-R4): give it a remove-only chip
+ * so the person can see why the list is empty and drop it.
+ */
+export const goneDefs = (flat: Filter, known: FieldDef[]): FieldDef[] =>
+    Object.keys(flat)
+        .filter((name) => name.startsWith(CF) && !known.some((d) => d.name === name))
+        .map((name) => ({ name, label: `${name.slice(CF.length)} (field removed)`, plural: '', kind: 'gone' as const }));
 
 /** `{custom_fields: {severity: …}}` as `{'custom_fields.severity': …}`, so the bar treats a field like any other. */
 export function flattenFilter(filter: Filter): Filter {
@@ -178,6 +192,7 @@ function dateText(token: string): string {
 
 /** A chip's value: up to two names, then a count ("3 assignees"). */
 export function chipValue(d: FieldDef, value: FilterValue, options: FilterOptions): string {
+    if (d.kind === 'gone') return '';
     if (d.kind === 'bool') return value ? 'Yes' : 'No';
     if (d.kind === 'date') {
         const { from, to } = value as Range;
