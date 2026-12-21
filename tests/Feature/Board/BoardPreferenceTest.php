@@ -45,3 +45,14 @@ test('only the listed values', function () {
     $this->actingAs($this->ann)->put(w('/projects/WEB/board/preferences'), ['swimlanes' => 'label', 'density' => 'tiny'])
         ->assertSessionHasErrors(['swimlanes' => 'Swimlanes are none, assignee, epic or priority.', 'density' => 'Density is comfortable, compact, or empty for automatic.']);
 });
+
+test('every density and swimlane value fits its column', function () {
+    foreach (BoardPreference::DENSITIES as $density) {
+        $this->actingAs($this->ann)->put(w('/projects/WEB/board/preferences'), ['density' => $density])->assertRedirect();
+        expect(BoardPreference::where('user_id', $this->ann->id)->value('density'))->toBe($density);
+    }
+    foreach (BoardPreference::SWIMLANES as $lanes) {
+        $this->actingAs($this->ann)->put(w('/projects/WEB/board/preferences'), ['swimlanes' => $lanes])->assertRedirect();
+        expect(BoardPreference::where('user_id', $this->ann->id)->value('swimlanes'))->toBe($lanes);
+    }
+});
