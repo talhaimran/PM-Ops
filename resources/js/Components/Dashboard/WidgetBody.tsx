@@ -183,7 +183,7 @@ export default function WidgetBody({ widget: w }: { widget: WidgetData }) {
             );
         }
         case 'breakdown':
-            return <BarsOrPie by={d.by} chart={d.chart} rows={d.rows} />;
+            return <BarsOrPie by={d.by} label={d.label} chart={d.chart} rows={d.rows} />;
         case 'created_vs_resolved': {
             const series: ChartSeries[] = [
                 { name: 'Created', color: 'var(--c-cobalt)', points: d.rows.map((r: { date: string; created: number }) => ({ x: r.date, y: r.created })) },

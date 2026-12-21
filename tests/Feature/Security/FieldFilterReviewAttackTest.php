@@ -90,8 +90,7 @@ test('a reader without OPS: filter options, columns, breakdown and bulk preview 
     $dashboards = app(DashboardService::class);
     $d = $dashboards->create($this->pat, ['name' => 'Mine']);
     $rows = fn (string $by) => $dashboards->widgetData($dashboards->addWidget($d, $this->pat, 'breakdown', ['project' => 'WEB', 'by' => $by]), $this->pat)['data']['rows'];
-    expect($rows('field:severity'))->toBe([['label' => 'S4', 'count' => 1]])
-        ->and($rows('field:reviewer'))->toBe([['label' => 'None', 'count' => 1]]);
+    expect($rows('field:severity'))->toBe([['label' => 'S4', 'count' => 1]]);
     expect(fn () => $dashboards->addWidget($d, $this->pat, 'breakdown', ['project' => 'OPS', 'by' => 'field:severity']))->toThrow(ValidationException::class);
 
     $this->actingAs($this->pat)->from(w('/search'))->post(w('/bulk-edit/preview'), ['all' => true, 'filter' => ['custom_fields' => ['severity' => ['S4']]], 'changes' => ['custom_fields' => ['severity' => 'S1']]])

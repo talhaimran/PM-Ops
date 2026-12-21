@@ -483,7 +483,7 @@ class FilterService
 
     /**
      * 11-R14: issues with a value counts only where the field is on the issue's type (what the issue shows); `none` and
-     * false are the rest. Fields by key in the current workspace, live only: anything else matches nothing.
+     * false are the rest of the issues whose type has it (CR1). Fields by key in the current workspace, live only: anything else matches nothing.
      */
     private function applyFields(Builder $query, array $filter, User $viewer): void
     {
@@ -498,7 +498,7 @@ class FilterService
             $rows = fn (?Closure $where = null) => DB::table('issue_field_values')->where('custom_field_id', $field->id)->when($where, $where)->select('issue_id');
             $onType = DB::table('issue_type_fields')->where('custom_field_id', $field->id)->select('issue_type_id');
             $has = fn (?Closure $where = null) => fn ($w) => $w->whereIn('issues.id', $rows($where))->whereIn('issues.issue_type_id', $onType);
-            $empty = fn ($w) => $w->whereNotIn('issues.id', $rows())->orWhereNotIn('issues.issue_type_id', $onType);
+            $empty = fn ($w) => $w->whereIn('issues.issue_type_id', $onType)->whereNotIn('issues.id', $rows());
             $anyOf = fn (?Closure $values, bool $none) => $query->where(fn ($w) => $w->whereRaw('1 = 0')
                 ->when($values !== null, fn ($w) => $w->orWhere($has($values)))->when($none, fn ($w) => $w->orWhere($empty)));
             $none = is_array($value) && in_array('none', $value, true);

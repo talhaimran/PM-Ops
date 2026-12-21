@@ -99,3 +99,13 @@ test('clone refuses while the original lacks a required value, naming the origin
     expect(fn () => $this->issues->clone($task->fresh(), $this->ann))->toThrow(ValidationException::class, 'Set Severity on WEB-1 first, then clone it.')
         ->and(Issue::count())->toBe(1);
 });
+
+test('clone of an issue whose required person left says who, and what to change', function () {
+    $ann2 = addMember($this->web, User::factory()->create(['email' => 'zed@example.com', 'name' => 'Zed']), ProjectRole::Member);
+    app(IssueTypeService::class)->setFields($this->bugType, $this->ann, [['field' => 'severity'], ['field' => 'reviewer', 'required' => true]]);
+    $bug = $this->issues->create($this->web, $this->ann, ['title' => 'x', 'type' => 'bug', 'custom_fields' => ['reviewer' => 'zed@example.com']]);
+    app(MembershipService::class)->remove($this->web, $ann2);
+
+    expect(fn () => $this->issues->clone($bug->fresh(), $this->ann))->toThrow(ValidationException::class,
+        "Zed (zed@example.com) on {$bug->key} is no longer a member of WEB, so Reviewer can't be copied. Change Reviewer on {$bug->key} to a current member, then clone it.");
+});

@@ -15,11 +15,11 @@ const categoryHue: Record<string, string> = { to_do: 'sky', in_progress: 'amber'
 const colorOf = (r: Row, i: number, by: string) => `var(--c-${by === 'status' ? (r.color ?? categoryHue[r.category ?? ''] ?? 'slate') : order[i % order.length]})`;
 
 /** Breakdown widget: issues by status, priority, assignee or type as a pie or labelled bars; every row names its count (colour is never the only signal). */
-export default function Breakdown({ by, chart, rows }: { by: string; chart: 'pie' | 'bar'; rows: Row[] }) {
+export default function Breakdown({ by, label, chart, rows }: { by: string; label: string; chart: 'pie' | 'bar'; rows: Row[] }) {
     if (rows.length === 0) return <EmptyState compact title="No issues to break down." />;
     const total = rows.reduce((n, r) => n + r.count, 0);
     const max = Math.max(1, ...rows.map((r) => r.count));
-    const summary = `Issues by ${by.replace(/^field:/, '')}: ${rows.map((r) => `${r.label} ${r.count}`).join(', ')}.`;
+    const summary = `Issues by ${label}: ${rows.map((r) => `${r.label} ${r.count}`).join(', ')}.`;
 
     const chartBody = (
         <div className="flex flex-wrap items-center gap-4">
