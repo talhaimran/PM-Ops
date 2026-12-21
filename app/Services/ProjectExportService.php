@@ -134,6 +134,11 @@ class ProjectExportService
                 'statuses' => $c->statuses->map(fn ($s) => ['name' => $s->name, 'category' => $s->category->value, 'color' => $s->color])->all(),
             ])->all(),
             'labels' => $project->labels()->get()->map(fn ($l) => ['name' => $l->name, 'color' => $l->color])->all(),
+            // 11-R17: the workspace's field library, archived fields too; each issue holds its own values (every one it has).
+            'custom_fields' => $project->workspace->customFields()->orderBy('id')->get()->map(fn ($f) => [
+                'key' => $f->key, 'name' => $f->name, 'type' => $f->type->value, 'options' => collect($f->options)->pluck('name')->all(), 'help' => $f->help,
+                'catalog' => $f->catalog, 'archived' => (bool) $f->archived_at,
+            ])->all(),
             // 9-R14: the workspace's types; each issue names its own.
             'issue_types' => app(IssueTypeService::class)->options($project->workspace),
             'groups' => $project->groups()->orderBy('name')->get()->map(fn ($g) => ['name' => $g->name, 'handle' => $g->handle, 'role' => $g->pivot->role])->all(),
@@ -206,10 +211,13 @@ class ProjectExportService
         $joins = $joins->groupBy('issue_id');
 
         // The chunk's field values in a few queries, not per issue.
-        app(FieldValueService::class)->loadFor($issues);
+        $fieldValues = app(FieldValueService::class);
+        $fieldValues->loadFor($issues);
 
         return $issues->map(fn (Issue $issue) => [
             ...(new IssueResource($issue))->resolve(),
+            // The resource shows the live fields of its type; the export keeps every value (11-R17).
+            'custom_fields' => (object) $fieldValues->all($issue),
             'links' => $links->get($issue->id, []),
             'watchers' => $watchers->get($issue->id, collect())->pluck('email')->all(),
             'attachments' => $attachments->get($issue->id, collect())->map(function (Attachment $a) use ($project, $who, $at, $onFile) {

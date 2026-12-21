@@ -11,7 +11,7 @@ import { FileUp } from 'lucide-react';
 import { FormEvent, useState } from 'react';
 
 type Mapping = Record<string, number | null>;
-type Item = Record<string, string | string[]>;
+type Item = Record<string, string | string[] | Record<string, unknown>>;
 
 /** 5-R17's mappable fields, in the issue input shape, with what the page calls them. */
 const FIELDS: [string, string][] = [
@@ -43,7 +43,7 @@ export default function Import({
     limits,
 }: {
     project: Project;
-    upload: { name: string; headers: string[]; sample: string[][]; rows: number; delimiter: string; mapping: Mapping } | null;
+    upload: { name: string; headers: string[]; sample: string[][]; rows: number; delimiter: string; mapping: Mapping; fields: { key: string; name: string }[] } | null;
     preview: { items: Item[]; numbers: number[]; total: number; errors: { row: number; message: string }[]; labels: string[]; upload: string; mapping: Mapping } | null;
     limits: { rows: number; mb: number };
 }) {
@@ -54,7 +54,9 @@ export default function Import({
     const [busy, setBusy] = useState(false);
     // A preview is for the mapping it was made with; changing a column asks for a new one.
     const [previewed, setPreviewed] = useState<Mapping | null>(preview?.mapping ?? null);
-    const current = preview && previewed && FIELDS.every(([f]) => (previewed[f] ?? null) === (mapping[f] ?? null)) ? preview : null;
+    // 11-R17: every live custom field after the built-ins, as `field:{key}` entries of the same mapping.
+    const all: [string, string][] = [...FIELDS, ...(upload?.fields ?? []).map((f): [string, string] => [`field:${f.key}`, f.name])];
+    const current = preview && previewed && all.every(([f]) => (previewed[f] ?? null) === (mapping[f] ?? null)) ? preview : null;
     const visit = { preserveScroll: true, onStart: () => setBusy(true), onFinish: () => setBusy(false) };
 
     const send = (e: FormEvent) => {
@@ -74,7 +76,7 @@ export default function Import({
     const check = () => router.post(route('projects.import.preview', project.key), { mapping }, { ...visit, preserveState: true, onSuccess: () => setPreviewed(mapping) });
     const run = () => current && router.post(route('projects.import.store', project.key), { mapping, upload: current.upload }, { ...visit, preserveState: true });
 
-    const mapped = FIELDS.filter(([f]) => mapping[f] !== null && mapping[f] !== undefined);
+    const mapped = all.filter(([f]) => mapping[f] !== null && mapping[f] !== undefined);
     const others = Object.entries(errors).filter(([k]) => k !== 'file');
     const bad = new Set(current?.errors.map((e) => e.row));
 
@@ -122,7 +124,7 @@ export default function Import({
                             </div>
                             <InputError message={errors.file} />
                             <div className="grid gap-3 sm:grid-cols-2">
-                                {FIELDS.map(([field, label]) => {
+                                {all.map(([field, label]) => {
                                     const column = mapping[field] ?? null;
                                     const example = column === null ? '' : upload.sample.map((r) => r[column] ?? '').find((v) => v.trim() !== '');
                                     return (
@@ -209,10 +211,10 @@ export default function Import({
                                                 <tr key={i} className={bad.has(current.numbers[i]) ? 'tint-bad' : undefined}>
                                                     <td className="px-3 py-2 text-muted">{current.numbers[i]}</td>
                                                     {mapped.map(([f]) => {
-                                                        const v = item[f];
+                                                        const v = f.startsWith('field:') ? (item.custom_fields as Record<string, unknown> | undefined)?.[f.slice(6)] : item[f];
                                                         return (
                                                             <td key={f} className={`px-3 py-2 text-text ${f === 'title' ? 'min-w-[14rem]' : 'whitespace-nowrap'}`}>
-                                                                {Array.isArray(v) ? v.join(', ') : f === 'title' ? (v ?? '').slice(0, 300) : v}
+                                                                {Array.isArray(v) ? v.join(', ') : f === 'title' ? String(v ?? '').slice(0, 300) : typeof v === 'boolean' ? 'Yes' : (v as string | undefined)}
                                                             </td>
                                                         );
                                                     })}

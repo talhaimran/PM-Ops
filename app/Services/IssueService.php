@@ -549,6 +549,12 @@ class IssueService
         ));
     }
 
+    /** Runs $fn (many creates or checks) with field definitions read once: FieldValueService::batch. */
+    public function batch(\Closure $fn): mixed
+    {
+        return $this->fieldValues->batch($fn);
+    }
+
     /** create()'s input checks for $data, writing nothing: what the CSV import preview runs on each row (5-R17). */
     public function check(Project $project, User $actor, array $data): void
     {

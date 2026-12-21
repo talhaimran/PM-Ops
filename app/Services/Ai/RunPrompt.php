@@ -10,6 +10,7 @@ use App\Models\IssueType;
 use App\Models\ProjectAgentSettings;
 use App\Models\User;
 use App\Services\ActivityLogger;
+use App\Services\FieldValueService;
 use App\Services\LinkService;
 
 /**
@@ -56,6 +57,8 @@ class RunPrompt
             'children' => Issue::visibleTo($run->user)->where('parent_id', $issue->id)
                 ->with(['project', 'status'])->orderBy('number')->limit(self::CHILDREN)->get()
                 ->map(fn (Issue $child) => ['key' => $child->key, 'title' => $child->title, 'status' => $child->status->name])->all(),
+            // 11-R18: the fields its type takes (a JSON Schema), so a proposal can name them; values are in `custom_fields`.
+            'custom_fields_schema' => app(FieldValueService::class)->schema($issue->issueType),
             'field_options' => ['type' => IssueType::where('workspace_id', $issue->project->workspace_id)->orderByDesc('level')->orderBy('id')->pluck('name')->all(), 'priority' => IssuePriority::values()],
         ];
         $ask = $run->instruction !== null ? "The person who started this run asks:\n{$run->instruction}\n\n" : '';
@@ -85,6 +88,7 @@ class RunPrompt
             'start_date' => $issue->start_date?->toDateString(),
             'due_date' => $issue->due_date?->toDateString(),
             'description' => $issue->description,
+            'custom_fields' => (object) app(FieldValueService::class)->present($issue, 'name'),
             'parent' => $parent ? ['key' => $parent->key, 'title' => $parent->title] : null,
             'links' => collect(app(LinkService::class)->visibleLinks($issue, $viewer))
                 ->map(fn ($linked) => collect($linked)->map(fn ($l) => ['key' => $l['key'], 'title' => $l['title'], 'status' => $l['status']])->all())->all(),
