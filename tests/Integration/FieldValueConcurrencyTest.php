@@ -318,3 +318,27 @@ test('PR 105 rescan review: approving an agent\'s Done request racing a run star
         ->and(Issue::find($this->bug->id)->status->name)->toBe('Done')
         ->and(DB::table('approval_requests')->where('id', $approval->id)->value('status'))->toBe('approved');
 });
+
+test('final review I1: removing an option in use while a create holds the project row doesn\'t deadlock (settings writes never lock project rows)', function () {
+    app(IssueService::class)->update($this->bug, $this->ann, ['custom_fields' => ['severity' => 'S4']]);
+    $locker = valueLocker();
+    $locker->beginTransaction();
+    // A create/move in WEB: holds the project row, and next takes the workspace row shared.
+    $locker->table('projects')->where('id', $this->web->id)->lockForUpdate()->first();
+    $remove = valueProcess($this->ws->id, $this->ann->id, 'field', ['method' => 'update', 'field' => $this->severity->id, 'args' => [['options' => ['S1', 'S2', 'S3']]]]);
+    // The removal holds the workspace row, then either finishes (no project lock) or waits on the project row (the old shared lock).
+    for ($i = 0; $i < 300 && $remove->running() && DB::table('information_schema.processlist')->whereRaw('id <> connection_id()')->where('info', 'like', '%`issue_field_values`%share mode%')->doesntExist(); $i++) {
+        usleep(100_000);
+    }
+    $error = null;
+    try {
+        $locker->table('workspaces')->where('id', $this->ws->id)->sharedLock()->first();
+        $locker->commit();
+    } catch (Throwable $e) {
+        $error = $e->getMessage();
+    }
+
+    [$removed] = outputs([$remove]);
+    expect($error)->toBeNull()
+        ->and($removed)->toBe('refused: S4 is used by 1 issue. Change them first.');
+});

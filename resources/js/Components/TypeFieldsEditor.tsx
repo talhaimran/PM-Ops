@@ -12,7 +12,7 @@ import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, v
 import { CSS } from '@dnd-kit/utilities';
 import { router } from '@inertiajs/react';
 import { ArrowDown, ArrowUp, GripVertical, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 export interface LibraryField {
     key: string;
@@ -53,7 +53,20 @@ function Editor({ type, library, onClose }: { type: TypeWithFields; library: Lib
     const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
     const onCard = rows.filter((r) => r.on_card).length;
     const set = (key: string, patch: Partial<FieldDef>) => setRows(rows.map((r) => (r.key === key ? { ...r, ...patch } : r)));
-    const move = (i: number, by: number) => setRows(arrayMove(rows, i, i + by));
+    const moved = useRef<string | null>(null);
+    const move = (i: number, by: number) => {
+        moved.current = `${rows[i].key}:${by > 0 ? 'down' : 'up'}`;
+        setRows(arrayMove(rows, i, i + by));
+    };
+    // React re-inserts the moved row's node and the button loses focus: put it back (the other arrow when this one is now disabled).
+    useEffect(() => {
+        const [key, dir] = (moved.current ?? '').split(':');
+        moved.current = null;
+        if (!key) return;
+        const at = (d: string) => document.querySelector<HTMLButtonElement>(`[data-move="${window.CSS.escape(`${key}:${d}`)}"]`);
+        const same = at(dir);
+        (same && !same.disabled ? same : at(dir === 'up' ? 'down' : 'up'))?.focus();
+    }, [rows]);
     const onDragEnd = ({ active, over }: DragEndEvent) => {
         if (over && active.id !== over.id) setRows(arrayMove(rows, rows.findIndex((r) => r.key === active.id), rows.findIndex((r) => r.key === over.id)));
     };
@@ -189,10 +202,10 @@ function Row({ row, index, last, cardFull, errors, set, move, remove }: { row: F
                     <input type="checkbox" className="h-4 w-4 rounded-xs border-line-2 bg-card text-primary focus:ring-0 focus:ring-offset-0" checked={row.on_card} disabled={!cardOk} onChange={(e) => set(row.key, { on_card: e.target.checked })} />
                     On card
                 </label>
-                <button type="button" aria-label={`Move ${row.name} up`} disabled={index === 0} className={icon} onClick={() => move(index, -1)}>
+                <button type="button" data-move={`${row.key}:up`} aria-label={`Move ${row.name} up`} disabled={index === 0} className={icon} onClick={() => move(index, -1)}>
                     <ArrowUp className="h-4 w-4" aria-hidden="true" />
                 </button>
-                <button type="button" aria-label={`Move ${row.name} down`} disabled={last} className={icon} onClick={() => move(index, 1)}>
+                <button type="button" data-move={`${row.key}:down`} aria-label={`Move ${row.name} down`} disabled={last} className={icon} onClick={() => move(index, 1)}>
                     <ArrowDown className="h-4 w-4" aria-hidden="true" />
                 </button>
                 <button type="button" aria-label={`Remove ${row.name} from this type`} className={icon} onClick={remove}>
