@@ -326,19 +326,23 @@ class CsvImportService
         return $fields;
     }
 
-    /** One row as issue input: mapped, non-empty cells only (so defaults apply); priority lower-cased (a type is matched by name or key in any case); labels split on , or ;; a field column as `custom_fields` by key. */
+    /** One row as issue input: mapped, non-empty cells only (so defaults apply); priority lower-cased (a type is matched by name or key in any case); labels split on , or ;; a field column as `custom_fields` by key (a checkbox No as false, a multi-select split on , only). */
     private function item(array $row, array $mapping, array $fields = []): array
     {
         $item = [];
         foreach (array_filter($mapping, fn ($column) => $column !== null) as $field => $column) {
             $value = trim($row[$column] ?? '');
             if (str_starts_with($field, 'field:')) {
-                // Yes / true / 1 tick a checkbox; No / false / 0 leave it unset (no row); anything else is refused as text.
-                $off = $fields[$field]->type === FieldType::Checkbox && in_array(Str::lower($value), ['no', 'false', '0', 'n'], true);
-                if ($value !== '' && ! $off) {
+                // Yes / true / 1 tick a checkbox; No / false / 0 send false (named, so the type's default doesn't tick it); anything else is refused as text.
+                if ($value !== '') {
                     $item['custom_fields'][$fields[$field]->key] = match ($fields[$field]->type) {
-                        FieldType::MultiSelect => $this->split($value, '/[,;]/'),
-                        FieldType::Checkbox => in_array(Str::lower($value), ['yes', 'true', '1', 'y', 'x'], true) ? true : $value,
+                        // Commas only: an option name can't hold one but may hold ";" (the CSV export joins with ", ").
+                        FieldType::MultiSelect => $this->split($value, '/,/'),
+                        FieldType::Checkbox => match (true) {
+                            in_array(Str::lower($value), ['yes', 'true', '1', 'y', 'x'], true) => true,
+                            in_array(Str::lower($value), ['no', 'false', '0', 'n'], true) => false,
+                            default => $value,
+                        },
                         default => $value,
                     };
                 }

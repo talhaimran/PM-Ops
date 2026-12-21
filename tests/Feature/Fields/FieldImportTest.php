@@ -78,7 +78,7 @@ test('the mapping page lists the live fields and suggests a column by field name
 
 test('a field column is parsed as input per type and imported through create', function () {
     fieldCsv($this, FIELD_HEADER, [
-        ['Crash on save', 'Bug', 's2', 'Chrome; Firefox', 'Yes', '12345678901.1234', 'OLIVE@example.com', '2027-01-31', 'Production'],
+        ['Crash on save', 'Bug', 's2', 'Chrome, Firefox', 'Yes', '12345678901.1234', 'OLIVE@example.com', '2027-01-31', 'Production'],
         ['Plain task', 'Task', '', '', '', '', '', '', ''],
     ])->assertSessionHasNoErrors();
 
@@ -94,6 +94,22 @@ test('a field column is parsed as input per type and imported through create', f
     ])->and(DB::table('issue_field_values')->where('issue_id', $bug->id)->where('custom_field_id', $this->ws->customFields()->where('key', 'business_value')->value('id'))->value('value_number'))
         ->toBe('12345678901.1234')
         ->and(($this->out)(Issue::where('title', 'Plain task')->sole()))->toBe([]);
+});
+
+test('a checkbox No stays off when the type defaults it on (an empty cell takes the default); a multi-select splits on commas only', function () {
+    app(CustomFieldService::class)->update(field($this->ws, 'browser_device'), $this->owner, ['options' => [...collect(field($this->ws, 'browser_device')->options)->pluck('name'), 'North; West']]);
+    app(IssueTypeService::class)->setFields($this->ws->issueTypes()->where('key', 'bug')->sole(), $this->owner, [
+        ['field' => 'severity', 'required' => true], ['field' => 'browser_device'], ['field' => 'approved', 'default' => true],
+    ]);
+    $mapping = ['title' => 0, 'type' => 1, 'field:severity' => 2, 'field:browser_device' => 3, 'field:approved' => 4];
+    fieldCsv($this, ['Title', 'Type', 'Severity', 'Browser / device', 'Approved'], [
+        ['Said no', 'Bug', 'S1', 'North; West, Chrome', 'No'],
+        ['Said nothing', 'Bug', 'S1', '', ''],
+    ])->assertSessionHasNoErrors();
+    fieldImport($this, $mapping)->assertSessionHasNoErrors()->assertRedirect(w('/projects/WEB/issues'));
+
+    expect(($this->out)(Issue::where('title', 'Said no')->sole()))->toBe(['severity' => 'S1', 'browser_device' => ['North; West', 'Chrome']])
+        ->and(($this->out)(Issue::where('title', 'Said nothing')->sole()))->toBe(['severity' => 'S1', 'approved' => true]);
 });
 
 test('a row is refused with its spreadsheet row number: required, a field its type lacks, a bad option, a bad value; nothing is imported', function () {
