@@ -187,3 +187,17 @@ test('the limits on the page are the service\'s (the rule create and restore enf
     $this->actingAs($this->owner)->get(w('/settings/fields'))->assertInertia(fn (Assert $p) => $p->where('limits', $expected)->where('read_only', false));
     expect($expected)->toBe(['own' => 1, 'cap' => 25, 'catalog_only' => false, 'enabled' => 3, 'enabled_max' => null]);
 });
+
+test('cleanup A5: a person without the right gets 403 before any 422 on the preset, field save and type fields forms', function () {
+    $tier = ($this->tier)();
+    $bug = $this->ws->issueTypes()->where('key', 'bug')->sole();
+    $this->actingAs($this->sam);
+
+    $this->post(w('/settings/issue-types/presets'), ['preset' => 'nope'])->assertForbidden();
+    $this->post(w('/settings/fields'), [])->assertForbidden();
+    $this->patch(w("/settings/fields/{$tier->id}"), ['name' => str_repeat('x', 99)])->assertForbidden();
+    $this->put(w("/settings/issue-types/{$bug->id}/fields"), ['fields' => 'x'])->assertForbidden();
+
+    // The right person still gets the 422.
+    $this->actingAs($this->owner)->post(w('/settings/issue-types/presets'), ['preset' => 'nope'])->assertSessionHasErrors('preset');
+});

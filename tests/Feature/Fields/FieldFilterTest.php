@@ -151,3 +151,11 @@ test('PR 4 review: an empty value is dropped like the built-in fields do; a fals
         ->and($filters->normalize(['custom_fields' => ['target_launch_date' => ['from' => ''], 'approved' => false]], $this->ann))->toBe(['custom_fields' => ['approved' => false]])
         ->and(($this->find)(['severity' => [''], 'business_value' => ['min' => '']]))->toBe(['WEB-1', 'WEB-2', 'WEB-3', 'WEB-4']);
 });
+
+test('cleanup A5: an empty value on a removed, archived or unknown field is dropped like a live one; a real value is kept', function () {
+    app(CustomFieldService::class)->archive(field($this->ws, 'customer'), $this->ann);
+    $filters = app(FilterService::class);
+
+    expect($filters->normalize(['custom_fields' => ['customer' => [''], 'nope' => ['from' => '', 'to' => ''], 'gone' => '  ', 'old' => ['min' => ' ']]], $this->ann))->toBe([])
+        ->and($filters->normalize(['custom_fields' => ['nope' => ['x'], 'gone' => false]], $this->ann))->toBe(['custom_fields' => ['gone' => false, 'nope' => ['x']]]);
+});

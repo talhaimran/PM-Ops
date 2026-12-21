@@ -4,6 +4,7 @@ use App\Models\AuditLog;
 use App\Models\IssueTypeField;
 use App\Models\User;
 use App\Services\CustomFieldService;
+use App\Services\FieldValueService;
 use App\Services\IssueTypeService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -37,7 +38,7 @@ test('setFields replaces the list in order: position, required, defaults stored 
         ['severity', 1, true, null, true],
         ['browser_device', 2, false, [3, 1], false],
         ['approved', 3, false, true, false],
-        ['business_value', 4, false, 8.25, true],
+        ['business_value', 4, false, '8.25', true],
         ['customer', 5, false, 'Acme', false],
     ]);
     $audit = AuditLog::where('action', 'issue_type.updated')->sole();
@@ -130,4 +131,15 @@ test('11-R19: the description template is set, cleared and audited without its t
     expect($this->task->fresh()->description_template)->toBeNull()
         ->and(AuditLog::where('action', 'issue_type.updated')->pluck('metadata')->all())->toEqual([['template_changed' => true], ['template_changed' => true]])
         ->and(fn () => $this->types->setTemplate($this->task, $this->owner, str_repeat('a', 5001)))->toThrow(ValidationException::class, 'must not be greater than 5000 characters');
+});
+
+test('cleanup A5: a number default is stored as its normal string, so 15 digits read back exactly', function () {
+    $stored = fn () => DB::table('issue_type_fields')->where('issue_type_id', $this->bug->id)->value('default');
+
+    $this->types->setFields($this->bug, $this->owner, [['field' => 'business_value', 'default' => '123456789012345']]);
+    expect($stored())->toBe('"123456789012345"')
+        ->and(app(FieldValueService::class)->schema($this->bug->fresh())['properties']->business_value['default'])->toBe(123456789012345);
+
+    $this->types->setFields($this->bug, $this->owner, [['field' => 'business_value', 'default' => 12345678901.1234]]);
+    expect($stored())->toBe('"12345678901.1234"');
 });

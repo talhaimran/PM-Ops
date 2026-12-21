@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Services\CustomFieldService;
 use App\Services\IssueService;
 use App\Services\IssueTypeService;
+use App\Services\MembershipService;
 use App\Services\ProjectExportService;
 use Illuminate\Support\Facades\DB;
 
@@ -73,4 +74,13 @@ test('an issue without values exports an empty object, and the export holds the 
     }
 
     expect(Issue::count())->toBe(30)->and($count())->toBe($few);
+});
+
+test('cleanup A5 (CR3): a person who left prints as {name, email} on the assignee and as the email in a user field', function () {
+    $bob = User::where('email', 'bob@example.com')->sole();
+    $issue = app(IssueService::class)->create($this->web, $this->ann, ['title' => 'x', 'type' => 'bug', 'assignee' => 'bob@example.com', 'custom_fields' => ['reviewer' => 'bob@example.com']]);
+    app(MembershipService::class)->remove($this->web, $bob);
+
+    $row = collect(($this->export)()['issues'])->firstWhere('key', $issue->key);
+    expect(array_intersect_key($row['assignee'], ['name' => 1, 'email' => 1]))->toBe(['name' => 'Bob', 'email' => 'bob@example.com'])->and($row['custom_fields']['reviewer'])->toBe('bob@example.com');
 });

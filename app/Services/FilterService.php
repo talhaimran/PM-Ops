@@ -433,7 +433,9 @@ class FilterService
                 continue;
             }
             if (! $field || $field->archived_at) {
-                $out[$field->key ?? $ref] = is_array($value) ? array_map(fn ($v) => is_string($v) ? trim($v) : $v, $value) : (is_string($value) ? trim($value) : $value);
+                $kept = is_array($value) ? array_map(fn ($v) => is_string($v) ? trim($v) : $v, $value) : (is_string($value) ? trim($value) : $value);
+                // Empty after trimming is dropped, as a live field's is (a false checkbox stays).
+                array_filter((array) $kept, fn ($v) => $v !== null && $v !== '') && $out[$field->key ?? $ref] = $kept;
 
                 continue;
             }

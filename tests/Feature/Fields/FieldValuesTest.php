@@ -186,3 +186,19 @@ test('PR 4 review: a key wins over another field now named like it; a name, then
     ($this->set)(['Severity' => 'High']);
     expect(($this->out)($this->bug->fresh()))->toBe(['severity' => 'S2', $new->key => 'High']);
 });
+
+test('cleanup A5: more than 50 refs in one lookup are refused', function () {
+    $fields = $this->ws->customFields()->get();
+    $service = app(CustomFieldService::class);
+
+    expect($service->resolveMany($fields, array_map(fn ($i) => "f{$i}", range(1, 50))))->toHaveCount(50)
+        ->and(fn () => $service->resolveMany($fields, array_map(fn ($i) => "f{$i}", range(1, 51))))->toThrow(ValidationException::class, 'At most 50 fields per request.');
+});
+
+test('cleanup A5: a link with an international host is accepted and stored as typed; a bad scheme is still refused', function () {
+    ($this->set)(['design_link' => 'https://bücher.example/x']);
+
+    expect(($this->out)($this->bug->fresh())['design_link'])->toBe('https://bücher.example/x')
+        ->and(($this->refusal)(['design_link' => 'javascript:alert(1)']))->toHaveKey('custom_fields.design_link')
+        ->and(($this->refusal)(['design_link' => 'https://exa mple.com']))->toHaveKey('custom_fields.design_link');
+});

@@ -12,11 +12,13 @@ use App\Models\AgentRole;
 use App\Models\AgentRun;
 use App\Models\AgentRunChange;
 use App\Models\Issue;
+use App\Models\IssueType;
 use App\Services\ActivityLogger;
 use App\Services\AgentService;
 use App\Services\CustomFieldService;
 use App\Services\FieldValueService;
 use App\Services\IssueService;
+use App\Services\IssueTypeService;
 use App\Services\ReleaseNotesService;
 use App\Services\VersionService;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -52,7 +54,7 @@ class RunTools
     /** The version of its own issue each run last showed the model, by run id: field proposals are checked against it (B-R8). */
     private array $shown = [];
 
-    public function __construct(private IssueService $issues, private AgentService $agents, private FieldValueService $fieldValues, private CustomFieldService $customFields) {}
+    public function __construct(private IssueService $issues, private AgentService $agents, private FieldValueService $fieldValues, private CustomFieldService $customFields, private IssueTypeService $types) {}
 
     public function shown(AgentRun $run, int $version): void
     {
@@ -200,7 +202,7 @@ class RunTools
         foreach (Arr::except($data, 'custom_fields') as $field => $value) {
             $changes[$field] = [$now[$field], $value, null];
         }
-        foreach ($this->customChanges($issue, $data['custom_fields'] ?? []) as $key => $change) {
+        foreach ($this->customChanges($issue, $data['custom_fields'] ?? [], isset($data['type']) ? $this->types->resolve($issue->project->loadMissing('workspace')->workspace, $data['type']) : $issue->issueType) as $key => $change) {
             $changes["field:{$key}"] = $change;
         }
         $this->ensureRoom($run, count($changes));
@@ -218,17 +220,17 @@ class RunTools
     }
 
     /**
-     * 11-R18: $input ({key or name: value}) checked as the issue form checks it, against the issue's type now (a retype in the
-     * same run isn't considered; apply checks again), as [key => [before, after, name]] in input shape.
+     * 11-R18: $input ({key or name: value}) checked as the issue form checks it, against $type (the one sent in the same call,
+     * else the issue's own; apply checks again), as [key => [before, after, name]] in input shape.
      *
      * @return array<string, array{0: mixed, 1: mixed, 2: string}>
      */
-    private function customChanges(Issue $issue, array $input): array
+    private function customChanges(Issue $issue, array $input, IssueType $type): array
     {
         if (! $input) {
             return [];
         }
-        $this->fieldValues->resolve($issue->project, $issue->issueType, $input, $issue);
+        $this->fieldValues->resolve($issue->project, $type, $input, $issue);
         $found = $this->customFields->resolveMany($issue->project->workspace->customFields()->get(), array_keys($input));
         $before = $this->fieldValues->input($issue, refs: array_keys($input));
         $out = [];
@@ -243,6 +245,12 @@ class RunTools
     {
         $data = $this->validated($args, ['title', 'description', 'type', 'priority', 'estimate', 'custom_fields'], new StoreIssueRequest);
         $issue = $this->issue($run);
+        if (! empty($data['custom_fields'])) {
+            // Checked now against the child's type (the one sent, else the level below this issue), as apply would; nothing is written.
+            $workspace = $issue->project->loadMissing('workspace')->workspace;
+            $type = isset($data['type']) ? $this->types->resolve($workspace, $data['type']) : $this->types->defaultFor($workspace, $issue->issueType->level);
+            $this->fieldValues->resolve($issue->project, $type, $data['custom_fields'], null);
+        }
         $this->ensureRoom($run, 1);
         AgentRunChange::create(['run_id' => $run->id, 'kind' => 'child_issue', 'after' => $data, 'issue_version' => $issue->version, 'status' => AgentRunChangeStatus::Proposed]);
 

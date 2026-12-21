@@ -304,14 +304,16 @@ class FieldValueService
         foreach ($type->fields()->with('field')->get()->reject(fn ($b) => $b->field->archived_at) as $binding) {
             $field = $binding->field;
             $names = collect($field->options ?? [])->pluck('name')->all();
+            // CR7: the number rule rides in the description, where a client reads it ($comment is dropped by most).
+            $description = trim($field->help.($field->type === FieldType::Number ? ' '.ucfirst(FieldType::NUMBER_RULE).'.' : ''));
             $properties[$field->key] = [
                 'title' => $field->name,
-                ...($field->help ? ['description' => $field->help] : []),
+                ...($description !== '' ? ['description' => $description] : []),
                 ...match ($field->type) {
                     FieldType::ShortText => ['type' => 'string', 'maxLength' => FieldType::SHORT_MAX],
                     FieldType::LongText => ['type' => 'string', 'maxLength' => FieldType::LONG_MAX],
                     FieldType::Number => ['type' => 'number', 'minimum' => -FieldType::NUMBER_MAX, 'maximum' => FieldType::NUMBER_MAX,
-                        'multipleOf' => 10 ** -FieldType::NUMBER_DECIMALS, '$comment' => ucfirst(FieldType::NUMBER_RULE).'.'],
+                        'multipleOf' => 10 ** -FieldType::NUMBER_DECIMALS],
                     FieldType::Date => ['type' => 'string', 'format' => 'date'],
                     FieldType::Select => ['type' => 'string', 'enum' => $names],
                     FieldType::MultiSelect => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => $names], 'maxItems' => FieldType::MULTI_MAX, 'uniqueItems' => true],
@@ -368,7 +370,10 @@ class FieldValueService
         $url = is_string($value) ? trim($value) : '';
         mb_strlen($url) > FieldType::URL_MAX && $fail("{$field->name} takes a link up to ".number_format(FieldType::URL_MAX).' characters.');
         $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
-        if (! in_array($scheme, ['http', 'https'], true) || preg_match('/\s/', $url) || filter_var($url, FILTER_VALIDATE_URL) === false) {
+        // The check sees the host as punycode (an international host is valid); the value is kept as typed.
+        $host = parse_url($url, PHP_URL_HOST);
+        $ascii = is_string($host) && ($converted = idn_to_ascii($host)) ? Str::replaceFirst($host, $converted, $url) : $url;
+        if (! in_array($scheme, ['http', 'https'], true) || preg_match('/\s/', $url) || filter_var($ascii, FILTER_VALIDATE_URL) === false) {
             $fail('Links must start with http:// or https://.');
         }
 
@@ -393,8 +398,8 @@ class FieldValueService
         }
         if ($restoring) {
             // The person a clone couldn't copy, for the required check's message.
-            $this->skipped[$field->id] = [User::where('email', $email)->first(),
-                $member ? 'is deactivated in '.$project->loadMissing('workspace')->workspace->name : "is no longer a member of {$project->key}"];
+            // (A deactivated person is still a member, so a clone copies them.)
+            $this->skipped[$field->id] = [User::where('email', $email)->first(), "is no longer a member of {$project->key}"];
 
             return null;
         }
@@ -491,6 +496,8 @@ class FieldValueService
         return match ($field->type) {
             FieldType::Select => $name($default),
             FieldType::MultiSelect => array_values(array_filter(array_map($name, (array) $default))),
+            // A number default is stored as its normal string (CustomFieldService::defaultValue); older rows hold a number.
+            FieldType::Number => is_string($default) ? json_decode($default) : $default,
             default => $default,
         };
     }

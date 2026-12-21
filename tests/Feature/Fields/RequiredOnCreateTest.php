@@ -9,6 +9,7 @@ use App\Services\CustomFieldService;
 use App\Services\IssueService;
 use App\Services\IssueTypeService;
 use App\Services\MembershipService;
+use App\Services\WorkspaceMemberService;
 use Illuminate\Validation\ValidationException;
 
 // Step 11 PR 2 (11-R11, 11-R17): defaults fill fields not sent on create, then empty required fields are refused on every
@@ -108,4 +109,13 @@ test('clone of an issue whose required person left says who, and what to change'
 
     expect(fn () => $this->issues->clone($bug->fresh(), $this->ann))->toThrow(ValidationException::class,
         "Zed (zed@example.com) on {$bug->key} is no longer a member of WEB, so Reviewer can't be copied. Change Reviewer on {$bug->key} to a current member, then clone it.");
+});
+
+test('cleanup A5: a deactivated person is still a member, so a clone copies them', function () {
+    $zed = addMember($this->web, User::factory()->create(['email' => 'zed@example.com', 'name' => 'Zed']), ProjectRole::Member);
+    app(IssueTypeService::class)->setFields($this->bugType, $this->ann, [['field' => 'severity'], ['field' => 'reviewer', 'required' => true]]);
+    $bug = $this->issues->create($this->web, $this->ann, ['title' => 'x', 'type' => 'bug', 'custom_fields' => ['reviewer' => 'zed@example.com']]);
+    app(WorkspaceMemberService::class)->deactivate($this->ws, $this->ann, $zed);
+
+    expect(($this->out)($this->issues->clone($bug->fresh(), $this->ann)))->toBe(['reviewer' => ['name' => 'Zed', 'email' => 'zed@example.com']]);
 });
