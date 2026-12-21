@@ -5,6 +5,7 @@ import PriorityIcon from '@/Components/PriorityIcon';
 import { resolutionLabels } from '@/Components/ResolutionChip';
 import StatusLozenge from '@/Components/StatusLozenge';
 import { issueUrl, onPeekClick } from '@/issueUrl';
+import { linkable } from '@/customFields';
 import { cellText, type FieldChoice, sortable } from '@/fieldColumns';
 import { Issue } from '@/types';
 import { unitLabel } from '@/rollup';
@@ -100,6 +101,7 @@ const fieldColumn = (f: FieldChoice): Column => ({
         const value = i.custom_fields?.[f.key];
         const text = cellText(f, value);
         if (f.type === 'user' && text) return <span className="flex items-center gap-2"><Avatar name={text} email={(value as { email?: string }).email} /><span className="truncate">{text}</span></span>;
+        if (linkable(f, value)) return <a href={value} target="_blank" rel="noopener noreferrer" className="line-clamp-1 break-words text-primary hover:underline" title={text} onClick={(e) => e.stopPropagation()}>{text}</a>;
         return <span className="line-clamp-1 break-words" title={text}>{text}</span>;
     },
 });

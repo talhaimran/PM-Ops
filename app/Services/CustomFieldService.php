@@ -457,11 +457,11 @@ class CustomFieldService
             return;
         }
         $in = implode(',', array_map('intval', $actor->accessibleProjects()->pluck('projects.id')->all() ?: [0]));
-        // One locking read for every removed option: issues holding it, and how many of those the person can see.
+        // One plain read (no row locks: a settings write never locks project or issue rows; every value write holds the workspace row shared until commit, so none lands meanwhile) for every removed option: issues holding it, and how many of those the person can see.
         // Seen: what Search lists (live, active project); deleted and archived-project issues are counted apart.
         $used = DB::table('issue_field_values')->join('issues', 'issues.id', '=', 'issue_field_values.issue_id')
             ->join('projects', 'projects.id', '=', 'issues.project_id')
-            ->where('custom_field_id', $field->id)->whereIn('value_number', $removed)->groupBy('value_number')->sharedLock()
+            ->where('custom_field_id', $field->id)->whereIn('value_number', $removed)->groupBy('value_number')
             ->selectRaw("value_number, count(distinct issues.id) as total,
                 count(distinct case when issues.project_id in ({$in}) and issues.deleted_at is null and projects.archived_at is null then issues.id end) as seen,
                 count(distinct case when issues.project_id in ({$in}) and issues.deleted_at is not null then issues.id end) as deleted,

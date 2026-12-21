@@ -1,8 +1,9 @@
 import InputError from '@/Components/InputError';
 import { inlineField, selectClass } from '@/Components/IssueFormModal';
 import TextInput from '@/Components/TextInput';
-import { numberProblem } from '@/customFields';
+import { linkable, numberProblem } from '@/customFields';
 import type { FieldDef } from '@/types';
+import { ExternalLink } from 'lucide-react';
 import { useState } from 'react';
 
 type Member = { name: string; email: string };
@@ -121,7 +122,7 @@ export default function CustomFieldInput({
                 </div>
             );
         default:
-            return (
+            const input = (
                 <TextInput
                     {...common}
                     type={def.type === 'date' ? 'date' : 'text'}
@@ -132,6 +133,16 @@ export default function CustomFieldInput({
                     onChange={(e) => onChange?.(e.target.value === '' ? null : e.target.value)}
                     onBlur={(e) => onCommit?.(e.target.value === '' ? null : e.target.value)}
                 />
+            );
+            return linkable(def, text) ? (
+                <div className="flex items-center gap-2">
+                    <div className="min-w-0 flex-1">{input}</div>
+                    <a href={text} target="_blank" rel="noopener noreferrer" aria-label={`Open ${def.name} in a new tab`} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-ctl text-muted hover:bg-card-2">
+                        <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                    </a>
+                </div>
+            ) : (
+                input
             );
     }
 }

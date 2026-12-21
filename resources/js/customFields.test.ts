@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { defaultsFor, displayValue, NUMBER_RULE, numberProblem, removalText, sameValue, splitByValue, keepValues, templateFor } from './customFields.ts';
+import { defaultsFor, displayValue, linkable, NUMBER_RULE, numberProblem, removalText, sameValue, splitByValue, keepValues, templateFor } from './customFields.ts';
 import type { FieldDef } from '@/types';
 
 const def = (over: Partial<FieldDef>): FieldDef => ({ key: 'k', name: 'Score', type: 'number', help: null, options: [], catalog: false, required: false, default: null, on_card: false, fits_on_card: false, takes_default: false, ...over });
@@ -72,4 +72,10 @@ test('keepValues carries typed values over to a type that has the same fields an
     assert.deepEqual(keepValues({ severity: 'S1', root: 'x' }, [sev, env]), { severity: 'S1', environment: 'Production' });
     assert.deepEqual(keepValues({ severity: null }, [sev]), { severity: 'S2' });
     assert.deepEqual(keepValues({}, []), {});
+});
+
+test('linkable only for http(s) url values', () => {
+    assert.equal(linkable(def({ type: 'url' }), 'https://x.test/a'), true);
+    assert.equal(linkable(def({ type: 'url' }), 'javascript:alert(1)'), false);
+    assert.equal(linkable(def({ type: 'short_text' }), 'https://x.test'), false);
 });

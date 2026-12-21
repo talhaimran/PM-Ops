@@ -2,7 +2,7 @@ import CustomFieldInput from '@/Components/CustomFieldInput';
 import InputError from '@/Components/InputError';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
-import { displayValue, sameValue, splitByValue } from '@/customFields';
+import { displayValue, linkable, sameValue, splitByValue } from '@/customFields';
 import type { FieldDef, Issue } from '@/types';
 import { Fragment, ReactNode, useState } from 'react';
 
@@ -80,7 +80,15 @@ export default function CustomFields({
             canEdit ? (
                 <CustomFieldInput inline key={`${settled}-${JSON.stringify(value ?? null)}-${error ?? ''}`} def={def} value={value} members={members} id={`cf-${def.key}`} onCommit={(v) => !sameValue(v, value) && send(def.key, v)} />
             ) : (
-                <span className="block pt-2 text-text">{displayValue(def, value) || <span className="text-muted">None</span>}</span>
+                <span className="block break-words pt-2 text-text">
+                    {linkable(def, value) ? (
+                        <a href={value} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
+                            {value}
+                        </a>
+                    ) : (
+                        displayValue(def, value) || <span className="text-muted">None</span>
+                    )}
+                </span>
             ),
             error,
         );

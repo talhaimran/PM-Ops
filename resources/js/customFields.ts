@@ -18,6 +18,9 @@ export function numberProblem(name: string, text: string): string | null {
     return m && fraction.length <= 4 && int.length + fraction.length <= 15 ? null : `${name} takes a number with ${NUMBER_RULE}.`;
 }
 
+/** A url value that may be linked: the server only stores http(s), this keeps anything else (javascript:) from ever becoming an href. */
+export const linkable = (def: Pick<FieldDef, 'type'>, value: unknown): value is string => def.type === 'url' && typeof value === 'string' && /^https?:\/\//i.test(value);
+
 /** One value as the page reads it: option names joined, a person by name, "Yes" for a ticked box; '' when empty. */
 export function displayValue(def: Pick<FieldDef, 'type'>, value: unknown): string {
     if (isEmpty(value)) return '';
