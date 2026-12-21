@@ -121,24 +121,26 @@ class IssueTypeService
     public function addPreset(Workspace $workspace, User $actor, string $preset): array
     {
         $def = self::PRESETS[$preset] ?? throw ValidationException::withMessages(['preset' => 'Unknown preset. Presets: '.implode(', ', array_keys(self::PRESETS)).'.']);
-        $catalog = $workspace->customFields()->where('catalog', true)->whereIn('key', $def['fields'])->get()->keyBy('key');
-        $on = IssueTypeField::whereIn('custom_field_id', $catalog->modelKeys())->distinct()->pluck('custom_field_id')->all();
-        $max = $this->entitlements->get($workspace, Entitlement::CustomFieldsEnabledMax);
-        $enabled = $this->fields->enabledCatalogCount($workspace);
-        $take = $leftOff = [];
-        foreach ($def['fields'] as $key) {
-            $field = $catalog[$key];
-            if ($field->archived_at) {
-                $leftOff[] = "{$field->name} (it's archived)";
-            } elseif (! in_array($field->id, $on, true) && $max !== null && $enabled >= $max) {
-                $leftOff[] = "{$field->name} (your plan allows ".Entitlement::CustomFieldsEnabledMax->count($max).')';
-            } else {
-                in_array($field->id, $on, true) || $enabled++;
-                $take[] = ['field' => $key];
-            }
-        }
 
-        return DB::transaction(function () use ($workspace, $actor, $def, $take, $leftOff) {
+        // The workspace row first (M1): the type insert share-locks it (FK), so taking it after the insert deadlocks two presets.
+        return $this->entitlements->locked($workspace, function () use ($workspace, $actor, $def) {
+            $catalog = $workspace->customFields()->where('catalog', true)->whereIn('key', $def['fields'])->get()->keyBy('key');
+            $on = IssueTypeField::whereIn('custom_field_id', $catalog->modelKeys())->distinct()->pluck('custom_field_id')->all();
+            $max = $this->entitlements->get($workspace, Entitlement::CustomFieldsEnabledMax);
+            $enabled = $this->fields->enabledCatalogCount($workspace);
+            $take = $leftOff = [];
+            foreach ($def['fields'] as $key) {
+                $field = $catalog[$key];
+                if ($field->archived_at) {
+                    $leftOff[] = "{$field->name} (it's archived)";
+                } elseif (! in_array($field->id, $on, true) && $max !== null && $enabled >= $max) {
+                    $leftOff[] = "{$field->name} (your plan allows ".Entitlement::CustomFieldsEnabledMax->count($max).')';
+                } else {
+                    in_array($field->id, $on, true) || $enabled++;
+                    $take[] = ['field' => $key];
+                }
+            }
+
             $type = $this->create($workspace, $actor, array_diff_key($def, ['fields' => 1]));
 
             return ['type' => $take ? $this->setFields($type, $actor, $take) : $type, 'left_off' => $leftOff];
