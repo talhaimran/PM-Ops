@@ -3,8 +3,9 @@
 namespace App\Http\Requests\Lists;
 
 use App\Http\Requests\Board\BoardFilterRequest;
+use App\Services\FilterService;
 use App\Services\IssueService;
-use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class IssueListRequest extends BoardFilterRequest
 {
@@ -12,19 +13,31 @@ class IssueListRequest extends BoardFilterRequest
     {
         return [
             ...parent::rules(),
-            'sort' => ['nullable', Rule::in(self::sorts())],
+            'sort' => ['bail', 'nullable', 'string', function (string $attribute, mixed $value, \Closure $fail) {
+                if (preg_match('/^-?field\.(.*)$/s', $value, $m)) {
+                    try {
+                        app(FilterService::class)->sortField($m[1]);
+                    } catch (ValidationException $e) {
+                        $fail(collect($e->errors())->flatten()->first());
+                    }
+                } elseif (! in_array($value, self::sorts(), true)) {
+                    $fail(self::sortMessage());
+                }
+            }],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
             'page' => ['nullable', 'integer', 'min:1', 'max:10000'],
             'cursor' => ['nullable', 'string', 'max:100'],
             // The layout's global search sets it: only then does an exact issue key jump to the issue.
             'go' => ['nullable', 'boolean'],
             'fields' => ['nullable', 'string', 'max:500'],
+            // 11-R15: field columns on the list, Search and the CSV export (FieldValueService::columns).
+            'columns' => ['bail', 'nullable', 'string', 'max:500', fn (string $attribute, mixed $value, \Closure $fail) => count(array_filter(array_map('trim', explode(',', $value)))) > 8 && $fail('Pick up to 8 field columns.')],
         ];
     }
 
-    public function messages(): array
+    private static function sortMessage(): string
     {
-        return [...parent::messages(), 'sort.in' => 'The sort must be one of: '.implode(', ', self::sorts()).'.'];
+        return 'The sort must be one of: '.implode(', ', self::sorts()).', or field.<key> (a select, user, date, number or checkbox field; - for descending).';
     }
 
     /** @return list<string> */

@@ -5,7 +5,9 @@ namespace App\Services;
 use App\Enums\SprintState;
 use App\Events\ProjectChanged;
 use App\Exceptions\EditConflict;
+use App\Models\CustomField;
 use App\Models\Issue;
+use App\Models\IssueTypeField;
 use App\Models\Project;
 use App\Models\Status;
 use App\Models\User;
@@ -26,14 +28,19 @@ use Illuminate\Validation\ValidationException;
 class BulkEditService
 {
     /** Change => the issue field it writes (UndoService::forUpdate's names). */
-    private const FIELDS = ['assignee' => 'assignee', 'group' => 'group', 'status' => 'status', 'priority' => 'priority', 'labels_add' => 'labels', 'labels_remove' => 'labels', 'fix_versions_add' => 'fix_versions', 'fix_versions_remove' => 'fix_versions', 'affects_versions_add' => 'affects_versions', 'affects_versions_remove' => 'affects_versions', 'sprint' => 'sprint', 'estimate' => 'estimate'];
+    private const FIELDS = ['assignee' => 'assignee', 'group' => 'group', 'status' => 'status', 'priority' => 'priority', 'labels_add' => 'labels', 'labels_remove' => 'labels', 'fix_versions_add' => 'fix_versions', 'fix_versions_remove' => 'fix_versions', 'affects_versions_add' => 'affects_versions', 'affects_versions_remove' => 'affects_versions', 'sprint' => 'sprint', 'estimate' => 'estimate', 'custom_fields' => 'custom_fields'];
 
     private const VERSIONS = ['fix_versions', 'affects_versions'];
 
     /** update()'s answer when the issue already had every value (IssueService::update left its version alone). */
     private const UNCHANGED = 'unchanged';
 
-    public function __construct(private IssueService $issues, private UndoService $undo, private LinkService $links, private StatusService $statuses, private CurrentWorkspace $current) {}
+    /** 11-R16: the field a `custom_fields` change names, and per project and type the rows it resolves to (or why not). */
+    private ?CustomField $field = null;
+
+    private array $fieldRows = [];
+
+    public function __construct(private IssueService $issues, private UndoService $undo, private LinkService $links, private StatusService $statuses, private CurrentWorkspace $current, private CustomFieldService $fields, private FieldValueService $fieldValues) {}
 
     /** 4-D2: the most issues one bulk edit takes. */
     public static function limit(): int
@@ -61,7 +68,7 @@ class BulkEditService
         $out = ['items' => [], 'skipped' => [], 'unchanged' => [], 'warned' => []];
         $check = $this->checker($user, $changes);
         $wip = $this->wipCheck();
-        foreach ($query->with(['project', 'status', 'labels', 'fixVersions', 'affectsVersions', 'assignee', 'group', 'sprint'])->get() as $issue) {
+        foreach ($query->with(['project', 'status', 'labels', 'fixVersions', 'affectsVersions', 'assignee', 'group', 'sprint', ...($this->field ? ['fieldValues'] : [])])->get() as $issue) {
             [$reason, $status] = $check($issue);
             if ($reason) {
                 $out['skipped'][] = ['key' => $issue->key, 'reason' => $reason];
@@ -213,7 +220,7 @@ class BulkEditService
     /** One issue: all fields in one update with the version read at preview; its Undo data goes in $undo. Null, UNCHANGED, or why it was skipped. */
     private function update(User $user, Issue $issue, int $version, array $changes, bool $confirm, array &$undo): ?string
     {
-        $data = collect($changes)->only(['assignee', 'group', 'status', 'priority', 'sprint'])->all();
+        $data = collect($changes)->only(['assignee', 'group', 'status', 'priority', 'sprint', 'custom_fields'])->all();
         if (array_key_exists('estimate', $changes)) {
             // 10-R2: in each issue's project unit; UndoService puts it back through that column.
             $data['estimate'] = $changes['estimate'];
@@ -233,7 +240,7 @@ class BulkEditService
                 }
             }
         }
-        $before = $this->undo->forUpdate($issue, array_values(array_unique(array_intersect_key(self::FIELDS, $changes))), $user);
+        $before = $this->undo->forUpdate($issue, array_values(array_unique(array_intersect_key(self::FIELDS, $changes))), $user, array_keys($changes['custom_fields'] ?? []));
 
         return $this->attempt(function () use ($user, $issue, $version, $data, $confirm, $before, &$undo) {
             $issue = $this->issues->update($issue, $user, [...$data, 'version' => $version, 'confirm' => $confirm]);
@@ -270,6 +277,7 @@ class BulkEditService
         $labels = fn (array $names) => collect($names)->map(fn ($n) => Str::lower(trim($n)))->unique()->sort()->values()->all();
 
         return empty($changes['delete'])
+            && (! $this->field || $this->sameField($issue))
             && (! array_key_exists('assignee', $changes) || $same($issue->assignee?->email, $changes['assignee']))
             && (! array_key_exists('group', $changes) || $same($issue->group?->name, $changes['group']) || $same($issue->group?->handle, $changes['group']))
             && (! $status || $status->id === $issue->status_id)
@@ -346,6 +354,8 @@ class BulkEditService
     {
         $ability = empty($changes['delete']) ? 'update' : 'delete';
         $projects = [];
+        $this->field = isset($changes['custom_fields']) ? $this->bulkField($changes['custom_fields']) : null;
+        $this->fieldRows = [];
 
         return function (Issue $issue) use ($user, $changes, $ability, &$projects) {
             $project = $issue->project;
@@ -355,9 +365,50 @@ class BulkEditService
             return match (true) {
                 ! $project->isWritable() => [ProjectPolicy::archived($project), null],
                 ! $allowed => [$ability === 'delete' ? "You can't delete {$issue->key}." : "You can't edit {$issue->key}.", null],
-                default => [$reason ?? $this->versionRefusal($issue, $changes), $status],
+                default => [$reason ?? $this->versionRefusal($issue, $changes) ?? $this->fieldRefusal($issue, $changes), $status],
             };
         };
+    }
+
+    /** 11-R16: the one field a change names, live, in this workspace (an unknown one lists the workspace's fields). */
+    private function bulkField(array $change): CustomField
+    {
+        $field = $this->fields->resolve($this->current->get(), (string) array_key_first($change));
+
+        return $field->archived_at ? throw ValidationException::withMessages(['custom_fields' => "{$field->name} is archived."]) : $field;
+    }
+
+    /** 11-R16: "Task has no Severity", or the value's refusal for this project and type (worked out once per pair). */
+    private function fieldRefusal(Issue $issue, array $changes): ?string
+    {
+        if (! $this->field) {
+            return null;
+        }
+        $type = $issue->issueType;
+        $this->fieldRows[$issue->project_id.':'.$type->id] ??= (function () use ($issue, $type, $changes) {
+            if (! IssueTypeField::where('issue_type_id', $type->id)->where('custom_field_id', $this->field->id)->exists()) {
+                return "{$type->name} has no {$this->field->name}";
+            }
+            try {
+                return $this->fieldValues->resolve($issue->project, $type, $changes['custom_fields'], $issue)[$this->field->id] ?? [];
+            } catch (ValidationException $e) {
+                return collect($e->errors())->flatten()->first();
+            }
+        })();
+        $rows = $this->fieldRows[$issue->project_id.':'.$type->id];
+
+        return is_string($rows) ? $rows : null;
+    }
+
+    /** Whether $issue already holds the rows the change resolved to (checker() ran first). */
+    private function sameField(Issue $issue): bool
+    {
+        $norm = fn (array $r) => [isset($r['value_number']) ? CustomFieldService::number((string) $r['value_number']) : null, $r['value_text'] ?? null,
+            isset($r['value_date']) ? substr((string) $r['value_date'], 0, 10) : null, isset($r['value_user_id']) ? (int) $r['value_user_id'] : null];
+        $new = $this->fieldRows[$issue->project_id.':'.$issue->issue_type_id] ?? null;
+        $old = $issue->fieldValues->where('custom_field_id', $this->field->id)->sortBy('seq')->map(fn ($v) => $v->getAttributes())->values()->all();
+
+        return is_array($new) && array_map($norm, $new) === array_map($norm, $old);
     }
 
     /** 8-R8: an unknown or archived name refuses the issue with the project's valid list (the check an issue save makes; one it already holds never fails, 8-R5). */

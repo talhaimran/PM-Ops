@@ -11,6 +11,7 @@ use App\Http\Resources\ProjectResource;
 use App\Models\Project;
 use App\Services\AiSettingsService;
 use App\Services\CurrentWorkspace;
+use App\Services\FieldValueService;
 use App\Services\FilterService;
 use App\Services\IssueService;
 use App\Services\ProjectService;
@@ -26,7 +27,7 @@ class IssueListController extends Controller
 {
     use PresentsIssue;
 
-    public function __construct(private ProjectService $projects, private IssueService $issues, private CurrentWorkspace $current, private FilterService $filters, private SavedFilterService $saved) {}
+    public function __construct(private ProjectService $projects, private IssueService $issues, private CurrentWorkspace $current, private FilterService $filters, private SavedFilterService $saved, private FieldValueService $fieldValues) {}
 
     public function index(IssueListRequest $request, Project $project): Response
     {
@@ -41,6 +42,7 @@ class IssueListController extends Controller
             'sort' => $params['sort'] ?? null,
             'filter_options' => $this->filters->options($request->user(), $project),
             'sorts' => IssueService::SORTS,
+            'columns' => $this->columns($params),
             'options' => $this->projects->issueOptions($project),
             'can' => ['contribute' => $request->user()->can('contribute', $project)],
             ...$this->saved->forPage($request->user(), $project),
@@ -68,6 +70,7 @@ class IssueListController extends Controller
             'filter' => (object) $this->filters->normalize($params, $request->user()),
             'sort' => $params['sort'] ?? null,
             'filter_options' => $this->filters->options($request->user()),
+            'columns' => $this->columns($params),
             ...$this->saved->forPage($request->user()),
             // Bulk edit is offered when at least one project in reach takes writes from this person.
             // From my_role, one query: Owners and Admins who haven't joined a project can't write there (ProjectPolicy joinFirst).
@@ -75,6 +78,13 @@ class IssueListController extends Controller
             // B-R10: the selection can start runs when a provider and Mode C are on; each project's own switch is checked at start.
             'ask' => $this->canAsk() ? $this->askAgent($request->user(), $this->current->id()) : null,
         ]);
+    }
+
+    /** 11-R15: the field columns chosen (`columns=key,key`); each row's values are in its `custom_fields`. */
+    private function columns(array $params): array
+    {
+        return $this->fieldValues->columns($this->current->id(), $params['columns'] ?? null)
+            ->map(fn ($f) => ['key' => $f->key, 'name' => $f->name, 'type' => $f->type->value])->all();
     }
 
     private function canAsk(): bool

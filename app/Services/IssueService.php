@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\DateShift;
+use App\Enums\FieldType;
 use App\Enums\IssuePriority;
 use App\Enums\LinkType;
 use App\Enums\Resolution;
@@ -808,6 +809,9 @@ class IssueService
         $sort = $sort ?: '-key';
         $direction = str_starts_with($sort, '-') ? 'desc' : 'asc';
         $field = ltrim($sort, '-');
+        if (str_starts_with($field, 'field.')) {
+            return $this->sortByField($query, substr($field, 6), $direction)->orderBy('issues.id', $direction);
+        }
 
         match ($field) {
             'key' => $query->orderBy('issues.project_id', $direction)->orderBy('issues.number', $direction),
@@ -826,6 +830,26 @@ class IssueService
         };
 
         return $query->orderBy('issues.id', $direction);
+    }
+
+    /**
+     * 11-R14: by a field's value where the field is on the issue's type, empty last in both directions. A select sorts by
+     * option order (11-R8), a person by name, a checkbox ticked first.
+     */
+    private function sortByField(Builder $query, string $key, string $direction): Builder
+    {
+        $field = $this->filters->sortField($key);
+        $value = DB::table('issue_field_values as v')->join('issue_type_fields as b', 'b.custom_field_id', '=', 'v.custom_field_id')
+            ->whereColumn('v.issue_id', 'issues.id')->whereColumn('b.issue_type_id', 'issues.issue_type_id')->where('v.custom_field_id', $field->id)->where('v.seq', 0);
+        $ids = array_map('intval', array_column($field->options ?? [], 'id'));
+        match ($field->type) {
+            FieldType::Select => $value->selectRaw($ids ? 'FIELD(v.value_number, '.implode(', ', $ids).')' : 'v.value_number'),
+            FieldType::User => $value->join('users as u', 'u.id', '=', 'v.value_user_id')->select('u.name'),
+            FieldType::Date => $value->select('v.value_date'),
+            default => $value->select('v.value_number'),
+        };
+
+        return $query->orderByRaw('('.$value->toSql().') is null', $value->getBindings())->orderBy($value, $direction);
     }
 
     /** $field of the issue's status mapping in its own project, as an order-by subquery. */

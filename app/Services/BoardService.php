@@ -27,7 +27,7 @@ class BoardService
     /** shortcut: one capped query for the whole board; paginate per column if projects outgrow it. */
     public const LIMIT = 500;
 
-    public function __construct(private IssueService $issues, private RankService $ranks, private AuditLogger $audit, private CurrentWorkspace $current) {}
+    public function __construct(private IssueService $issues, private RankService $ranks, private AuditLogger $audit, private CurrentWorkspace $current, private FieldValueService $fieldValues) {}
 
     /**
      * Columns in order, each with its level 0 and −1 issues (9-D1) sorted by rank; each card knows whether $viewer sees it blocked.
@@ -50,6 +50,9 @@ class BoardService
             ->limit(self::LIMIT + 1)
             ->get()
             ->each->setRelation('project', $project);
+        // 11-R15: each card's on_card fields with a value, loaded for the whole board at once.
+        $this->fieldValues->loadFor($issues);
+        $issues->each(fn (Issue $i) => $i->setAttribute('card_fields', $this->fieldValues->cardFields($i)));
         $cleared = $cutoff ? $base()->tap(fn ($q) => self::cleared($q, $cutoff))->reorder()->groupBy('issues.status_id')->selectRaw('issues.status_id, count(*) as n')->pluck('n', 'status_id') : collect();
 
         $columns = $project->columns()->with(['statuses', 'wipLimit'])->get();

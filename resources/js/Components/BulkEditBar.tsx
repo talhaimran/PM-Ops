@@ -1,5 +1,8 @@
 import DangerButton from '@/Components/DangerButton';
+import CustomFieldInput from '@/Components/CustomFieldInput';
 import { selectClass } from '@/Components/IssueFormModal';
+import { isEmpty } from '@/customFields';
+import type { PageProps } from '@/types';
 import { moveQuestions } from '@/board';
 import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
@@ -7,11 +10,12 @@ import SecondaryButton from '@/Components/SecondaryButton';
 import WarningConfirm from '@/Components/WarningConfirm';
 import { Filter, FilterOptions } from '@/filters';
 import { DialogTitle } from '@headlessui/react';
-import { router } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
 import { X } from 'lucide-react';
 import { PropsWithChildren, useState } from 'react';
 
-type Field = 'status' | 'assignee' | 'group' | 'priority' | 'labels_add' | 'labels_remove' | 'fix_versions_add' | 'fix_versions_remove' | 'affects_versions_add' | 'affects_versions_remove' | 'sprint' | 'estimate' | 'delete';
+/** `cf:<key>` is one custom field (11-R16): Set a value or Clear it. */
+type Field = `cf:${string}` | 'status' | 'assignee' | 'group' | 'priority' | 'labels_add' | 'labels_remove' | 'fix_versions_add' | 'fix_versions_remove' | 'affects_versions_add' | 'affects_versions_remove' | 'sprint' | 'estimate' | 'delete';
 type Skip = { key: string; reason: string };
 export type Preview = { items: { key: string; version: number }[]; skipped: Skip[]; unchanged: string[]; warned: { key: string; code: 'confirm' | 'wip_limit'; message: string }[] };
 export type Bulk = { preview?: Preview; result?: { applied: string[]; skipped: Skip[]; unchanged: string[] } };
@@ -41,7 +45,7 @@ export const issues = (n: number) => `${n} ${n === 1 ? 'issue' : 'issues'}`;
 export const alreadySet = (keys: string[]): Skip[] => keys.map((key) => ({ key, reason: `${key} already has this value.` }));
 
 /** Spec 5.1: "Change priority on 34 issues", "Delete 12 issues". */
-const title = (field: Field, n: number) => (field === 'delete' ? `Delete ${issues(n)}` : `Change ${FIELDS.find((f) => f.value === field)!.noun} on ${issues(n)}`);
+const title = (field: Field, n: number, name = '') => (field === 'delete' ? `Delete ${issues(n)}` : `Change ${FIELDS.find((f) => f.value === field)?.noun ?? name} on ${issues(n)}`);
 
 /**
  * 4-R15/R16: the bar over a selection (or "all N matching" the current filter). Preview lists what will be skipped and
@@ -71,6 +75,12 @@ export default function BulkEditBar({
     const [field, setField] = useState<Field>('status');
     // null: nothing chosen yet; '' is Unassigned or Backlog.
     const [value, setValue] = useState<string | null>(null);
+    // 11-R16: a custom field is Set to a value (shaped as the field's input gives it) or Cleared.
+    const [mode, setMode] = useState<'set' | 'clear'>('set');
+    const [fieldValue, setFieldValue] = useState<unknown>(null);
+    const defs = Object.values(usePage<PageProps>().props.field_defs ?? {}).flatMap((d) => d.fields);
+    const live = defs.filter((f, i) => defs.findIndex((g) => g.key === f.key) === i);
+    const custom = field.startsWith('cf:') ? live.find((f) => f.key === field.slice(3)) : undefined;
     const [preview, setPreview] = useState<Preview | null>(null);
     const [result, setResult] = useState<{ applied: number; skipped: Skip[]; unchanged: string[] } | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -92,9 +102,10 @@ export default function BulkEditBar({
         ])),
         sprint: [{ value: '', label: 'Backlog' }, ...options.sprints.map((s) => ({ value: s, label: s }))],
     };
-    const ready = field === 'delete' || field === 'estimate' || value !== null;
+    const ready = custom ? mode === 'clear' || !isEmpty(fieldValue) : field === 'delete' || field === 'estimate' || value !== null;
 
     const changes = () => {
+        if (custom) return { custom_fields: { [custom.key]: mode === 'clear' ? null : fieldValue } };
         if (field === 'delete') return { delete: true };
         if (field.endsWith('_add') || field.endsWith('_remove')) return { [field]: [value] };
         if (field === 'estimate') return { estimate: value === null || value === '' ? null : Number(value) };
@@ -163,6 +174,8 @@ export default function BulkEditBar({
                         onChange={(e) => {
                             setField(e.target.value as Field);
                             setValue(null);
+                            setFieldValue(null);
+                            setMode('set');
                         }}
                     >
                         {FIELDS.filter((f) => sprints || f.value !== 'sprint').map((f) => (
@@ -170,7 +183,29 @@ export default function BulkEditBar({
                                 {f.label}
                             </option>
                         ))}
+                        {live.length > 0 && (
+                            <optgroup label="Custom fields">
+                                {live.map((f) => (
+                                    <option key={f.key} value={`cf:${f.key}`}>
+                                        {f.name}
+                                    </option>
+                                ))}
+                            </optgroup>
+                        )}
                     </select>
+                    {custom && (
+                        <>
+                            <select aria-label="Set or clear" className={selectClass} value={mode} onChange={(e) => setMode(e.target.value as 'set' | 'clear')}>
+                                <option value="set">Set to</option>
+                                <option value="clear">Clear</option>
+                            </select>
+                            {mode === 'set' && (
+                                <span className="min-w-40">
+                                    <CustomFieldInput key={custom.key} id="bulk-field-value" def={custom} value={fieldValue} members={options.members} onChange={setFieldValue} />
+                                </span>
+                            )}
+                        </>
+                    )}
                     {choices[field] && (
                         <select aria-label="New value" className={selectClass} value={value ?? NONE} onChange={(e) => setValue(e.target.value)}>
                             <option value={NONE} disabled>
@@ -234,7 +269,7 @@ export default function BulkEditBar({
                 <div className="space-y-4 p-6">
                     {preview && (
                         <>
-                            <DialogTitle className="text-heading-xl text-text">{title(field, preview.items.length)}</DialogTitle>
+                            <DialogTitle className="text-heading-xl text-text">{title(field, preview.items.length, custom?.name)}</DialogTitle>
                             {preview.items.length === 0 && <p className="text-md text-muted">Nothing to change: every selected issue is skipped or already set.</p>}
                             <Skipped items={preview.skipped} heading="Skipped" />
                             <Skipped items={alreadySet(preview.unchanged)} heading="Already set" />

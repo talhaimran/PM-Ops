@@ -160,12 +160,29 @@ test('field changes don\'t notify watchers (label-like edits, 7.10)', function (
     expect(InboxItem::where('user_id', $this->bob->id)->count())->toBe(0);
 });
 
-test('refs resolve in one query as the column collation compares, a name before another field\'s equal key', function () {
+test('refs resolve in one query: the exact key, else a name as the column collation compares, else a key in any case', function () {
     $field = fn (int $id, string $name, string $key) => (new CustomField)->forceFill(['id' => $id, 'name' => $name, 'key' => $key]);
     $fields = (new CustomField)->newCollection([$field(1, 'Café crème', 'cafe_creme'), $field(2, 'Owner', 'team'), $field(3, 'team', 'squad')]);
 
     DB::enableQueryLog();
-    $found = app(CustomFieldService::class)->resolveMany($fields, ['cafe creme', ' CAFE_CREME ', 'team', 'OWNER', 'nope']);
+    $found = app(CustomFieldService::class)->resolveMany($fields, ['cafe creme', ' CAFE_CREME ', 'team', 'OWNER', 'nope', 'TEAM']);
     expect(count(DB::getQueryLog()))->toBe(1)
-        ->and(array_map(fn ($f) => $f?->id, $found))->toBe([1, 1, 3, 2, null]);
+        ->and(array_map(fn ($f) => $f?->id, $found))->toBe([1, 1, 2, 2, null, 3]);
+});
+
+test('PR 4 review: a key wins over another field now named like it; a name, then a key in any case, otherwise (11-R2)', function () {
+    $fields = app(CustomFieldService::class);
+    $fields->update(field($this->ws, 'severity'), $this->ann, ['name' => 'Impact']);
+    $new = $fields->create($this->ws, $this->ann, ['name' => 'Severity', 'type' => 'select', 'options' => ['Low', 'High'], 'confirm' => true]);
+    app(IssueTypeService::class)->setFields($this->bugType, $this->ann, [['field' => 'severity'], ['field' => $new->key]]);
+
+    expect($fields->resolve($this->ws, 'severity')->name)->toBe('Impact')
+        ->and($fields->resolve($this->ws, 'Severity')->key)->toBe($new->key)
+        ->and($fields->resolve($this->ws, 'SEVERITY')->key)->toBe($new->key)
+        ->and($fields->resolve($this->ws, 'IMPACT')->key)->toBe('severity')
+        ->and($fields->resolve($this->ws, strtoupper($new->key))->key)->toBe($new->key);
+
+    ($this->set)(['severity' => 'S2']);
+    ($this->set)(['Severity' => 'High']);
+    expect(($this->out)($this->bug->fresh()))->toBe(['severity' => 'S2', $new->key => 'High']);
 });

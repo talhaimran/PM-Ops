@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Console\Commands\PurgeDeletedIssues;
 use App\Enums\Entitlement;
 use App\Enums\FieldType;
 use App\Exceptions\PlanLimitReached;
@@ -153,14 +154,15 @@ class CustomFieldService
     }
 
     /**
-     * A field of $workspace by name or key, any case; a name wins over another field's equal key. In a transaction the
-     * row is share-locked until commit, so an archive, option change or delete of it waits for the write that read it.
+     * A field of $workspace by key or name, in resolveMany()'s order. In a transaction the candidate rows are share-locked
+     * until commit, so an archive, option change or delete of the field waits for the write that read it.
      */
     public function resolve(Workspace $workspace, string $ref, string $field = 'custom_fields'): CustomField
     {
         $ref = trim($ref);
-        $found = $this->inLockOrder($workspace->id)->reorder()->where(fn ($q) => $q->where('name', $ref)->orWhere('key', $ref))->orderByRaw('name = ? desc', [$ref])
-            ->when(DB::transactionLevel() > 0, fn ($q) => $q->sharedLock())->first();
+        $candidates = $this->inLockOrder($workspace->id)->where(fn ($q) => $q->where('name', $ref)->orWhere('key', $ref))
+            ->when(DB::transactionLevel() > 0, fn ($q) => $q->sharedLock())->get();
+        $found = $this->resolveMany($candidates, [$ref])[0];
 
         return $found ?? throw ValidationException::withMessages([
             $field => "Unknown field \"{$ref}\". Fields in this workspace: ".$workspace->customFields()->live()->orderBy('id')->pluck('name')->implode(', ').'.',
@@ -272,9 +274,10 @@ class CustomFieldService
     }
 
     /**
-     * Which of $fields each of $refs names (name or key, compared as resolve() does: by the connection's collation, the
-     * columns' own, so case and accents match the same way; a name wins over another field's equal key), in one query
-     * over the given rows only: it reads no table, so it takes no lock and sees exactly the rows the caller locked.
+     * Which of $fields each of $refs names, the one order every field lookup uses (issue input, filters, plain-English
+     * search, resolve()): the exact key (binary: keys are fixed, 11-R2, so saved filters and agents keep their field after
+     * a rename), else a name in any case, else a key in any case (by the connection's collation, the columns' own). One
+     * query over the given rows only: it reads no table, so it takes no lock and sees exactly the rows the caller locked.
      *
      * @param  Collection<int, CustomField>  $fields
      * @param  list<string>  $refs
@@ -290,12 +293,12 @@ class CustomFieldService
         $rows = fn (int $n, string $cols) => implode(' union all ', array_fill(0, $n, "select {$cols}"));
         $matches = DB::select(
             'select r.i, f.id from ('.$rows(count($refs), '? as ref, ? as i').') r join ('.$rows($fields->count(), '? as id, ? as name, ? as k').') f'
-            .' on f.name = r.ref or f.k = r.ref order by r.i, f.name = r.ref',
+            .' on f.name = r.ref or f.k = r.ref order by r.i, case when cast(f.k as binary) = cast(r.ref as binary) then 3 when f.name = r.ref then 2 else 1 end',
             [...collect($refs)->flatMap(fn ($r, $i) => [$r, $i]), ...$fields->flatMap(fn ($f) => [$f->id, $f->name, $f->key])],
         );
         $byId = $fields->keyBy('id');
         foreach ($matches as $m) {
-            $found[(int) $m->i] = $byId[(int) $m->id]; // name matches sort last, so they win
+            $found[(int) $m->i] = $byId[(int) $m->id]; // the best match sorts last, so it wins
         }
 
         return $found;
@@ -427,6 +430,8 @@ class CustomFieldService
             $name !== '' || $fail('An option needs a name.');
             mb_strlen($name) <= 60 || $fail('An option name is at most 60 characters.');
             str_contains($name, ',') && $fail("An option name can't contain a comma.");
+            // Lowercase none is the Empty filter keyword (FilterService::fieldValue); older ones were renamed to None by a migration.
+            $name === 'none' && $fail('Option name "none" is kept for the Empty filter. Use None instead.');
             isset($seen[$lower = mb_strtolower($name)]) && $fail("\"{$name}\" is listed twice.");
             $seen[$lower] = true;
             if ($item['id'] !== null) {
@@ -442,7 +447,10 @@ class CustomFieldService
         return $items;
     }
 
-    /** 11-R8: an option still held by a value (soft-deleted issues included) or a type's default can't be removed. */
+    /**
+     * 11-R8: an option still held by a value (soft-deleted issues and archived projects included, counted apart) or a type's default can't be removed.
+     * When the person can see some live ones, `options_link` is the Search page filtered to the option (their projects only).
+     */
     private function ensureOptionsUnused(CustomField $field, array $removed, User $actor): void
     {
         if (! $removed) {
@@ -450,17 +458,31 @@ class CustomFieldService
         }
         $in = implode(',', array_map('intval', $actor->accessibleProjects()->pluck('projects.id')->all() ?: [0]));
         // One locking read for every removed option: issues holding it, and how many of those the person can see.
+        // Seen: what Search lists (live, active project); deleted and archived-project issues are counted apart.
         $used = DB::table('issue_field_values')->join('issues', 'issues.id', '=', 'issue_field_values.issue_id')
+            ->join('projects', 'projects.id', '=', 'issues.project_id')
             ->where('custom_field_id', $field->id)->whereIn('value_number', $removed)->groupBy('value_number')->sharedLock()
-            ->selectRaw("value_number, count(distinct issues.id) as total, count(distinct case when issues.project_id in ({$in}) then issues.id end) as seen")
+            ->selectRaw("value_number, count(distinct issues.id) as total,
+                count(distinct case when issues.project_id in ({$in}) and issues.deleted_at is null and projects.archived_at is null then issues.id end) as seen,
+                count(distinct case when issues.project_id in ({$in}) and issues.deleted_at is not null then issues.id end) as deleted,
+                count(distinct case when issues.project_id in ({$in}) and issues.deleted_at is null and projects.archived_at is not null then issues.id end) as archived")
             ->get()->keyBy(fn ($r) => (int) $r->value_number);
         foreach ($removed as $id) {
             $name = collect($field->options)->firstWhere('id', $id)['name'];
             if ($row = $used->get($id)) {
-                $seen = (int) $row->seen;
-                $more = $seen < (int) $row->total ? ($seen ? ', and others in projects you can\'t see' : ' in projects you can\'t see') : '';
-                $count = $seen ? " {$seen} ".str('issue')->plural($seen) : ' issues';
-                throw ValidationException::withMessages(['options' => "{$name} is used by{$count}{$more}. Change them first."]);
+                [$seen, $deleted, $archived] = [(int) $row->seen, (int) $row->deleted, (int) $row->archived];
+                $counts = array_values(array_filter([
+                    $seen ? "{$seen} ".str('issue')->plural($seen) : null,
+                    $deleted ? "{$deleted} deleted ".str('issue')->plural($deleted) : null,
+                    $archived ? ($archived === 1 ? '1 issue in an archived project' : "{$archived} issues in archived projects") : null,
+                ]));
+                $more = $seen + $deleted + $archived < (int) $row->total ? ($counts ? ', and others in projects you can\'t see' : ' in projects you can\'t see') : '';
+                $count = ' '.($counts ? collect($counts)->join(', ', ' and ') : 'issues');
+                $gone = ($deleted ? ' Deleted issues are removed for good '.PurgeDeletedIssues::DAYS.' days after deletion.' : '')
+                    .($archived ? ' Restore an archived project to change its issues.' : '');
+                throw ValidationException::withMessages(['options' => "{$name} is used by{$count}{$more}. Change them first.{$gone}", ...($seen ? [
+                    'options_link' => route('search', ['workspace' => Workspace::whereKey($field->workspace_id)->value('slug')], false).'?'.http_build_query(['custom_fields' => [$field->key => [$name]]]),
+                ] : [])]);
             }
             // JSON_CONTAINS matches a select's id and a multi-select's list alike.
             $types = IssueTypeField::join('issue_types', 'issue_types.id', '=', 'issue_type_fields.issue_type_id')

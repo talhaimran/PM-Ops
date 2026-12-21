@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\Entitlement;
+use App\Enums\FieldType;
 use App\Enums\FilterVisibility;
 use App\Enums\IssuePriority;
 use App\Enums\LinkType;
@@ -14,6 +15,7 @@ use App\Http\Resources\IssueCardResource;
 use App\Models\Activity;
 use App\Models\ApprovalRequest;
 use App\Models\Column;
+use App\Models\CustomField;
 use App\Models\Dashboard;
 use App\Models\DashboardWidget;
 use App\Models\Issue;
@@ -29,6 +31,7 @@ use App\Models\Workspace;
 use App\Support\HistoryWindow;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -517,7 +520,8 @@ class DashboardService
         $rules = match ($type) {
             'assigned_to_me', 'watching', 'my_mentions', 'pending_approvals' => [],
             'saved_filter' => ['saved_filter' => ['required', 'integer', 'min:1'], 'display' => ['nullable', 'in:list,count']],
-            'breakdown' => ['project' => $project, 'by' => ['nullable', 'in:status,priority,assignee,type'], 'chart' => ['nullable', 'in:pie,bar']],
+            // 11-R15: or field:<key or name> (FieldBreakdown kinds).
+            'breakdown' => ['project' => $project, 'by' => ['nullable', 'string', 'max:60', 'regex:/^(status|priority|assignee|type|field:.+)$/'], 'chart' => ['nullable', 'in:pie,bar']],
             'created_vs_resolved' => ['project' => $project, 'days' => ['nullable', 'integer', 'min:7', 'max:90']],
             'version_progress' => ['project' => $project, 'version' => ['required', 'string', 'max:60']],
             default => ['project' => $project],
@@ -527,7 +531,7 @@ class DashboardService
 
         return match ($type) {
             'saved_filter' => ['saved_filter_id' => $this->savedFilters->find($user, $data['saved_filter'])->id, 'display' => $data['display'] ?? 'list'],
-            'breakdown' => [...$stored, 'by' => $data['by'] ?? 'status', 'chart' => $data['chart'] ?? 'pie'],
+            'breakdown' => [...$stored, 'by' => str_starts_with($by = $data['by'] ?? 'status', 'field:') ? 'field:'.$this->breakdownField(substr($by, 6))->key : $by, 'chart' => $data['chart'] ?? 'pie'],
             'created_vs_resolved' => [...$stored, 'days' => (int) ($data['days'] ?? 30)],
             'version_progress' => [...$stored, 'version_id' => $this->versions->resolve($found, $data['version'])->id],
             default => $stored,
@@ -612,10 +616,31 @@ class DashboardService
         return [$report, $report['meta']['history_limited']];
     }
 
-    /** Issue counts by status (all issues), or by priority, assignee or type (open issues). */
+    /**
+     * 11-R15: a breakdown's field (key or name) in the current workspace: live, and a select, multi-select, user or checkbox.
+     *
+     * @throws ValidationException saying why not
+     */
+    private function breakdownField(string $ref): CustomField
+    {
+        $field = app(CustomFieldService::class)->resolve($this->current->get(), $ref, 'by');
+        if ($field->archived_at) {
+            throw ValidationException::withMessages(['by' => "{$field->name} is archived."]);
+        }
+        if (! in_array($field->type, [FieldType::Select, FieldType::MultiSelect, FieldType::User, FieldType::Checkbox], true)) {
+            throw ValidationException::withMessages(['by' => "{$field->name} can't be a breakdown: it's a {$field->type->label()} field. Breakdowns take select, multi-select, user and checkbox fields."]);
+        }
+
+        return $field;
+    }
+
+    /** Issue counts by status (all issues), or by priority, assignee, type or a field (open issues). */
     private function breakdown(Project $project, User $viewer, string $by, string $chart): array
     {
         $query = Issue::visibleTo($viewer)->where('issues.project_id', $project->id)->when($by !== 'status', fn ($q) => $q->open())->toBase();
+        if (str_starts_with($by, 'field:')) {
+            return ['by' => $by, 'chart' => $chart, 'rows' => $this->fieldBreakdown($query, $project->workspace_id, substr($by, 6))];
+        }
         $rows = match ($by) {
             'status' => $query->join('statuses', 'statuses.id', '=', 'issues.status_id')->groupBy('statuses.id', 'statuses.name', 'statuses.color', 'statuses.category')
                 ->selectRaw('statuses.name as label, statuses.color, statuses.category, count(*) as count')->orderByDesc('count')->orderBy('label')->get(),
@@ -630,6 +655,35 @@ class DashboardService
         };
 
         return ['by' => $by, 'chart' => $chart, 'rows' => $rows->map(fn ($r) => [...(array) $r, 'count' => (int) $r->count])->all()];
+    }
+
+    /**
+     * 11-R15: open issues per value of a field where it is on the issue's type (a multi-select counts an issue once per
+     * option), options in their order, people by count, then None (a checkbox: Yes, then No). Four queries.
+     *
+     * @return list<array{label: string, count: int}>
+     */
+    private function fieldBreakdown(QueryBuilder $query, int $workspaceId, string $key): array
+    {
+        $field = CustomField::where('workspace_id', $workspaceId)->where('key', $key)->first();
+        if (! $field || $field->archived_at) {
+            throw ValidationException::withMessages(['by' => $field ? "{$field->name} is archived." : 'That field no longer exists. Pick another breakdown.']);
+        }
+        $onType = DB::table('issue_type_fields')->where('custom_field_id', $field->id)->select('issue_type_id');
+        $counts = (clone $query)->join('issue_field_values as v', 'v.issue_id', '=', 'issues.id')->where('v.custom_field_id', $field->id)->whereIn('issues.issue_type_id', $onType)
+            ->groupBy('v.value_number', 'v.value_user_id')->selectRaw('v.value_number, v.value_user_id, count(distinct issues.id) as n')->get();
+        $with = (clone $query)->whereIn('issues.id', DB::table('issue_field_values')->where('custom_field_id', $field->id)->select('issue_id'))->whereIn('issues.issue_type_id', $onType)->count();
+        $none = (clone $query)->count() - $with;
+
+        $rows = match ($field->type) {
+            FieldType::User => (fn ($names) => $counts->map(fn ($r) => ['label' => $names[$r->value_user_id] ?? '', 'count' => (int) $r->n])
+                ->sortBy(fn ($r) => [-$r['count'], $r['label']])->values()->all())(User::whereIn('id', $counts->pluck('value_user_id'))->pluck('name', 'id')),
+            FieldType::Checkbox => $with ? [['label' => 'Yes', 'count' => $with]] : [],
+            default => collect($field->options)->map(fn ($o) => ['label' => $o['name'], 'count' => (int) ($counts->first(fn ($r) => (int) $r->value_number === $o['id'])->n ?? 0)])
+                ->filter(fn ($r) => $r['count'] > 0)->values()->all(),
+        };
+
+        return [...$rows, ...($none > 0 ? [['label' => $field->type === FieldType::Checkbox ? 'No' : 'None', 'count' => $none]] : [])];
     }
 
     /** Issues created and resolved per UTC day over the last $days, clipped by the plan (10-R7). */

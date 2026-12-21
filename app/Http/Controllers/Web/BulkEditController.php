@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Web;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Bulk\BulkEditRequest;
 use App\Services\BulkEditService;
+use App\Services\CurrentWorkspace;
+use App\Services\CustomFieldService;
 use Illuminate\Http\RedirectResponse;
 
 /** 4-R16, 4-R17: the bulk edit bar on Search and the project list. Web only; each issue is checked on its own in the service. */
@@ -55,6 +57,10 @@ class BulkEditController extends Controller
             return "Deleted {$issues}";
         }
         $names = collect(self::NAMES)->only(array_keys($changes))->unique();
+        if (isset($changes['custom_fields'])) {
+            // 11-R16: the field by its name; apply() already resolved it.
+            $names->push(app(CustomFieldService::class)->resolve(app(CurrentWorkspace::class)->get(), (string) array_key_first($changes['custom_fields']))->name);
+        }
 
         return $names->count() === 1 ? "Changed {$names->first()} on {$issues}" : "Changed {$issues}";
     }

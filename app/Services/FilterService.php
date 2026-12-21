@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\FieldType;
 use App\Enums\IssuePriority;
 use App\Enums\LinkType;
 use App\Enums\Resolution;
@@ -12,6 +13,7 @@ use App\Models\Activity;
 use App\Models\Agent;
 use App\Models\Attachment;
 use App\Models\Comment;
+use App\Models\CustomField;
 use App\Models\DevLink;
 use App\Models\Group;
 use App\Models\Issue;
@@ -29,6 +31,7 @@ use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -43,7 +46,7 @@ class FilterService
         'project', 'type', 'status', 'category', 'resolution', 'priority', 'label', 'fix_version', 'affects_version',
         'assignee', 'reporter', 'watcher', 'mentioned', 'group',
         'created', 'updated', 'resolved', 'due', 'start', 'overdue',
-        'sprint', 'parent', 'epic', 'estimate',
+        'sprint', 'parent', 'epic', 'estimate', 'custom_fields',
         'blocked', 'blocked_by', 'predecessors_open', 'linked_to',
         'q', 'changed_by_agent', 'via', 'by_agent', 'has_attachments',
         'has_open_pr', 'pr_merged', 'has_branch', 'cleared',
@@ -103,7 +106,7 @@ class FilterService
 
                 continue;
             }
-            $value = $this->canonical($field, $value);
+            $value = $field === 'custom_fields' ? ($value ? $this->customFields($value, $errors) : null) : $this->canonical($field, $value);
             if ($field === 'watcher' && $watching) {
                 $value = array_values(array_unique([...($value ?? []), 'me']));
             }
@@ -181,6 +184,7 @@ class FilterService
             // 10-R2: in each issue's own project unit.
             ->when(isset($f['estimate']['min']), fn ($q) => $q->whereRaw(Issue::ESTIMATE_SQL.' >= ?', [$f['estimate']['min']]))
             ->when(isset($f['estimate']['max']), fn ($q) => $q->whereRaw(Issue::ESTIMATE_SQL.' <= ?', [$f['estimate']['max']]))
+            ->when($f['custom_fields'] ?? null, fn ($q, $v) => $this->applyFields($q, $v, $viewer))
             ->when(isset($f['blocked']), fn ($q) => $f['blocked']
                 ? $q->whereHas('blockers', fn ($b) => $b->visibleTo($viewer)->open())
                 : $q->whereDoesntHave('blockers', fn ($b) => $b->visibleTo($viewer)->open()))
@@ -276,6 +280,15 @@ class FilterService
                     'type' => 'object', 'additionalProperties' => false, 'description' => 'Estimate {min, max}, inclusive, in each issue\'s project unit (story points or hours).',
                     'properties' => ['min' => ['type' => 'number', 'minimum' => 0], 'max' => ['type' => 'number', 'minimum' => 0]],
                 ],
+                'custom_fields' => [
+                    'type' => 'object',
+                    'description' => 'Custom fields, by field key (or name), e.g. {"severity": ["S1", "S2"], "reviewer": "me", "approved": true}. Select and multi-select: option names (any of them) or "none" (no value); user: emails, "me" or "none"; date: {from, to} as the date filters take; number: {min, max}; checkbox: true or false (false: not ticked). Text and URL fields aren\'t filters. An unknown or archived field matches nothing.',
+                    'additionalProperties' => ['anyOf' => [
+                        ['type' => 'string'], ['type' => 'boolean'], ['type' => 'array', 'items' => ['type' => 'string'], 'maxItems' => self::MAX_VALUES],
+                        ['type' => 'object', 'additionalProperties' => false, 'properties' => ['from' => ['type' => 'string'], 'to' => ['type' => 'string']]],
+                        ['type' => 'object', 'additionalProperties' => false, 'properties' => ['min' => ['type' => 'number'], 'max' => ['type' => 'number']]],
+                    ]],
+                ],
                 'blocked' => $bool('true: has an unresolved blocker you can see; false: hasn\'t.'),
                 'blocked_by' => $list('Issue key: the issues it blocks.'),
                 'predecessors_open' => $bool('true: follows an issue you can see that isn\'t resolved; false: doesn\'t.'),
@@ -324,6 +337,9 @@ class FilterService
             'members' => fn () => User::whereIn('id', DB::table('project_user')->whereIn('project_id', $ids)->select('user_id'))->orderBy('name')->limit($limit)->get(['name', 'email'])
                 ->map(fn ($u) => ['name' => $u->name, 'email' => $u->email])->all(),
             'groups' => fn () => Group::where('workspace_id', $workspaceId())->orderBy('name')->limit($limit)->pluck('name')->unique()->values()->all(),
+            // 11-R14: definitions only (users come from `members`), live fields on at least one type.
+            'custom_fields' => fn () => $this->liveFields($workspaceId(), fn (FieldType $t) => $t->filterable())
+                ->map(fn (CustomField $f) => ['key' => $f->key, 'name' => $f->name, 'type' => $f->type->value, 'options' => collect($f->options ?? [])->pluck('name')->all()])->values()->all(),
             'agents' => fn () => Agent::whereIn('id', Activity::whereIn('issue_id', Issue::whereIn('project_id', $ids)->select('id'))->whereNotNull('agent_id')->select('agent_id'))
                 ->with('owner:id,name')->orderBy('name')->limit($limit)->get()->map(fn ($a) => ['value' => $a->name, 'label' => $a->name.' · '.explode(' ', $a->owner->name)[0].'’s agent'])->all(),
         ];
@@ -378,8 +394,155 @@ class FilterService
         if ($field === 'q') {
             return is_string($value) && mb_strlen($value) <= 100 ? null : 'The q filter takes text of up to 100 characters.';
         }
+        if ($field === 'custom_fields') {
+            return self::fieldsShaped($value) ? null : 'The custom_fields filter takes {field key: value}: option names, emails, me or none for select, multi-select and user fields; {from, to} for dates; {min, max} for numbers; true or false for checkboxes.';
+        }
 
         return null;
+    }
+
+    /** {key: value} where each value is text, a boolean, a list of text, or {from, to} / {min, max}; checked before any lookup. */
+    private static function fieldsShaped(mixed $value): bool
+    {
+        $text = fn ($v) => is_string($v) && mb_strlen($v) <= 255;
+        $scalar = fn ($v) => $v === null || is_bool($v) || is_int($v) || is_float($v) || $text($v);
+
+        return is_array($value) && ($value === [] || ! array_is_list($value)) && count($value) <= 50
+            && collect($value)->every(fn ($v, $k) => mb_strlen((string) $k) <= 40 && match (true) {
+                ! is_array($v) => $scalar($v),
+                array_is_list($v) => count($v) <= self::MAX_VALUES && collect($v)->every(fn ($x) => $x === null || $text($x)),
+                default => ! array_diff_key($v, array_flip(['from', 'to', 'min', 'max'])) && collect($v)->every(fn ($b) => $scalar($b) && ! is_bool($b)),
+            });
+    }
+
+    /**
+     * 11-R14: the canonical custom_fields filter, by key in key order. A field this workspace doesn't have (or has archived)
+     * is kept as written and matches nothing (4-R4); a field's own value in the wrong form, or a text or URL field, is an
+     * error under `custom_fields.<key>` naming the forms it takes.
+     */
+    private function customFields(array $input, array &$errors): array
+    {
+        $fields = CustomField::where('workspace_id', app(CurrentWorkspace::class)->id() ?? 0)->get();
+        // Key first (keys are fixed, 11-R2), then name, then key in any case: CustomFieldService's one order.
+        $found = app(CustomFieldService::class)->resolveMany($fields, array_map('strval', array_keys($input)));
+        $out = [];
+        foreach (array_values($input) as $i => $value) {
+            $ref = trim((string) array_keys($input)[$i]);
+            $field = $found[$i];
+            if ($value === null || $value === '' || $value === []) {
+                continue;
+            }
+            if (! $field || $field->archived_at) {
+                $out[$field->key ?? $ref] = is_array($value) ? array_map(fn ($v) => is_string($v) ? trim($v) : $v, $value) : (is_string($value) ? trim($value) : $value);
+
+                continue;
+            }
+            try {
+                // Empty after trimming ([""], {from: ""}) is dropped, as the built-in fields drop it; false (a checkbox) stays.
+                if (($canonical = $this->fieldValue($field, $value)) !== []) {
+                    $out[$field->key] = $canonical;
+                }
+            } catch (\UnexpectedValueException $e) {
+                $errors["custom_fields.{$field->key}"] = $e->getMessage();
+            }
+        }
+        ksort($out);
+
+        return $out;
+    }
+
+    /** One field's filter value in canonical form; throws with the forms it takes. */
+    private function fieldValue(CustomField $field, mixed $value): mixed
+    {
+        $fail = fn (string $message) => throw new \UnexpectedValueException($message);
+        $list = fn () => is_array($value) && array_is_list($value) ? $value : (is_string($value) ? [$value] : null);
+        $range = fn (array $keys, Closure $valid) => is_array($value) && ! array_is_list($value) && self::bounds($value, $keys, $valid);
+
+        return match ($field->type) {
+            FieldType::Select, FieldType::MultiSelect => collect($list() ?? $fail("{$field->name} takes option names or none. Options: ".collect($field->options)->pluck('name')->implode(', ').'.'))
+                // Lowercase none is the keyword; another case of it is an option of that name when the field has one.
+                // No option is named exactly "none" (CustomFieldService::options; older ones were renamed to None).
+                ->map(fn ($v) => ($v = trim((string) $v)) === 'none' || (strtolower($v) === 'none' && ! $field->option($v)) ? 'none' : ($field->option($v)['name'] ?? $v))
+                ->filter(fn ($v) => $v !== '')->unique()->values()->all(),
+            FieldType::User => collect($list() ?? $fail("{$field->name} takes emails, me or none."))->map(fn ($v) => strtolower(trim((string) $v)))->filter(fn ($v) => $v !== '')->unique()->values()->all(),
+            FieldType::Date => $range(['from', 'to'], fn ($v) => is_string($v) && self::date($v) !== null)
+                ? collect($value)->filter(fn ($v) => $v !== null && $v !== '')->map(fn ($v) => strtolower(trim($v)))->all()
+                : $fail("{$field->name} takes {from, to} with dates as YYYY-MM-DD or relative days like today, -7d, +3d or -2w."),
+            FieldType::Number => $range(['min', 'max'], fn ($v) => CustomFieldService::number($v) !== null)
+                ? collect($value)->filter(fn ($v) => $v !== null && $v !== '')->map(fn ($v) => CustomFieldService::number($v) + 0)->all()
+                : $fail("{$field->name} takes {min, max} with numbers."),
+            FieldType::Checkbox => self::bool($value) ?? $fail("{$field->name} takes true or false."),
+            default => $fail(self::notFilterable($field)),
+        };
+    }
+
+    public static function notFilterable(CustomField $field): string
+    {
+        return "{$field->name} can't be a filter: it's a {$field->type->label()} field. Filters take select, multi-select, user, date, number and checkbox fields.";
+    }
+
+    /**
+     * 11-R14: issues with a value counts only where the field is on the issue's type (what the issue shows); `none` and
+     * false are the rest. Fields by key in the current workspace, live only: anything else matches nothing.
+     */
+    private function applyFields(Builder $query, array $filter, User $viewer): void
+    {
+        $fields = CustomField::where('workspace_id', app(CurrentWorkspace::class)->id() ?? 0)->live()->whereIn('key', array_keys($filter))->get()->keyBy('key');
+        foreach ($filter as $key => $value) {
+            $field = $fields->get($key);
+            if (! $field || ! $field->type->filterable()) {
+                $query->whereRaw('1 = 0');
+
+                continue;
+            }
+            $rows = fn (?Closure $where = null) => DB::table('issue_field_values')->where('custom_field_id', $field->id)->when($where, $where)->select('issue_id');
+            $onType = DB::table('issue_type_fields')->where('custom_field_id', $field->id)->select('issue_type_id');
+            $has = fn (?Closure $where = null) => fn ($w) => $w->whereIn('issues.id', $rows($where))->whereIn('issues.issue_type_id', $onType);
+            $empty = fn ($w) => $w->whereNotIn('issues.id', $rows())->orWhereNotIn('issues.issue_type_id', $onType);
+            $anyOf = fn (?Closure $values, bool $none) => $query->where(fn ($w) => $w->whereRaw('1 = 0')
+                ->when($values !== null, fn ($w) => $w->orWhere($has($values)))->when($none, fn ($w) => $w->orWhere($empty)));
+            $none = is_array($value) && in_array('none', $value, true);
+
+            match ($field->type) {
+                FieldType::Select, FieldType::MultiSelect => $anyOf(
+                    ($ids = collect($value)->reject(fn ($v) => $v === 'none')->map(fn ($v) => $field->option($v)['id'] ?? null)->filter()->values()->all())
+                        ? fn ($r) => $r->whereIn('value_number', $ids) : null,
+                    $none,
+                ),
+                FieldType::User => $anyOf(array_diff($value, ['none']) ? fn ($r) => $r->whereIn('value_user_id', $this->userIds(array_values(array_diff($value, ['none'])), $viewer)) : null, $none),
+                FieldType::Date => $query->where($has(fn ($r) => $r
+                    ->when($value['from'] ?? null, fn ($r, $from) => $r->where('value_date', '>=', self::date($from)->toDateString()))
+                    ->when($value['to'] ?? null, fn ($r, $to) => $r->where('value_date', '<=', self::date($to)->toDateString())))),
+                FieldType::Number => $query->where($has(fn ($r) => $r
+                    ->when(isset($value['min']), fn ($r) => $r->where('value_number', '>=', $value['min']))
+                    ->when(isset($value['max']), fn ($r) => $r->where('value_number', '<=', $value['max'])))),
+                FieldType::Checkbox => $value ? $query->where($has()) : $query->where($empty),
+            };
+        }
+    }
+
+    /**
+     * 11-R14: a `field.<key>` sort's field: live, on at least one type, of a sortable kind.
+     *
+     * @throws ValidationException under `sort`, naming the sortable keys
+     */
+    public function sortField(string $key): CustomField
+    {
+        $workspaceId = app(CurrentWorkspace::class)->id() ?? 0;
+        $field = CustomField::where('workspace_id', $workspaceId)->live()->where('key', strtolower(trim($key)))->first();
+        if ($field && ! $field->type->sortable()) {
+            throw ValidationException::withMessages(['sort' => "{$field->name} can't be sorted: it's a {$field->type->label()} field. Sorts take select, user, date, number and checkbox fields."]);
+        }
+
+        return $field ?? throw ValidationException::withMessages(['sort' => "No field \"{$key}\" to sort by. Sortable fields: "
+            .($this->liveFields($workspaceId, fn (FieldType $t) => $t->sortable())->pluck('key')->implode(', ') ?: 'none').'.']);
+    }
+
+    /** The workspace's live fields of the kinds $kinds accepts that are on at least one type, in id order. */
+    private function liveFields(int $workspaceId, Closure $kinds): Collection
+    {
+        return CustomField::where('workspace_id', $workspaceId)->live()->whereExists(fn ($q) => $q->from('issue_type_fields')->whereColumn('custom_field_id', 'custom_fields.id'))
+            ->orderBy('id')->get()->filter(fn (CustomField $f) => $kinds($f->type))->values();
     }
 
     /** {a?, b?} with only those keys, each empty or passing $valid. */

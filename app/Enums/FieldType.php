@@ -48,6 +48,28 @@ enum FieldType: string
         return in_array($this, [self::Select, self::MultiSelect, self::User, self::Date, self::Number, self::Checkbox], true);
     }
 
+    /** 11-R14: kinds a filter takes (text and URL fields aren't filters). */
+    public function filterable(): bool
+    {
+        return $this->fitsOnCard();
+    }
+
+    /** 11-R14: kinds a sort takes (a multi-select has no one value to sort by). */
+    public function sortable(): bool
+    {
+        return $this->filterable() && $this !== self::MultiSelect;
+    }
+
+    /** As messages name it: "multi-select", "short text", "URL". */
+    public function label(): string
+    {
+        return match ($this) {
+            self::MultiSelect => 'multi-select',
+            self::Url => 'URL',
+            default => str_replace('_', ' ', $this->value),
+        };
+    }
+
     /** 11-R9: kinds that take a default. */
     public function takesDefault(): bool
     {

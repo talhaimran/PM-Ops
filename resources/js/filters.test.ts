@@ -100,3 +100,56 @@ test('the old Epic filter shows as a chip when present but is not offered in Add
     assert.equal(def('epic')?.label, 'Epic (old name for Parent)');
     assert.equal(addable({}, options).some((d) => d.name === 'epic'), false);
 });
+
+import { customDefs, flattenFilter, nestFilter } from './filters.ts';
+
+const cf = [
+    { key: 'severity', name: 'Severity', type: 'select', options: ['S1', 'S2'] },
+    { key: 'reviewer', name: 'Reviewer', type: 'user', options: [] },
+    { key: 'launch', name: 'Launch', type: 'date', options: [] },
+    { key: 'value', name: 'Value', type: 'number', options: [] },
+    { key: 'approved', name: 'Approved', type: 'checkbox', options: [] },
+] as const;
+const withCf = { ...options, custom_fields: cf as never };
+
+test('customDefs gives one chip definition per field kind, named custom_fields.<key>', () => {
+    const defs = customDefs(withCf);
+    assert.deepEqual(defs.map((d) => [d.name, d.label, d.kind]), [
+        ['custom_fields.severity', 'Severity', 'list'],
+        ['custom_fields.reviewer', 'Reviewer', 'list'],
+        ['custom_fields.launch', 'Launch', 'date'],
+        ['custom_fields.value', 'Value', 'number'],
+        ['custom_fields.approved', 'Approved', 'bool'],
+    ]);
+    assert.deepEqual(defs[0].choices!(withCf).map((c) => c.value), ['none', 'S1', 'S2']);
+    assert.deepEqual(defs[1].choices!(withCf).map((c) => c.value), ['me', 'none', 't@example.com', 's@example.com']);
+    assert.deepEqual(customDefs(options), []);
+});
+
+test('flattenFilter and nestFilter round-trip the custom_fields object', () => {
+    const nested = { type: ['bug'], custom_fields: { severity: ['S1', 'none'], approved: false, value: { min: -1 } } };
+    const flat = flattenFilter(nested as never);
+    assert.deepEqual(flat, { type: ['bug'], 'custom_fields.severity': ['S1', 'none'], 'custom_fields.approved': false, 'custom_fields.value': { min: -1 } });
+    assert.deepEqual(nestFilter(flat), nested);
+    assert.deepEqual(nestFilter({ type: ['bug'] }), { type: ['bug'] });
+    assert.deepEqual(flattenFilter({ type: ['bug'] }), { type: ['bug'] });
+});
+
+test('a custom chip reads like the built-in kinds, and activeFields/addable take the extra definitions', () => {
+    const defs = customDefs(withCf);
+    assert.equal(chipValue(defs[0], ['S1', 'none'], withCf), 'S1, Empty');
+    assert.equal(chipValue(defs[1], ['me'], withCf), 'Me');
+    assert.equal(chipValue(defs[3], { min: -1, max: 5 }, withCf), '-1 to 5');
+    assert.equal(chipValue(defs[4], false, withCf), 'No');
+    assert.deepEqual(activeFields({ 'custom_fields.value': { min: 1 } }, defs), ['custom_fields.value']);
+    assert.ok(addable({}, withCf, [], defs).some((d) => d.name === 'custom_fields.severity'));
+});
+
+test('queryFor carries columns; queryString writes nested field filters one level at a time', () => {
+    assert.deepEqual(queryFor({}, '-key', ['a', 'b']), { sort: '-key', columns: 'a,b' });
+    assert.deepEqual(queryFor({}, null, []), {});
+    const q = new URLSearchParams(queryString({ custom_fields: { severity: ['S1', 'S2'], value: { min: 1 }, approved: false } }));
+    assert.deepEqual(q.getAll('custom_fields[severity][]'), ['S1', 'S2']);
+    assert.equal(q.get('custom_fields[value][min]'), '1');
+    assert.equal(q.get('custom_fields[approved]'), 'false');
+});

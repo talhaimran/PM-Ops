@@ -61,6 +61,8 @@ class BoardResource extends JsonResource
             ...(array_key_exists('pr', $issue->getAttributes()) ? ['pr' => $issue->getAttributes()['pr']] : []),
             ...(array_key_exists('blocked', $issue->getAttributes()) ? ['blocked' => (bool) $issue->getAttributes()['blocked']] : []),
             ...(array_key_exists('lane', $issue->getAttributes()) ? ['lane' => $issue->getAttributes()['lane']] : []),
+            // 11-R15: the board's cards only (BoardService::board): up to 3 on_card fields with a value, {key, name, type, value}.
+            ...(array_key_exists('card_fields', $issue->getAttributes()) ? ['card_fields' => $issue->getAttributes()['card_fields']] : []),
         ];
     }
 }

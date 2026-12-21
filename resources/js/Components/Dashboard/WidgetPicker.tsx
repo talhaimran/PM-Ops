@@ -6,7 +6,9 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
 import { DialogTitle } from '@headlessui/react';
-import { router } from '@inertiajs/react';
+import { fieldChoices } from '@/fieldColumns';
+import type { PageProps } from '@/types';
+import { router, usePage } from '@inertiajs/react';
 import { FormEvent, useState } from 'react';
 
 const projectTypes = ['sprint_progress', 'burndown', 'velocity', 'cumulative_flow', 'cycle_time', 'breakdown', 'created_vs_resolved', 'version_progress', 'recent_activity'];
@@ -20,6 +22,8 @@ export default function WidgetPicker({ open, onClose, dashboardId, types, projec
     const [busy, setBusy] = useState(false);
     const set = (k: string, v: string) => setS((p) => ({ ...p, [k]: v }));
     const needsProject = projectTypes.includes(type);
+    // 10-R14 / 11-R15: a breakdown can also count by a select, multi-select, person or checkbox field.
+    const byFields = fieldChoices(usePage<PageProps>().props.field_defs).filter((f) => ['select', 'multi_select', 'user', 'checkbox'].includes(f.type));
 
     const submit = (e: FormEvent) => {
         e.preventDefault();
@@ -69,6 +73,13 @@ export default function WidgetPicker({ open, onClose, dashboardId, types, projec
                                 {['status', 'priority', 'assignee', 'type'].map((b) => (
                                     <option key={b} value={b}>{b.charAt(0).toUpperCase() + b.slice(1)}</option>
                                 ))}
+                                {byFields.length > 0 && (
+                                    <optgroup label="Custom fields">
+                                        {byFields.map((f) => (
+                                            <option key={f.key} value={`field:${f.key}`}>{f.name}</option>
+                                        ))}
+                                    </optgroup>
+                                )}
                             </select>
                         </div>
                         <div>

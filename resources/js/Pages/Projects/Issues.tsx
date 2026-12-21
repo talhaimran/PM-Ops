@@ -1,4 +1,5 @@
 import BulkEditBar from '@/Components/BulkEditBar';
+import ColumnPicker from '@/Components/ColumnPicker';
 import ExportCsv from '@/Components/ExportCsv';
 import FilterBar from '@/Components/FilterBar';
 import EmptyState from '@/Components/EmptyState';
@@ -12,6 +13,7 @@ import { useCreateShortcut } from '@/Components/useCreateShortcut';
 import IssueDrawer from '@/Components/IssueDrawer';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Filter, FilterOptions, queryFor, SavedFilterItem } from '@/filters';
+import type { FieldChoice } from '@/fieldColumns';
 import { Issue, IssueOptions, Project } from '@/types';
 import { useLiveReload, useProjectChannel } from '@/useLiveReload';
 import { Head, router, usePage } from '@inertiajs/react';
@@ -24,6 +26,7 @@ export default function Issues({
     filter,
     sort,
     filter_options,
+    columns,
     options,
     can,
     saved_filters,
@@ -34,6 +37,8 @@ export default function Issues({
     filter: Filter;
     sort: string | null;
     filter_options: FilterOptions;
+    /** 11-R15: the chosen custom field columns, in the URL's order. */
+    columns: FieldChoice[];
     options: IssueOptions;
     can: { contribute: boolean };
     saved_filters: SavedFilterItem[];
@@ -51,9 +56,10 @@ export default function Issues({
     const [all, setAll] = useState(false);
     const unselect = () => (setSelected([]), setAll(false));
     // Changing filters or sort always returns to page 1; a new filter is a new set, so the selection doesn't carry over.
-    const visit = (next: Filter, nextSort = sort) => {
+    const keys = columns.map((c) => c.key);
+    const visit = (next: Filter, nextSort = sort, nextKeys = keys) => {
         if (next !== filter) unselect();
-        router.get(route('projects.issues.index', project.key), queryFor(next, nextSort), { preserveState: true, preserveScroll: true, replace: true });
+        router.get(route('projects.issues.index', project.key), queryFor(next, nextSort, nextKeys), { preserveState: true, preserveScroll: true, replace: true });
     };
     const clear = () => visit({});
     const filtered = Object.keys(filter).length > 0;
@@ -78,7 +84,12 @@ export default function Issues({
                     onClear={clear}
                     count={issues.meta.total}
                     saved={{ items: saved_filters, saveTo: save_to }}
-                    actions={<ExportCsv filter={filter} sort={sort} project={project.key} />}
+                    actions={
+                        <>
+                            <ColumnPicker page={`issues:${project.key}`} columns={columns} onChange={(next) => visit(filter, sort, next)} />
+                            <ExportCsv filter={filter} sort={sort} project={project.key} columns={keys} />
+                        </>
+                    }
                 />
                 {can.contribute && <BulkEditBar selected={selected} all={all} total={issues.meta.total} filter={filter} project={project.key} sprints={project.sprints_enabled !== false} options={filter_options} onClear={unselect} />}
                 {issues.data.length === 0 ? (
@@ -92,6 +103,7 @@ export default function Issues({
                         <IssueTable
                             peek
                             issues={issues.data}
+                            fields={columns}
                             sort={sort ?? undefined}
                             onSort={(next) => visit(filter, next)}
                             selection={can.contribute ? { keys: selected, max: limit, onChange: (keys) => (setSelected(keys), setAll(false)) } : undefined}

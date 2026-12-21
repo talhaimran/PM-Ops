@@ -200,7 +200,7 @@ test('options: a multi-select option held at seq 1 by a soft-deleted issue can\'
     fieldValue($issue, $regions, ['value_number' => 3], 1);
     app(IssueService::class)->delete($issue, $this->owner);
 
-    expect(fn () => $this->fields->update($regions, $this->owner, ['options' => ['EU', 'US']]))->toThrow(ValidationException::class, 'APAC is used by 1 issue.');
+    expect(fn () => $this->fields->update($regions, $this->owner, ['options' => ['EU', 'US']]))->toThrow(ValidationException::class, 'APAC is used by 1 deleted issue.');
     expect($regions->fresh()->options)->toHaveCount(3);
 });
 

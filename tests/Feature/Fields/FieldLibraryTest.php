@@ -45,15 +45,17 @@ test('11-R2: keys are readable, collide to _2 with any field (catalog and archiv
     expect($renamed->key)->toBe('root_cause_2')->and($renamed->name)->toBe('Cause of failure');
 });
 
-test('11-R2: resolve takes the key or the name in any case, prefers a name equal to another field\'s key, and lists this workspace\'s fields only', function () {
+test('11-R2: resolve takes the key or the name in any case, the exact key before a name equal to it, and lists this workspace\'s fields only', function () {
     $tier = ($this->tier)();
-    // A field named like the catalog QA owner's key: its own key collides (qa_owner_2), and "qa_owner" by name resolves to it.
+    // A field named like the catalog QA owner's key: its own key collides (qa_owner_2). The exact key "qa_owner" stays the
+    // catalog field (keys are fixed); another case of it is a name match, so it resolves to the new field.
     $named = $this->fields->create($this->ws, $this->owner, ['name' => 'qa_owner', 'type' => 'short_text', 'confirm' => true]);
 
     expect($named->key)->toBe('qa_owner_2')
         ->and($this->fields->resolve($this->ws, 'CUSTOMER TIER')->id)->toBe($tier->id)
         ->and($this->fields->resolve($this->ws, 'customer_tier')->id)->toBe($tier->id)
-        ->and($this->fields->resolve($this->ws, 'qa_owner')->id)->toBe($named->id)
+        ->and($this->fields->resolve($this->ws, 'qa_owner')->key)->toBe('qa_owner')
+        ->and($this->fields->resolve($this->ws, 'QA_OWNER')->id)->toBe($named->id)
         ->and($this->fields->resolve($this->ws, 'QA owner')->key)->toBe('qa_owner');
 
     $eve = User::factory()->create();
@@ -103,6 +105,25 @@ test('11-R8: options are names, unique in a field, at most 60 characters and 100
         ->and($make('number', ['One']))->toThrow(ValidationException::class, 'Only select and multi-select fields have options.');
 });
 
+test('an option can\'t be named exactly "none", the Empty filter keyword; None works and the migration renames an older "none"', function () {
+    $refused = 'Option name "none" is kept for the Empty filter. Use None instead.';
+    expect(fn () => $this->fields->create($this->ws, $this->owner, ['name' => 'Plan', 'type' => 'select', 'options' => ['Gold', 'none']]))
+        ->toThrow(ValidationException::class, $refused);
+    $tier = ($this->tier)();
+    expect(fn () => $this->fields->update($tier, $this->owner, ['options' => [['id' => 1, 'name' => 'none'], 'Silver']]))->toThrow(ValidationException::class, $refused);
+    expect($this->fields->update($tier, $this->owner, ['options' => ['Gold', 'Silver', 'None']])->options)->toContain(['id' => 3, 'name' => 'None']);
+
+    // A field saved with "none" before this rule: the migration renames it (and a removed one), keeping ids and values.
+    DB::table('custom_fields')->where('id', $tier->id)->update(['options' => json_encode([['id' => 1, 'name' => 'none'], ['id' => 2, 'name' => 'Silver'], ['id' => 3, 'name' => 'none x'], ['id' => 4, 'name' => 'none', 'removed' => true]])]);
+    $issue = makeIssue($this->web, $this->owner);
+    fieldValue($issue, $tier, ['value_number' => 1]);
+    (require database_path('migrations/2026_12_28_000002_rename_none_field_options.php'))->up();
+
+    expect(json_decode(DB::table('custom_fields')->where('id', $tier->id)->value('options'), true))
+        ->toBe([['id' => 1, 'name' => 'None'], ['id' => 2, 'name' => 'Silver'], ['id' => 3, 'name' => 'none x'], ['id' => 4, 'name' => 'None', 'removed' => true]])
+        ->and($tier->fresh()->option('None')['id'])->toBe(1);
+});
+
 test('11-R8: renaming an option keeps values; options are added and reordered; type never changes', function () {
     $tier = ($this->tier)();
     $issue = makeIssue($this->web, $this->owner);
@@ -127,7 +148,7 @@ test('11-R8: removing an option still used (a soft-deleted issue\'s too) or set 
     fieldValue($issue, $tier, ['value_number' => 2]);
     app(IssueService::class)->delete($issue, $this->owner);
 
-    expect(fn () => $this->fields->update($tier, $this->owner, ['options' => ['Gold']]))->toThrow(ValidationException::class, 'Silver is used by 1 issue. Change them first.');
+    expect(fn () => $this->fields->update($tier, $this->owner, ['options' => ['Gold']]))->toThrow(ValidationException::class, 'Silver is used by 1 deleted issue. Change them first. Deleted issues are removed for good 30 days after deletion.');
 
     DB::table('issue_field_values')->delete();
     $task = $this->ws->issueTypes()->where('key', 'task')->sole();

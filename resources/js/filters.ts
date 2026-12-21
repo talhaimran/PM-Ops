@@ -1,9 +1,11 @@
 // The filter bar's model on the client (spec 7.12, 4-R1): which fields exist, how a chip reads, and how a change becomes the query.
 // The server's FilterService is the rule; this only shapes what it was given. Pure, so it runs under `node --test`.
 
+import type { FieldKind } from '@/types';
+
 export type Range = { from?: string; to?: string };
 export type Estimate = { min?: number; max?: number };
-export type FilterValue = string[] | Range | Estimate | boolean | string;
+export type FilterValue = string[] | Range | Estimate | boolean | string | { [field: string]: FilterValue };
 export type Filter = Record<string, FilterValue | undefined>;
 
 /** FilterService::options(): only what the viewer can see. */
@@ -22,6 +24,8 @@ export interface FilterOptions {
     members: { name: string; email: string }[];
     groups: string[];
     agents: { value: string; label: string }[];
+    /** 11-R14: live, filterable custom fields (definitions only; people come from `members`). */
+    custom_fields?: { key: string; name: string; type: FieldKind; options: string[] }[];
 }
 
 /** A saved filter in the menu (SavedFilterResource); `project` is the key it is shared with. */
@@ -38,8 +42,8 @@ export interface SavedFilterItem {
 }
 
 export type Choice = { value: string; label: string };
-/** list: pick from choices; keys: type issue keys; date and estimate: ranges; bool: yes or no. */
-export type Kind = 'list' | 'keys' | 'date' | 'estimate' | 'bool';
+/** list: pick from choices; keys: type issue keys; date, estimate and number (a custom field, negatives allowed): ranges; bool: yes or no. */
+export type Kind = 'list' | 'keys' | 'date' | 'estimate' | 'number' | 'bool' | 'gone';
 export interface FieldDef {
     name: string;
     label: string;
@@ -106,14 +110,19 @@ export const isEmpty = (value: unknown) =>
     value === undefined || value === null || value === '' || (Array.isArray(value) && value.length === 0) || (typeof value === 'object' && !Array.isArray(value) && Object.keys(value as object).length === 0);
 
 /** The chips in use, in field order. */
-export const activeFields = (filter: Filter) => FIELD_DEFS.filter((d) => !isEmpty(filter[d.name])).map((d) => d.name);
+export const activeFields = (filter: Filter, extra: FieldDef[] = []) => {
+    const known = [...FIELD_DEFS, ...extra];
+    // A custom field key with no definition (archived or unknown) stays active: it gets a remove-only chip (goneDefs).
+    const unknown = Object.keys(filter).filter((name) => name.startsWith('custom_fields.') && !known.some((d) => d.name === name) && !isEmpty(filter[name]));
+    return [...known.filter((d) => !isEmpty(filter[d.name])).map((d) => d.name), ...unknown];
+};
 
 /**
  * What "Add filter" offers: fields not in use; Project only where the page spans projects. `exclude` names fields a page
  * can't use (and `q`, the search box, and `me`, a value, which the bar also reads from it).
  */
-export const addable = (filter: Filter, options: FilterOptions, exclude: string[] = []) =>
-    FIELD_DEFS.filter((d) => !d.legacy && isEmpty(filter[d.name]) && !exclude.includes(d.name) && (d.name !== 'project' || options.projects.length > 0));
+export const addable = (filter: Filter, options: FilterOptions, exclude: string[] = [], extra: FieldDef[] = []) =>
+    [...FIELD_DEFS, ...extra].filter((d) => !d.legacy && isEmpty(filter[d.name]) && !exclude.includes(d.name) && (d.name !== 'project' || options.projects.length > 0));
 
 /** The filter with one field set, or dropped when the value is empty (false is a value). */
 export function withField(filter: Filter, name: string, value: FilterValue | undefined): Filter {
@@ -121,8 +130,49 @@ export function withField(filter: Filter, name: string, value: FilterValue | und
     return isEmpty(value) ? rest : { ...rest, [name]: value };
 }
 
-/** The query string's data: the filter and the sort (Inertia writes nested values as `created[from]=-7d`). */
-export const queryFor = (filter: Filter, sort?: string | null) => ({ ...filter, ...(sort ? { sort } : {}) });
+/** The query string's data: the filter, the sort and the field columns (Inertia writes nested values as `created[from]=-7d`). */
+export const queryFor = (filter: Filter, sort?: string | null, columns: string[] = []) => ({ ...filter, ...(sort ? { sort } : {}), ...(columns.length ? { columns: columns.join(',') } : {}) });
+
+const CF = 'custom_fields.';
+
+/** 11-R14: one chip definition per live custom field, named `custom_fields.<key>` (the bar works on a flat filter, see flattenFilter). */
+export function customDefs(options: FilterOptions): FieldDef[] {
+    return (options.custom_fields ?? []).map(({ key, name, type, options: names }) => {
+        const d = { name: CF + key, label: name, plural: 'values' };
+        if (type === 'select' || type === 'multi_select') return { ...d, kind: 'list' as const, choices: () => [{ value: 'none', label: 'Empty' }, ...raw(names)] };
+        if (type === 'user') return { ...d, kind: 'list' as const, choices: people([{ value: 'none', label: 'Empty' }]) };
+        if (type === 'date') return { ...d, kind: 'date' as const };
+        if (type === 'number') return { ...d, kind: 'number' as const };
+        return { ...d, kind: 'bool' as const };
+    });
+}
+
+/**
+ * A filter the server kept on a field that was archived or doesn't exist matches nothing (4-R4): give it a remove-only chip
+ * so the person can see why the list is empty and drop it.
+ */
+export const goneDefs = (flat: Filter, known: FieldDef[]): FieldDef[] =>
+    Object.keys(flat)
+        .filter((name) => name.startsWith(CF) && !known.some((d) => d.name === name))
+        .map((name) => ({ name, label: `${name.slice(CF.length)} (field removed)`, plural: '', kind: 'gone' as const }));
+
+/** `{custom_fields: {severity: …}}` as `{'custom_fields.severity': …}`, so the bar treats a field like any other. */
+export function flattenFilter(filter: Filter): Filter {
+    const { custom_fields, ...rest } = filter;
+    if (!custom_fields || typeof custom_fields !== 'object' || Array.isArray(custom_fields)) return filter;
+    return { ...rest, ...Object.fromEntries(Object.entries(custom_fields).map(([key, v]) => [CF + key, v as FilterValue])) };
+}
+
+export function nestFilter(flat: Filter): Filter {
+    const out: Filter = {};
+    const fields: Record<string, FilterValue> = {};
+    for (const [name, v] of Object.entries(flat)) {
+        if (v === undefined) continue;
+        if (name.startsWith(CF)) fields[name.slice(CF.length)] = v;
+        else out[name] = v;
+    }
+    return Object.keys(fields).length ? { ...out, custom_fields: fields } : out;
+}
 
 export const presetRanges: { label: string; value: Range }[] = [
     { label: 'Today', value: { from: 'today', to: 'today' } },
@@ -142,6 +192,7 @@ function dateText(token: string): string {
 
 /** A chip's value: up to two names, then a count ("3 assignees"). */
 export function chipValue(d: FieldDef, value: FilterValue, options: FilterOptions): string {
+    if (d.kind === 'gone') return '';
     if (d.kind === 'bool') return value ? 'Yes' : 'No';
     if (d.kind === 'date') {
         const { from, to } = value as Range;
@@ -149,7 +200,7 @@ export function chipValue(d: FieldDef, value: FilterValue, options: FilterOption
         if (preset) return preset.label;
         return from && to ? `${dateText(from)} to ${dateText(to)}` : from ? `from ${dateText(from)}` : `until ${dateText(to!)}`;
     }
-    if (d.kind === 'estimate') {
+    if (d.kind === 'estimate' || d.kind === 'number') {
         const { min, max } = value as Estimate;
         return min !== undefined && max !== undefined ? `${min} to ${max}` : min !== undefined ? `at least ${min}` : `at most ${max}`;
     }
@@ -159,13 +210,14 @@ export function chipValue(d: FieldDef, value: FilterValue, options: FilterOption
     return values.map((v) => known.find((c) => c.value === v)?.label ?? v).join(', ');
 }
 
-/** The query string for a request that isn't an Inertia visit (the export): arrays as `key[]=`, ranges as `key[from]=`. */
+/** The query string for a request that isn't an Inertia visit (the export): arrays as `key[]=`, objects as `key[part]=`, to any depth. */
 export function queryString(data: Record<string, unknown>): string {
     const params = new URLSearchParams();
-    for (const [key, value] of Object.entries(data)) {
+    const add = (key: string, value: unknown) => {
         if (Array.isArray(value)) value.forEach((v) => params.append(`${key}[]`, String(v)));
-        else if (value && typeof value === 'object') Object.entries(value).forEach(([part, v]) => params.append(`${key}[${part}]`, String(v)));
+        else if (value && typeof value === 'object') Object.entries(value).forEach(([part, v]) => add(`${key}[${part}]`, v));
         else if (value !== undefined && value !== null && value !== '') params.append(key, String(value));
-    }
+    };
+    Object.entries(data).forEach(([key, value]) => add(key, value));
     return params.toString();
 }

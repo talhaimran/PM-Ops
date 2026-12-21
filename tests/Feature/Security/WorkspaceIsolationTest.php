@@ -35,6 +35,7 @@ use App\Services\AttachmentService;
 use App\Services\ColumnService;
 use App\Services\CommentService;
 use App\Services\CurrentWorkspace;
+use App\Services\DashboardService;
 use App\Services\GroupService;
 use App\Services\InvitationService;
 use App\Services\IssueService;
@@ -780,6 +781,34 @@ test('plain-English search in A sends nothing of B to the provider', function ()
         ->and($json['filter'])->toEqual(['project' => ['WEB']])
         ->and(collect($json['dropped'])->pluck('field')->all())->toEqual(['project', 'label', 'assignee', 'sprint']);
     expect(workspaceSnapshot($this->b))->toBe($this->bBefore);
+});
+
+test('step 11 PR 4: a field of B is unknown in A: filters match nothing; sorts, columns, options and breakdowns never name it', function () {
+    // A select of B on one of B's types, holding a value on B's issue: only the workspace boundary keeps it out of A.
+    $bSelect = CustomField::forceCreate(['workspace_id' => $this->b->id, 'key' => 'b_secret_select', 'name' => 'B-SECRET select', 'type' => 'select', 'catalog' => false, 'options' => [['id' => 1, 'name' => 'B-SECRET option']]]);
+    DB::table('issue_type_fields')->insert(['issue_type_id' => $this->bIssueType->id, 'custom_field_id' => $bSelect->id, 'position' => 0, 'required' => false, 'on_card' => true]);
+    fieldValue(Issue::where('title', 'B-SECRET ops issue')->sole(), $bSelect, ['value_number' => 1]);
+    $before = workspaceSnapshot($this->b);
+    $api = fn () => test()->flushHeaders()->withToken($this->annA[1]);
+
+    foreach (['b_secret_select', 'B-SECRET select'] as $ref) {
+        expect($api()->getJson('/api/v1/issues?'.http_build_query(['custom_fields' => [$ref => 'B-SECRET option']]))->assertOk()->json('data'))->toBe([]);
+    }
+    $answers = collect(['b_secret_select', 'no_such_field'])->map(fn ($k) => str_replace($k, '§', $api()->getJson("/api/v1/issues?sort=field.{$k}")->assertUnprocessable()->getContent()));
+    expect($answers[0])->toBe($answers[1])->not->toContain(B_MARKER);
+
+    $page = $this->actingAs($this->ann)->get('/alpha/search?columns=b_secret_select')->assertOk();
+    expect($page->viewData('page')['props']['columns'])->toBe([])
+        ->and(json_encode($page->viewData('page')['props']['filter_options']))->not->toContain(B_MARKER);
+    $board = $this->actingAs($this->ann)->get('/alpha/projects/WEB')->assertOk();
+    expect($board->getContent())->not->toContain(B_MARKER);
+
+    app(CurrentWorkspace::class)->set($this->a);
+    $person = (clone $this->ann)->withAccessToken(null);
+    $dashboard = app(DashboardService::class)->create($person, ['name' => 'Mine']);
+    $refusal = fn (string $ref) => str_replace($ref, '§', rescue(fn () => app(DashboardService::class)->addWidget($dashboard, $person, 'breakdown', ['project' => 'WEB', 'by' => "field:{$ref}"]), fn ($e) => $e->getMessage(), false));
+    expect($refusal('b_secret_select'))->toBe($refusal('no_such_field'))->toContain('Unknown field')->not->toContain(B_MARKER);
+    expect(workspaceSnapshot($this->b))->toBe($before);
 });
 
 test('the same issue key means the current workspace\'s issue', function () {
