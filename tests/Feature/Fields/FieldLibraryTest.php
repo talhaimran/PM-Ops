@@ -105,7 +105,7 @@ test('11-R8: options are names, unique in a field, at most 60 characters and 100
         ->and($make('number', ['One']))->toThrow(ValidationException::class, 'Only select and multi-select fields have options.');
 });
 
-test('an option can\'t be named exactly "none", the Empty filter keyword; None and a legacy "none" still work', function () {
+test('an option can\'t be named exactly "none", the Empty filter keyword; None works and the migration renames an older "none"', function () {
     $refused = 'Option name "none" is kept for the Empty filter. Use None instead.';
     expect(fn () => $this->fields->create($this->ws, $this->owner, ['name' => 'Plan', 'type' => 'select', 'options' => ['Gold', 'none']]))
         ->toThrow(ValidationException::class, $refused);
@@ -113,9 +113,15 @@ test('an option can\'t be named exactly "none", the Empty filter keyword; None a
     expect(fn () => $this->fields->update($tier, $this->owner, ['options' => [['id' => 1, 'name' => 'none'], 'Silver']]))->toThrow(ValidationException::class, $refused);
     expect($this->fields->update($tier, $this->owner, ['options' => ['Gold', 'Silver', 'None']])->options)->toContain(['id' => 3, 'name' => 'None']);
 
-    // A field that already has "none" (from before this rule) can still be saved with it.
-    $tier->forceFill(['options' => [['id' => 1, 'name' => 'none'], ['id' => 2, 'name' => 'Silver']]])->save();
-    expect($this->fields->update($tier->fresh(), $this->owner, ['options' => ['none', 'Silver', 'Gold']])->options)->toHaveCount(3);
+    // A field saved with "none" before this rule: the migration renames it (and a removed one), keeping ids and values.
+    DB::table('custom_fields')->where('id', $tier->id)->update(['options' => json_encode([['id' => 1, 'name' => 'none'], ['id' => 2, 'name' => 'Silver'], ['id' => 3, 'name' => 'none x'], ['id' => 4, 'name' => 'none', 'removed' => true]])]);
+    $issue = makeIssue($this->web, $this->owner);
+    fieldValue($issue, $tier, ['value_number' => 1]);
+    (require database_path('migrations/2026_12_28_000002_rename_none_field_options.php'))->up();
+
+    expect(json_decode(DB::table('custom_fields')->where('id', $tier->id)->value('options'), true))
+        ->toBe([['id' => 1, 'name' => 'None'], ['id' => 2, 'name' => 'Silver'], ['id' => 3, 'name' => 'none x'], ['id' => 4, 'name' => 'None', 'removed' => true]])
+        ->and($tier->fresh()->option('None')['id'])->toBe(1);
 });
 
 test('11-R8: renaming an option keeps values; options are added and reordered; type never changes', function () {

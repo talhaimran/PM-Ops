@@ -7,6 +7,7 @@ use App\Services\AiRequestGuard;
 use App\Services\CustomFieldService;
 use App\Services\IssueService;
 use App\Services\IssueTypeService;
+use App\Services\ProjectService;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -76,6 +77,26 @@ test('11-R8: deleted issues holding the option are counted apart and say when th
 
     Issue::where('title', 'like', 'OPS-SECRET%')->get()->each(fn ($i) => $issues->delete($i, $this->ann));
     expect($refusal())->toBe(['options' => ['S4 is used by 4 deleted issues. Change them first. Deleted issues are removed for good 30 days after deletion.']]);
+});
+
+test('11-R8: issues in archived projects are counted apart with the way to change them; the link needs an issue Search lists', function () {
+    $refusal = function () {
+        try {
+            app(CustomFieldService::class)->update(field($this->ws, 'severity'), $this->ann, ['options' => ['S1', 'S2', 'S3']]);
+        } catch (ValidationException $e) {
+            return $e->errors();
+        }
+        $this->fail('Not refused');
+    };
+    app(ProjectService::class)->archive($this->ops, $this->ann);
+    $errors = $refusal();
+    expect($errors['options'])->toBe(['S4 is used by 1 issue and 3 issues in archived projects. Change them first. Restore an archived project to change its issues.'])
+        ->and($errors)->toHaveKey('options_link');
+
+    app(IssueService::class)->delete(Issue::where('title', 'Web bug')->sole(), $this->ann);
+    expect($refusal())->toBe(['options' => [
+        'S4 is used by 1 deleted issue and 3 issues in archived projects. Change them first. Deleted issues are removed for good 30 days after deletion. Restore an archived project to change its issues.',
+    ]]);
 });
 
 test('plain-English search sends field names and option names only: no values, emails or issue text', function () {
