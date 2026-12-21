@@ -195,6 +195,8 @@ class FieldValueService
             $f->type === FieldType::User => $values[$f->key]['name'],
             $f->type === FieldType::MultiSelect => implode(', ', $values[$f->key]),
             $f->type === FieldType::Checkbox => 'Yes',
+            // The stored decimal, not present()'s float: PHP prints floats to 14 digits and numbers take 15.
+            $f->type === FieldType::Number => self::number($issue->fieldValues->firstWhere('custom_field_id', $f->id)->value_number),
             default => (string) $values[$f->key],
         })->all();
     }

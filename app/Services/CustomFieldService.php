@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Console\Commands\PurgeDeletedIssues;
 use App\Enums\Entitlement;
 use App\Enums\FieldType;
 use App\Exceptions\PlanLimitReached;
@@ -429,6 +430,8 @@ class CustomFieldService
             $name !== '' || $fail('An option needs a name.');
             mb_strlen($name) <= 60 || $fail('An option name is at most 60 characters.');
             str_contains($name, ',') && $fail("An option name can't contain a comma.");
+            // Lowercase none is the Empty filter keyword (FilterService::fieldValue); a field that already has it keeps it.
+            $name === 'none' && ! in_array('none', array_column($existing, 'name'), true) && $fail('Option name "none" is kept for the Empty filter. Use None instead.');
             isset($seen[$lower = mb_strtolower($name)]) && $fail("\"{$name}\" is listed twice.");
             $seen[$lower] = true;
             if ($item['id'] !== null) {
@@ -445,8 +448,8 @@ class CustomFieldService
     }
 
     /**
-     * 11-R8: an option still held by a value (soft-deleted issues included) or a type's default can't be removed. When the
-     * person can see some of those issues, `options_link` is the Search page filtered to the option (their projects only).
+     * 11-R8: an option still held by a value (soft-deleted issues included, counted apart) or a type's default can't be removed.
+     * When the person can see some live ones, `options_link` is the Search page filtered to the option (their projects only).
      */
     private function ensureOptionsUnused(CustomField $field, array $removed, User $actor): void
     {
@@ -457,15 +460,18 @@ class CustomFieldService
         // One locking read for every removed option: issues holding it, and how many of those the person can see.
         $used = DB::table('issue_field_values')->join('issues', 'issues.id', '=', 'issue_field_values.issue_id')
             ->where('custom_field_id', $field->id)->whereIn('value_number', $removed)->groupBy('value_number')->sharedLock()
-            ->selectRaw("value_number, count(distinct issues.id) as total, count(distinct case when issues.project_id in ({$in}) then issues.id end) as seen")
+            ->selectRaw("value_number, count(distinct issues.id) as total, count(distinct case when issues.project_id in ({$in}) and issues.deleted_at is null then issues.id end) as seen, count(distinct case when issues.project_id in ({$in}) and issues.deleted_at is not null then issues.id end) as deleted")
             ->get()->keyBy(fn ($r) => (int) $r->value_number);
         foreach ($removed as $id) {
             $name = collect($field->options)->firstWhere('id', $id)['name'];
             if ($row = $used->get($id)) {
-                $seen = (int) $row->seen;
-                $more = $seen < (int) $row->total ? ($seen ? ', and others in projects you can\'t see' : ' in projects you can\'t see') : '';
-                $count = $seen ? " {$seen} ".str('issue')->plural($seen) : ' issues';
-                throw ValidationException::withMessages(['options' => "{$name} is used by{$count}{$more}. Change them first.", ...($seen ? [
+                [$seen, $deleted] = [(int) $row->seen, (int) $row->deleted];
+                // Search can't show deleted issues (purged after PurgeDeletedIssues::DAYS), so they are counted apart.
+                $counts = array_filter([$seen ? "{$seen} ".str('issue')->plural($seen) : null, $deleted ? "{$deleted} deleted ".str('issue')->plural($deleted) : null]);
+                $more = $seen + $deleted < (int) $row->total ? ($counts ? ', and others in projects you can\'t see' : ' in projects you can\'t see') : '';
+                $count = ' '.($counts ? implode(' and ', $counts) : 'issues');
+                $gone = $deleted ? ' Deleted issues are removed for good '.PurgeDeletedIssues::DAYS.' days after deletion.' : '';
+                throw ValidationException::withMessages(['options' => "{$name} is used by{$count}{$more}. Change them first.{$gone}", ...($seen ? [
                     'options_link' => route('search', ['workspace' => Workspace::whereKey($field->workspace_id)->value('slug')], false).'?'.http_build_query(['custom_fields' => [$field->key => [$name]]]),
                 ] : [])]);
             }

@@ -105,6 +105,19 @@ test('11-R8: options are names, unique in a field, at most 60 characters and 100
         ->and($make('number', ['One']))->toThrow(ValidationException::class, 'Only select and multi-select fields have options.');
 });
 
+test('an option can\'t be named exactly "none", the Empty filter keyword; None and a legacy "none" still work', function () {
+    $refused = 'Option name "none" is kept for the Empty filter. Use None instead.';
+    expect(fn () => $this->fields->create($this->ws, $this->owner, ['name' => 'Plan', 'type' => 'select', 'options' => ['Gold', 'none']]))
+        ->toThrow(ValidationException::class, $refused);
+    $tier = ($this->tier)();
+    expect(fn () => $this->fields->update($tier, $this->owner, ['options' => [['id' => 1, 'name' => 'none'], 'Silver']]))->toThrow(ValidationException::class, $refused);
+    expect($this->fields->update($tier, $this->owner, ['options' => ['Gold', 'Silver', 'None']])->options)->toContain(['id' => 3, 'name' => 'None']);
+
+    // A field that already has "none" (from before this rule) can still be saved with it.
+    $tier->forceFill(['options' => [['id' => 1, 'name' => 'none'], ['id' => 2, 'name' => 'Silver']]])->save();
+    expect($this->fields->update($tier->fresh(), $this->owner, ['options' => ['none', 'Silver', 'Gold']])->options)->toHaveCount(3);
+});
+
 test('11-R8: renaming an option keeps values; options are added and reordered; type never changes', function () {
     $tier = ($this->tier)();
     $issue = makeIssue($this->web, $this->owner);
@@ -129,7 +142,7 @@ test('11-R8: removing an option still used (a soft-deleted issue\'s too) or set 
     fieldValue($issue, $tier, ['value_number' => 2]);
     app(IssueService::class)->delete($issue, $this->owner);
 
-    expect(fn () => $this->fields->update($tier, $this->owner, ['options' => ['Gold']]))->toThrow(ValidationException::class, 'Silver is used by 1 issue. Change them first.');
+    expect(fn () => $this->fields->update($tier, $this->owner, ['options' => ['Gold']]))->toThrow(ValidationException::class, 'Silver is used by 1 deleted issue. Change them first. Deleted issues are removed for good 30 days after deletion.');
 
     DB::table('issue_field_values')->delete();
     $task = $this->ws->issueTypes()->where('key', 'task')->sole();

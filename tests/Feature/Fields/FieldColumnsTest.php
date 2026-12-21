@@ -58,6 +58,16 @@ test('the CSV export adds the chosen field columns, readable and formula-safe', 
         ->and(array_slice($rows[3], -8))->toBe(['', '', '', '', '', '', '', '']);
 });
 
+test('a CSV number cell keeps every digit at the precision limit (15 digits, 4 after the point); a minus is formula-guarded like any cell', function () {
+    makeIssue($this->web, $this->ann, ['type' => 'bug', 'custom_fields' => ['business_value' => '12345678901.2345']]);
+    makeIssue($this->web, $this->ann, ['type' => 'bug', 'custom_fields' => ['business_value' => '-99999999999.9999']]);
+    $response = $this->actingAs($this->ann)->get(w('/issues/export.csv?sort=key&columns=business_value'))->assertOk();
+    $csv = $response->baseResponse instanceof StreamedResponse ? $response->streamedContent() : $response->getContent();
+    $rows = array_map(fn ($l) => str_getcsv($l, escape: ''), array_values(array_filter(explode("\n", trim($csv)))));
+
+    expect(array_map(fn ($r) => end($r), array_slice($rows, 1)))->toBe(['8.5', '', '', '12345678901.2345', "'-99999999999.9999"]);
+});
+
 test('the breakdown widget counts open issues by a select, multi-select, user or checkbox field', function () {
     $dashboards = app(DashboardService::class);
     $d = $dashboards->create($this->ann, ['name' => 'Mine']);

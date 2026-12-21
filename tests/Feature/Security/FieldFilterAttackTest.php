@@ -1,9 +1,11 @@
 <?php
 
 use App\Enums\ProjectRole;
+use App\Models\Issue;
 use App\Models\User;
 use App\Services\AiRequestGuard;
 use App\Services\CustomFieldService;
+use App\Services\IssueService;
 use App\Services\IssueTypeService;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -55,6 +57,25 @@ test('11-R8: removing a used option links to the list filtered to it; a project 
     // Pat administers WEB only: the values in OPS make it a workspace Admin's change (11-R5), and OPS isn't named.
     $this->actingAs($this->pat)->patch(w('/settings/fields/'.field($this->ws, 'severity')->id), ['options' => ['S1', 'S2', 'S3']])
         ->assertForbidden()->assertDontSee('OPS');
+});
+
+test('11-R8: deleted issues holding the option are counted apart and say when they go; the link needs a live one', function () {
+    $refusal = function () {
+        try {
+            app(CustomFieldService::class)->update(field($this->ws, 'severity'), $this->ann, ['options' => ['S1', 'S2', 'S3']]);
+        } catch (ValidationException $e) {
+            return $e->errors();
+        }
+        $this->fail('Not refused');
+    };
+    $issues = app(IssueService::class);
+    $issues->delete(Issue::where('title', 'Web bug')->sole(), $this->ann);
+    $errors = $refusal();
+    expect($errors['options'])->toBe(['S4 is used by 3 issues and 1 deleted issue. Change them first. Deleted issues are removed for good 30 days after deletion.'])
+        ->and($errors)->toHaveKey('options_link');
+
+    Issue::where('title', 'like', 'OPS-SECRET%')->get()->each(fn ($i) => $issues->delete($i, $this->ann));
+    expect($refusal())->toBe(['options' => ['S4 is used by 4 deleted issues. Change them first. Deleted issues are removed for good 30 days after deletion.']]);
 });
 
 test('plain-English search sends field names and option names only: no values, emails or issue text', function () {
