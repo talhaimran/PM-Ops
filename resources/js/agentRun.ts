@@ -16,7 +16,8 @@ const clip = (v: unknown, max = 200) => { const s = typeof v === 'string' ? v.tr
 /** One change as the diff shows it: what it touches, the value before (if any) and after. Comment bodies are plain text. */
 export function describeChange(c: AgentRunChange): { field: string; before?: string; after: string } {
     const a = (c.after ?? {}) as Record<string, unknown>;
-    if (c.kind === 'field') return { field: c.target ?? 'Field', before: text(c.before?.value), after: text(a.value) };
+    // A custom field's target is `field:{key}`; its after carries the field's name.
+    if (c.kind === 'field') return { field: typeof a.field === 'string' ? a.field : (c.target ?? 'Field'), before: text(c.before?.value), after: text(a.value) };
     if (c.kind === 'child_issue') return { field: 'New child issue', after: [[a.title, a.type, a.estimate != null ? `estimate ${a.estimate}` : a.story_points != null ? `${a.story_points} points` : null].filter(Boolean).join(', '), clip(a.description)].filter(Boolean).join(' — ') };
     if (c.kind === 'link') return { field: 'Link', after: `${text(a.type)} ${text(a.issue)}` };
     return { field: 'Comment', after: text(a.body) };

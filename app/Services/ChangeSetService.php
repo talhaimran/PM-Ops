@@ -131,7 +131,9 @@ class ChangeSetService
                 if ($touched) {
                     return ActivityLogger::describe([$touched], $issue->key).' since this was proposed.';
                 }
-                $this->issues->update($issue, $by, [$change->target => $after['value'], 'version' => $version]);
+                // 11-R18: a custom field's target is `field:{key}`.
+                $input = str_starts_with($change->target, 'field:') ? ['custom_fields' => [substr($change->target, 6) => $after['value']]] : [$change->target => $after['value']];
+                $this->issues->update($issue, $by, [...$input, 'version' => $version]);
                 break;
             case 'child_issue':
                 // 9-R14: under the issue; without a type it gets the one a level down (9-R3).

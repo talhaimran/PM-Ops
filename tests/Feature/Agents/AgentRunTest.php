@@ -454,7 +454,7 @@ test('tool gate: a tool outside the role, or with any made-up name, is refused a
         expect($tools->call($run, $name, ['key' => 'WEB-1']))->toHaveKey('error');
     }
     // A Writer proposes only summary and description.
-    expect($tools->call($run, 'propose_fields', ['priority' => 'high'])['error'])->toBe('Writer can propose: title, description.')
+    expect($tools->call($run, 'propose_fields', ['priority' => 'high'])['error'])->toBe('Writer can propose: title, description, custom_fields.')
         ->and($run->changes()->count())->toBe(0)
         ->and(RunTools::for(($this->role)('Writer')))->toHaveCount(2);
 });
@@ -464,8 +464,8 @@ test('tool gate: arguments are validated, with the valid options listed', functi
     $tools = app(RunTools::class);
 
     expect($tools->call($run, 'propose_fields', ['priority' => 'urgent!!'])['error'])->toBe('The priority must be one of: lowest, low, medium, high, highest.')
-        ->and($tools->call($run, 'propose_fields', ['status' => 'Done'])['error'])->toBe('Triage can propose: type, priority, labels.')
-        ->and($tools->call($run, 'propose_fields', [])['error'])->toBe('Propose at least one of: type, priority, labels.')
+        ->and($tools->call($run, 'propose_fields', ['status' => 'Done'])['error'])->toBe('Triage can propose: type, priority, labels, custom_fields.')
+        ->and($tools->call($run, 'propose_fields', [])['error'])->toBe('Propose at least one of: type, priority, labels, custom_fields.')
         ->and($tools->call($run, 'propose_link', ['type' => 'blocks', 'issue' => 'WEB-1'])['error'])->toBe('Triage can propose these links: duplicates, relates to.')
         ->and($tools->call($run, 'read_issue', [])['error'])->toBe('The key field is required.')
         ->and($run->changes()->count())->toBe(0);

@@ -25,7 +25,25 @@ use Illuminate\Validation\ValidationException;
  */
 class FieldValueService
 {
+    /** Definitions read once while batch() runs, by workspace: the field rows, the type's bindings and the lookups already made. */
+    private ?array $batch = null;
+
     public function __construct(private CustomFieldService $fields) {}
+
+    /**
+     * Runs $fn (a CSV import's rows) reading each workspace's field rows, type bindings and field lookups once, not per issue.
+     * Inside a transaction the first read share-locks them until commit, so later rows see the same rows; outside one (the
+     * preview) nothing changes meanwhile that the import's own re-check wouldn't catch. Each call starts empty.
+     */
+    public function batch(\Closure $fn): mixed
+    {
+        $this->batch = [];
+        try {
+            return $fn();
+        } finally {
+            $this->batch = null;
+        }
+    }
 
     /**
      * The rows to write per field id (an empty list clears it) from `custom_fields` input: {key or name: value}.
@@ -43,21 +61,22 @@ class FieldValueService
         }
         $retyped = $issue && $issue->issue_type_id !== $type->id;
         // A plain read: binding rows are locked only after the field rows below, the order setFields takes them in.
-        if (! $input && ! $retyped && ($issue || IssueTypeField::where('issue_type_id', $type->id)->doesntExist())) {
+        if (! $input && ! $retyped && ($issue || ($this->batch === null && IssueTypeField::where('issue_type_id', $type->id)->doesntExist()))) {
             return [];
         }
 
         $workspace = $project->loadMissing('workspace')->workspace;
         // Every field row of the workspace, share-locked in index order (the lock settings writes wait for), then the
         // type's fields read under that lock, so a setFields committed meanwhile is seen.
-        $all = $this->fields->inLockOrder($workspace->id)->when(DB::transactionLevel() > 0, fn ($q) => $q->sharedLock())->get()->keyBy('id');
-        $bound = IssueTypeField::where('issue_type_id', $type->id)->orderBy('position')->when(DB::transactionLevel() > 0, fn ($q) => $q->sharedLock())->get()->keyBy('custom_field_id');
+        $once = fn (string $part, string|int $key, \Closure $read) => $this->batch === null ? $read() : ($this->batch[$workspace->id][$part][$key] ??= $read());
+        $all = $once('all', 0, fn () => $this->fields->inLockOrder($workspace->id)->when(DB::transactionLevel() > 0, fn ($q) => $q->sharedLock())->get()->keyBy('id'));
+        $bound = $once('bound', $type->id, fn () => IssueTypeField::where('issue_type_id', $type->id)->orderBy('position')->when(DB::transactionLevel() > 0, fn ($q) => $q->sharedLock())->get()->keyBy('custom_field_id'));
         $live = $bound->filter(fn (IssueTypeField $b) => ! $all[$b->custom_field_id]->archived_at);
         $keys = fn () => $live->isEmpty() ? "{$type->name} has no custom fields." : "{$type->name}'s fields: ".$live->map(fn ($b) => $all[$b->custom_field_id]->key)->implode(', ').'.';
 
         $resolved = $named = [];
         // Matched against the locked rows in one query.
-        $found = $this->fields->resolveMany($all, array_keys($input));
+        $found = $once('found', implode("\0", array_keys($input)), fn () => $this->fields->resolveMany($all, array_keys($input)));
         foreach (array_keys($input) as $i => $ref) {
             $value = $input[$ref];
             $key = "custom_fields.{$ref}";
@@ -183,6 +202,22 @@ class FieldValueService
         $fields = $keys->isEmpty() ? collect() : CustomField::where('workspace_id', $workspaceId)->live()->whereIn('key', $keys)->get()->keyBy('key');
 
         return $keys->map(fn ($k) => $fields->get($k))->filter()->values();
+    }
+
+    /**
+     * 11-R17: every value $issue holds as the project export writes it, by key: archived fields and fields its type lacks too,
+     * option names, a person's email. A number is a JSON number: json_encode prints the shortest float that reads back as the
+     * stored value, exact within the 15-digit rule. Call loadFor() on a batch first.
+     *
+     * @return array<string, mixed>
+     */
+    public function all(Issue $issue): array
+    {
+        $this->loadFor([$issue]);
+
+        return $issue->fieldValues->sortBy('custom_field_id')->groupBy('custom_field_id')->mapWithKeys(fn (Collection $rows) => [
+            $rows[0]->field->key => $this->value($rows[0]->field, $rows, input: true),
+        ])->all();
     }
 
     /** 11-R15: the CSV cells of $fields (columns()) for $issue: option names, a person's name, Yes, as text; null when empty. */

@@ -24,11 +24,13 @@ use App\Services\BoardService;
 use App\Services\ColumnService;
 use App\Services\CommentService;
 use App\Services\CurrentWorkspace;
+use App\Services\CustomFieldService;
 use App\Services\DashboardService;
 use App\Services\DevLinkService;
 use App\Services\GithubService;
 use App\Services\GroupService;
 use App\Services\IssueService;
+use App\Services\IssueTypeService;
 use App\Services\LabelService;
 use App\Services\LinkService;
 use App\Services\ProjectCategoryService;
@@ -121,6 +123,20 @@ class DemoSeeder extends Seeder
             $labels->create($project, ['name' => $name, 'color' => $color]);
         }
 
+        // Step 11 (spec 7.6): an own field and Bug's fields, through the services. Severity is required on create, so every demo bug names it.
+        app(CustomFieldService::class)->create($workspace, $demo, ['name' => 'Customer tier', 'type' => 'select', 'options' => ['Free', 'Pro', 'Enterprise']]);
+        app(IssueTypeService::class)->setFields($workspace->issueTypes()->where('key', 'bug')->firstOrFail(), $demo, [
+            ['field' => 'severity', 'required' => true, 'on_card' => true], ['field' => 'environment'], ['field' => 'customer_tier', 'on_card' => true],
+        ]);
+        // [severity, environment, customer tier] by bug title.
+        $bugFields = [
+            'Cart total rounds wrong with 3+ discounts' => ['S2', 'Production', 'Enterprise'],
+            'Focus ring missing on dark buttons' => ['S4', 'Staging', 'Free'],
+            'Cookie banner blocks footer on iOS' => ['S3', 'Production', 'Pro'],
+            'Newsletter signup double-submits' => ['S3', 'Production', 'Free'],
+            'Old order emails show wrong logo' => ['S4', 'Production', 'Pro'],
+        ];
+
         $sprint1 = $sprints->create($project, ['goal' => 'Ship the new checkout behind a feature flag.']);
         $sprint2 = $sprints->create($project, ['goal' => 'Accessibility pass and performance budget.']);
 
@@ -165,6 +181,7 @@ class DemoSeeder extends Seeder
                 'title' => $title, 'type' => $type, 'priority' => $priority, 'status' => $status,
                 'assignee' => $assignee, 'story_points' => $points, 'labels' => $labelNames, 'epic' => $epic,
                 'sprint' => $sprint?->name, 'due_date' => $due, 'description' => $description,
+                'custom_fields' => isset($bugFields[$title]) ? array_combine(['severity', 'environment', 'customer_tier'], $bugFields[$title]) : null,
             ], fn ($v) => $v !== null && $v !== []));
         }
 
@@ -303,7 +320,8 @@ class DemoSeeder extends Seeder
             $issues->update($this->issueTitled($project, $title), $demo, ['status' => $status]);
         }
         $at(14);
-        $issues->create($project, $demo, ['title' => 'Fix broken links on the pricing page', 'type' => 'bug', 'status' => 'Done', 'story_points' => 1, 'sprint' => $sprint->name]);
+        $issues->create($project, $demo, ['title' => 'Fix broken links on the pricing page', 'type' => 'bug', 'status' => 'Done', 'story_points' => 1, 'sprint' => $sprint->name,
+            'custom_fields' => ['severity' => 'S4', 'environment' => 'Production', 'customer_tier' => 'Free']]);
         $at(10);
         $issues->update($this->issueTitled($project, 'Interview five customers'), $demo, ['story_points' => 8]);
         $at(5);

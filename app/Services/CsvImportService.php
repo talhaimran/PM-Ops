@@ -2,7 +2,9 @@
 
 namespace App\Services;
 
+use App\Enums\FieldType;
 use App\Http\Requests\Issues\StoreIssueRequest;
+use App\Models\CustomField;
 use App\Models\Project;
 use App\Models\User;
 use App\Models\Workspace;
@@ -47,7 +49,7 @@ class CsvImportService
     /** Columns one file may have: the mapping page lists each in 13 selects. */
     private const MAX_COLUMNS = 100;
 
-    public function __construct(private IssueService $issues, private LabelService $labels, private AuditLogger $audit) {}
+    public function __construct(private IssueService $issues, private LabelService $labels, private AuditLogger $audit, private CustomFieldService $fields) {}
 
     /**
      * Check the upload and keep it for $user and $project, replacing any earlier one.
@@ -78,15 +80,22 @@ class CsvImportService
             return null;
         }
         [$headers, $rows] = $this->parse($upload['csv'], $upload['delimiter']);
-        $names = array_map(fn ($h) => preg_replace('/[^a-z0-9]/', '', Str::lower($h)), $headers);
+        $names = array_map($this->plain(...), $headers);
         $mapping = array_map(fn ($suggest) => array_key_first(array_intersect($names, $suggest)), self::FIELDS);
         // 10-R2: with an Estimate column (our own export has Estimate and Story points) only it is suggested, or a points project
         // refuses every row ("Send estimate only."); a person can still map Story points by hand.
         if ($mapping['estimate'] !== null) {
             $mapping['story_points'] = null;
         }
+        // 11-R17: any live field, listed after the built-ins; a header named like a field (or its key) suggests it, unless a built-in took the column.
+        $fields = $project->workspace->customFields()->live()->orderBy('name')->get(['key', 'name']);
+        foreach ($fields as $field) {
+            $column = array_key_first(array_diff_key(array_intersect($names, [$this->plain($field->name), $this->plain($field->key)]), array_flip(array_filter($mapping, fn ($c) => $c !== null))));
+            $column !== null && $mapping["field:{$field->key}"] = $column;
+        }
 
-        return ['name' => $upload['name'], 'headers' => $headers, 'sample' => array_slice($rows, 0, 5), 'rows' => count($rows), 'delimiter' => $upload['delimiter'], 'mapping' => $mapping];
+        return ['name' => $upload['name'], 'headers' => $headers, 'sample' => array_slice($rows, 0, 5), 'rows' => count($rows), 'delimiter' => $upload['delimiter'], 'mapping' => $mapping,
+            'fields' => $fields->map(fn ($f) => ['key' => $f->key, 'name' => $f->name])->all()];
     }
 
     /**
@@ -112,9 +121,24 @@ class CsvImportService
 
         $rules = new StoreIssueRequest;
         $known = $project->labels()->pluck('name')->mapWithKeys(fn ($n) => [Str::lower($n) => true]);
+        $fields = $this->mappedFields($project, $mapping);
         $items = $errors = $new = [];
+        // Field definitions are read once for all rows (FieldValueService::batch).
+        $this->issues->batch(function () use ($project, $user, $rows, $numbers, $mapping, $fields, $rules, $known, &$items, &$errors, &$new) {
+            $this->checkRows($project, $user, $rows, $numbers, $mapping, $fields, $rules, $known, $items, $errors, $new);
+        });
+
+        if (count($new) > ($cap = (int) config('pm.import_new_labels'))) {
+            throw ValidationException::withMessages(['mapping.labels' => 'The file has '.count($new)." labels {$project->key} doesn't have yet; an import creates at most {$cap}. Create them first, or map Labels to another column."]);
+        }
+
+        return ['items' => $items, 'numbers' => $numbers, 'errors' => $errors, 'labels' => array_values($new), 'upload' => $upload['id']];
+    }
+
+    private function checkRows(Project $project, User $user, array $rows, array $numbers, array $mapping, array $fields, StoreIssueRequest $rules, $known, array &$items, array &$errors, array &$new): void
+    {
         foreach ($rows as $i => $row) {
-            $item = $items[] = $this->item($row, $mapping);
+            $item = $items[] = $this->item($row, $mapping, $fields);
             $isNew = fn ($l) => ! $known->has(Str::lower($l));
             try {
                 Validator::make($item, $rules->rules(), $rules->messages())->validate();
@@ -128,12 +152,6 @@ class CsvImportService
                 }
             }
         }
-
-        if (count($new) > ($cap = (int) config('pm.import_new_labels'))) {
-            throw ValidationException::withMessages(['mapping.labels' => 'The file has '.count($new)." labels {$project->key} doesn't have yet; an import creates at most {$cap}. Create them first, or map Labels to another column."]);
-        }
-
-        return ['items' => $items, 'numbers' => $numbers, 'errors' => $errors, 'labels' => array_values($new), 'upload' => $upload['id']];
     }
 
     /**
@@ -170,7 +188,7 @@ class CsvImportService
             try {
                 // shortcut: createMany notifies per row, so a description naming @qa or an email notifies once per row (mention rows are kept);
                 // add a no-notify option to create() if imports with many mentions appear.
-                $count = $this->issues->createMany($project, $actor, $preview['items'])->count();
+                $count = $this->issues->batch(fn () => $this->issues->createMany($project, $actor, $preview['items']))->count();
             } catch (ValidationException $e) {
                 $key = array_key_first($e->errors());
                 $row = (int) explode('.', $key)[1];
@@ -281,13 +299,50 @@ class CsvImportService
         return array_values(array_filter(array_map('trim', preg_split($pattern, $value)), fn ($l) => $l !== ''));
     }
 
-    /** One row as issue input: mapped, non-empty cells only (so defaults apply); priority lower-cased (a type is matched by name or key in any case); labels split on , or ;. */
-    private function item(array $row, array $mapping): array
+    private function plain(string $name): string
+    {
+        return preg_replace('/[^a-z0-9]/', '', Str::lower($name));
+    }
+
+    /**
+     * 11-R17: the live fields the `field:{key}` mapping entries name, by that entry, looked up once for the import (a name or
+     * key in any case, as input reads it); an unknown or archived one is refused before any row is read.
+     *
+     * @return array<string, CustomField>
+     */
+    private function mappedFields(Project $project, array $mapping): array
+    {
+        $workspace = $project->workspace;
+        $fields = [];
+        foreach (array_filter(array_keys($mapping), fn ($f) => str_starts_with($f, 'field:')) as $entry) {
+            if ($mapping[$entry] === null) {
+                continue;
+            }
+            $field = $this->fields->resolve($workspace, substr($entry, 6), "mapping.{$entry}");
+            $field->archived_at && throw ValidationException::withMessages(["mapping.{$entry}" => "{$field->name} is archived."]);
+            $fields[$entry] = $field;
+        }
+
+        return $fields;
+    }
+
+    /** One row as issue input: mapped, non-empty cells only (so defaults apply); priority lower-cased (a type is matched by name or key in any case); labels split on , or ;; a field column as `custom_fields` by key. */
+    private function item(array $row, array $mapping, array $fields = []): array
     {
         $item = [];
         foreach (array_filter($mapping, fn ($column) => $column !== null) as $field => $column) {
             $value = trim($row[$column] ?? '');
-            if ($value !== '') {
+            if (str_starts_with($field, 'field:')) {
+                // Yes / true / 1 tick a checkbox; No / false / 0 leave it unset (no row); anything else is refused as text.
+                $off = $fields[$field]->type === FieldType::Checkbox && in_array(Str::lower($value), ['no', 'false', '0', 'n'], true);
+                if ($value !== '' && ! $off) {
+                    $item['custom_fields'][$fields[$field]->key] = match ($fields[$field]->type) {
+                        FieldType::MultiSelect => $this->split($value, '/[,;]/'),
+                        FieldType::Checkbox => in_array(Str::lower($value), ['yes', 'true', '1', 'y', 'x'], true) ? true : $value,
+                        default => $value,
+                    };
+                }
+            } elseif ($value !== '') {
                 $item[$field] = match ($field) {
                     'labels' => $this->split($value, '/[,;]/'),
                     // A version name may contain ";" (not ",").
