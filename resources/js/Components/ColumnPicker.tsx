@@ -19,11 +19,13 @@ const read = (page: string) => {
  * export carry it) and is remembered per `page` in localStorage: a visit without `columns` restores it.
  */
 export default function ColumnPicker({ page, columns, onChange }: { page: string; columns: FieldChoice[]; onChange: (keys: string[]) => void }) {
-    const choices = fieldChoices(usePage<PageProps>().props.field_defs);
+    const { field_defs, errors } = usePage<PageProps>().props;
+    const choices = fieldChoices(field_defs);
     const chosen = columns.map((c) => c.key);
 
     useEffect(() => {
-        if (chosen.length > 0 || window.location.search.includes('columns=')) return;
+        // A visit that came back with errors keeps them: a restoring visit would drop them (they are flashed once).
+        if (chosen.length > 0 || window.location.search.includes('columns=') || Object.keys(errors ?? {}).length > 0) return;
         const saved = parseSaved(read(page), choices.map((c) => c.key));
         if (saved.length > 0) onChange(saved);
         // eslint-disable-next-line react-hooks/exhaustive-deps
