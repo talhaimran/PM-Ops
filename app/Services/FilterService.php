@@ -531,7 +531,14 @@ class FilterService
     public function sortField(string $key): CustomField
     {
         $workspaceId = app(CurrentWorkspace::class)->id() ?? 0;
-        $field = CustomField::where('workspace_id', $workspaceId)->live()->where('key', strtolower(trim($key)))->first();
+        // The list request checks the sort, then the query builds it: one lookup per web/REST request. Not kept across
+        // requests (a stdio MCP process has no route), so a renamed or archived field is always seen.
+        $request = request();
+        $memo = "sort_field:{$workspaceId}:".strtolower(trim($key));
+        $field = $request->route() && $request->attributes->has($memo)
+            ? $request->attributes->get($memo)
+            : CustomField::where('workspace_id', $workspaceId)->live()->where('key', strtolower(trim($key)))->first();
+        $request->route() && $request->attributes->set($memo, $field);
         if ($field && ! $field->type->sortable()) {
             throw ValidationException::withMessages(['sort' => "{$field->name} can't be sorted: it's a {$field->type->label()} field. Sorts take select, user, date, number and checkbox fields."]);
         }

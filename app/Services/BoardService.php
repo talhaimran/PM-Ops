@@ -51,7 +51,8 @@ class BoardService
             ->get()
             ->each->setRelation('project', $project);
         // 11-R15: each card's on_card fields with a value, loaded for the whole board at once.
-        $this->fieldValues->loadFor($issues);
+        $issues->loadMissing('issueType.fields');
+        $this->fieldValues->loadFor($issues, $issues->flatMap(fn (Issue $i) => $i->issueType->fields->where('on_card', true)->pluck('custom_field_id'))->unique()->values()->all());
         $issues->each(fn (Issue $i) => $i->setAttribute('card_fields', $this->fieldValues->cardFields($i)));
         $cleared = $cutoff ? $base()->tap(fn ($q) => self::cleared($q, $cutoff))->reorder()->groupBy('issues.status_id')->selectRaw('issues.status_id, count(*) as n')->pluck('n', 'status_id') : collect();
 

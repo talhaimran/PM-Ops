@@ -160,12 +160,20 @@ class FieldValueService
             ->groupBy('custom_field_id')->mapWithKeys(fn (Collection $rows) => ['field:'.$rows[0]->field->key => $this->text($rows[0]->field, $rows)])->all();
     }
 
-    /** Loads the values (with fields and people) and the types' fields of $issues that lack them: a fixed number of queries. */
-    public function loadFor(iterable $issues): void
+    /**
+     * Loads the values (with fields and people) and the types' fields of $issues that lack them: a fixed number of queries.
+     * With $fieldIds only those fields' values load (a list that shows some columns, the board's card fields); null = all.
+     *
+     * @param  list<int>|null  $fieldIds
+     */
+    public function loadFor(iterable $issues, ?array $fieldIds = null): void
     {
         $issues = collect($issues)->filter(fn ($i) => $i instanceof Issue && ! $i->relationLoaded('fieldValues'))->values();
         if ($issues->isNotEmpty()) {
-            EloquentCollection::make($issues->all())->load(['fieldValues.field', 'fieldValues.user:id,name,email'])->loadMissing('issueType.fields');
+            EloquentCollection::make($issues->all())->load([
+                'fieldValues' => fn ($q) => $fieldIds === null ? $q : $q->whereIn('custom_field_id', $fieldIds),
+                'fieldValues.field', 'fieldValues.user:id,name,email',
+            ])->loadMissing('issueType.fields');
         }
     }
 
@@ -269,7 +277,7 @@ class FieldValueService
         $values = $issue->fieldValues->groupBy('custom_field_id');
         $out = [];
         if ($onType) {
-            foreach ($issue->issueType->fields()->with('field')->get() as $binding) {
+            foreach ($issue->loadMissing('issueType.fields.field')->issueType->fields as $binding) {
                 if (! $binding->field->archived_at) {
                     $rows = $values->get($binding->custom_field_id);
                     $out[$binding->field->key] = $rows ? $this->value($binding->field, $rows, input: true) : null;
@@ -447,24 +455,34 @@ class FieldValueService
 
     /**
      * 11-R20: what the forms, the issue view and the settings editor draw, by type id: the type's name and template and its
-     * live fields in order (options and defaults as names, as input reads them). Definitions only, never values: three queries.
+     * live fields in order (options and defaults as names, as input reads them). Definitions only, never values: one query.
      *
      * @return array<int, array{name: string, template: ?string, fields: list<array<string, mixed>>}>
      */
     public function definitions(Workspace $workspace): array
     {
-        $types = $workspace->issueTypes()->get(['id', 'name', 'description_template']);
-        $bindings = IssueTypeField::whereIn('issue_type_id', $types->modelKeys())->with('field')->orderBy('position')->get()->groupBy('issue_type_id');
+        // One query: types left-joined to their live fields (a type with none still appears).
+        $rows = DB::table('issue_types as t')->where('t.workspace_id', $workspace->id)
+            ->leftJoin('issue_type_fields as b', 'b.issue_type_id', '=', 't.id')
+            ->leftJoin('custom_fields as f', fn ($j) => $j->on('f.id', '=', 'b.custom_field_id')->whereNull('f.archived_at'))
+            ->orderBy('t.id')->orderBy('b.position')
+            ->get(['t.id as type_id', 't.name as type_name', 't.description_template', 'b.required', 'b.default', 'b.on_card',
+                'f.id as field_id', 'f.key', 'f.name', 'f.type', 'f.help', 'f.options', 'f.catalog']);
 
-        return $types->mapWithKeys(fn (IssueType $t) => [$t->id => [
-            'name' => $t->name, 'template' => $t->description_template,
-            'fields' => ($bindings[$t->id] ?? collect())->reject(fn ($b) => $b->field->archived_at)->map(fn ($b) => [
-                'key' => $b->field->key, 'name' => $b->field->name, 'type' => $b->field->type->value, 'help' => $b->field->help,
-                'options' => collect($b->field->options)->pluck('name')->all(), 'catalog' => $b->field->catalog,
-                'fits_on_card' => $b->field->type->fitsOnCard(), 'takes_default' => $b->field->type->takesDefault(),
-                'required' => $b->required, 'default' => $b->default === null ? null : $this->defaultOut($b->field, $b->default), 'on_card' => $b->on_card,
-            ])->values()->all(),
-        ]])->all();
+        return $rows->groupBy('type_id')->map(fn ($group) => [
+            'name' => $group[0]->type_name, 'template' => $group[0]->description_template,
+            'fields' => $group->filter(fn ($r) => $r->field_id !== null)->map(function ($r) {
+                $field = (new CustomField)->newFromBuilder(['id' => $r->field_id, 'key' => $r->key, 'name' => $r->name, 'type' => $r->type, 'help' => $r->help, 'options' => $r->options, 'catalog' => $r->catalog]);
+                $b = (new IssueTypeField)->newFromBuilder(['required' => $r->required, 'default' => $r->default, 'on_card' => $r->on_card]);
+
+                return [
+                    'key' => $field->key, 'name' => $field->name, 'type' => $field->type->value, 'help' => $field->help,
+                    'options' => collect($field->options)->pluck('name')->all(), 'catalog' => $field->catalog,
+                    'fits_on_card' => $field->type->fitsOnCard(), 'takes_default' => $field->type->takesDefault(),
+                    'required' => $b->required, 'default' => $b->default === null ? null : $this->defaultOut($field, $b->default), 'on_card' => $b->on_card,
+                ];
+            })->values()->all(),
+        ])->all();
     }
 
     /**

@@ -31,7 +31,7 @@ class IssueExportController extends Controller
             fputcsv($out, ['Key', 'Title', 'Type', 'Status', 'Priority', 'Assignee', 'Team', 'Estimate', 'Unit', 'Story points', 'Hours', 'Due', 'Created', 'Updated', ...$fields->pluck('name')->map(Csv::cell(...))], escape: '');
             for ($page = 0, $sent = 0; $sent < $cap; $page++) {
                 $issues = (clone $query)->with(['project', 'status', 'assignee', 'group'])->offset($page * self::CHUNK)->limit(min(self::CHUNK, $cap - $sent))->get();
-                $fields->isNotEmpty() && $this->fieldValues->loadFor($issues);
+                $fields->isNotEmpty() && $this->fieldValues->loadFor($issues, $fields->pluck('id')->all());
                 foreach ($issues as $issue) {
                     fputcsv($out, array_map(Csv::cell(...), [
                         $issue->key, $issue->title, $issue->issueType->name, $issue->status->name, $issue->priority->value,

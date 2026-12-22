@@ -16,6 +16,7 @@ use App\Services\FilterService;
 use App\Services\IssueService;
 use App\Services\ProjectService;
 use App\Services\SavedFilterService;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Gate;
@@ -37,7 +38,7 @@ class IssueListController extends Controller
         return Inertia::render('Projects/Issues', [
             'peek' => $this->peek($request),
             'project' => (new ProjectResource($project))->resolve(),
-            'issues' => IssueResource::collection($this->issues->list($request->user(), $project, $params))->response()->getData(true),
+            'issues' => $this->page($this->issues->list($request->user(), $project, $params), $params),
             'filter' => (object) $this->filters->normalize($params, $request->user()),
             'sort' => $params['sort'] ?? null,
             'filter_options' => $this->filters->options($request->user(), $project),
@@ -66,7 +67,7 @@ class IssueListController extends Controller
 
         return Inertia::render('Search', [
             'peek' => $this->peek($request),
-            'issues' => IssueResource::collection($this->issues->list($request->user(), null, $params))->response()->getData(true),
+            'issues' => $this->page($this->issues->list($request->user(), null, $params), $params),
             'filter' => (object) $this->filters->normalize($params, $request->user()),
             'sort' => $params['sort'] ?? null,
             'filter_options' => $this->filters->options($request->user()),
@@ -78,6 +79,14 @@ class IssueListController extends Controller
             // B-R10: the selection can start runs when a provider and Mode C are on; each project's own switch is checked at start.
             'ask' => $this->canAsk() ? $this->askAgent($request->user(), $this->current->id()) : null,
         ]);
+    }
+
+    /** The page as JSON; only the chosen field columns' values are read (B2), not every value of every issue. */
+    private function page(LengthAwarePaginator $issues, array $params): array
+    {
+        $this->fieldValues->loadFor($issues->items(), $this->fieldValues->columns($this->current->id(), $params['columns'] ?? null)->pluck('id')->all());
+
+        return IssueResource::collection($issues)->response()->getData(true);
     }
 
     /** 11-R15: the field columns chosen (`columns=key,key`); each row's values are in its `custom_fields`. */
