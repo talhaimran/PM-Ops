@@ -109,10 +109,11 @@ test('an MP4 (ftyp isom/mp42) is not mistaken for a photo', function () {
 });
 
 test('memory_limit is raised only around the decode and is back afterwards, also when the image is large', function () {
+    // Built before the limit is lowered: the fixture's own 48 MB, on top of what a full suite run already holds, goes over it.
+    $path = ($this->tmp)(imageBytes('jpeg', 4000, 3000));
     $before = ini_get('memory_limit');
     ini_set('memory_limit', '256M');
     try {
-        $path = ($this->tmp)(imageBytes('jpeg', 4000, 3000));
         $result = app(ImageCleaner::class)->clean($path, 'image/jpeg');
 
         expect(ini_get('memory_limit'))->toBe('256M')->and($result['thumb'])->toBeFile();
