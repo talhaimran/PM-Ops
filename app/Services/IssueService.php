@@ -29,6 +29,7 @@ use App\Policies\ProjectPolicy;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -191,10 +192,15 @@ class IssueService
 
             // 9-R14: a level −1 issue cloned alone stays under the same parent (it needs one).
             $parent = $issue->issueType->level < 0 && $issue->parent ? "{$issue->project->key}-{$issue->parent->number}" : null;
-            $made = [$this->copy($issue, $actor, $parent, $byIssue->get($issue->id, collect()))];
+            // Read once for the original and its sub-tasks: the To Do status, their values and their types' fields.
+            $todo = $issue->project->statuses()->get()->first(fn (Status $s) => $s->category === StatusCategory::ToDo);
+            $all = EloquentCollection::make([$issue, ...$subs]);
+            $this->fieldValues->loadFor($all);
+            $all->loadMissing('issueType.fields.field');
+            $made = [$this->copy($issue, $actor, $todo, $parent, $byIssue->get($issue->id, collect()))];
             $clone = $made[0][1];
             foreach ($subs as $sub) {
-                $made[] = $this->copy($sub->setRelation('project', $issue->project), $actor, $clone->key, $byIssue->get($sub->id, collect()));
+                $made[] = $this->copy($sub->setRelation('project', $issue->project), $actor, $todo, $clone->key, $byIssue->get($sub->id, collect()));
             }
             $used = [];
             if ($rows->isNotEmpty()) {
@@ -235,9 +241,8 @@ class IssueService
     }
 
     /** @return array{0: Issue, 1: Issue} the original and its copy */
-    private function copy(Issue $from, User $actor, ?string $parent = null, Collection $attached = new Collection): array
+    private function copy(Issue $from, User $actor, ?Status $todo, ?string $parent = null, Collection $attached = new Collection): array
     {
-        $todo = $from->project->statuses()->get()->first(fn (Status $s) => $s->category === StatusCategory::ToDo);
         $copy = $this->create($from->project, $actor, [
             'title' => $from->title, 'description' => $from->description, 'type' => $from->issueType->name, 'story_points' => $from->story_points, 'estimate_hours' => $from->estimate_hours,
             'labels' => $from->labels->pluck('name')->all(),
@@ -336,10 +341,10 @@ class IssueService
             $before = $this->snapshot($issue);
             [$fromStatus, $fromSprint, $fromParent] = [$issue->status, $issue->sprint, $issue->parent_id];
             $wasDone = $issue->status->isDone();
-            [$attributes, $labelIds, $status, $versionIds, $values] = $this->resolveInput($issue->project, $actor, $data, $issue, restoring: $action === 'undid');
+            [$attributes, $labelIds, $status, $versionIds, $values, $given] = $this->resolveInput($issue->project, $actor, $data, $issue, restoring: $action === 'undid');
             // Read before the write below: what the values were (only when some are written or dropped).
             $before += $values ? $this->fieldValues->readable($issue) : [];
-            $retype = isset($attributes['issue_type_id']) && $attributes['issue_type_id'] !== $issue->issue_type_id ? IssueType::find($attributes['issue_type_id']) : null;
+            $retype = $given && $given->id !== $issue->issue_type_id ? $given : null;
             [$resolution, $original] = $this->resolution($issue->project, $issue, $status, $data, $actor);
             $this->checkDates($attributes, $issue);
             // 10-R10: a person's or agent's own move into a column at its WIP limit warns; Undo, overwrite and approvals don't.
@@ -935,7 +940,7 @@ class IssueService
             ? $this->fieldValues->resolve($project, $type ?? $issue->issueType, (array) ($data['custom_fields'] ?? []), $issue, $restoring, $cloneOf)
             : [];
 
-        return [$attributes, $labelIds, $status, $versionIds, $values];
+        return [$attributes, $labelIds, $status, $versionIds, $values, $issue ? $type : null];
     }
 
     /**

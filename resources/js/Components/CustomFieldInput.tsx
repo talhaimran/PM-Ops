@@ -121,7 +121,7 @@ export default function CustomFieldInput({
                     <InputError className="mt-1" message={problem ?? undefined} />
                 </div>
             );
-        default:
+        default: {
             const input = (
                 <TextInput
                     {...common}
@@ -144,5 +144,6 @@ export default function CustomFieldInput({
             ) : (
                 input
             );
+        }
     }
 }

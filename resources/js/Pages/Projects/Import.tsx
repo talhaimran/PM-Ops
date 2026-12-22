@@ -126,6 +126,7 @@ export default function Import({
                             <div className="grid gap-3 sm:grid-cols-2">
                                 {all.map(([field, label]) => {
                                     const column = mapping[field] ?? null;
+                                    const twice = column !== null && all.some(([f]) => f !== field && mapping[f] === column);
                                     const example = column === null ? '' : upload.sample.map((r) => r[column] ?? '').find((v) => v.trim() !== '');
                                     return (
                                         <div key={field}>
@@ -147,13 +148,13 @@ export default function Import({
                                                 ))}
                                             </select>
                                             {example && <p className="mt-1 truncate text-xs text-faint">e.g. {example}</p>}
-                                            <InputError message={errors[`mapping.${field}`]} className="mt-1" />
+                                            <InputError message={errors[`mapping.${field}`] ?? (twice ? 'This column is already used for another field.' : undefined)} className="mt-1" />
                                         </div>
                                     );
                                 })}
                             </div>
                             <InputError message={errors.mapping} />
-                            <SecondaryButton onClick={check} disabled={busy || mapping.title === null || mapping.title === undefined}>
+                            <SecondaryButton onClick={check} disabled={busy || mapping.title === null || mapping.title === undefined || all.some(([f]) => mapping[f] != null && all.some(([g]) => g !== f && mapping[g] === mapping[f]))}>
                                 Preview
                             </SecondaryButton>
                         </section>

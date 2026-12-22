@@ -40,3 +40,8 @@ test('pillText: a ticked checkbox shows the field name, the rest their value', (
     assert.equal(pillText(f('sev', 'select', 'Severity') as never, 'S1'), 'S1');
     assert.equal(pillText(f('sev', 'select', 'Severity') as never, null), '');
 });
+
+test('parseSaved drops duplicate keys', async () => {
+    const { parseSaved } = await import('./fieldColumns.ts');
+    assert.deepEqual(parseSaved('["a","a","b"]', ['a', 'b']), ['a', 'b']);
+});

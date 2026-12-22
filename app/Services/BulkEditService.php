@@ -35,11 +35,6 @@ class BulkEditService
     /** update()'s answer when the issue already had every value (IssueService::update left its version alone). */
     private const UNCHANGED = 'unchanged';
 
-    /** 11-R16: the field a `custom_fields` change names, and per project and type the rows it resolves to (or why not). */
-    private ?CustomField $field = null;
-
-    private array $fieldRows = [];
-
     public function __construct(private IssueService $issues, private UndoService $undo, private LinkService $links, private StatusService $statuses, private CurrentWorkspace $current, private CustomFieldService $fields, private FieldValueService $fieldValues) {}
 
     /** 4-D2: the most issues one bulk edit takes. */
@@ -66,16 +61,18 @@ class BulkEditService
         }
 
         $out = ['items' => [], 'skipped' => [], 'unchanged' => [], 'warned' => []];
-        $check = $this->checker($user, $changes);
+        $field = isset($changes['custom_fields']) ? $this->bulkField($changes['custom_fields']) : null;
+        $fieldRows = new \ArrayObject;
+        $check = $this->checker($user, $changes, $field, $fieldRows);
         $wip = $this->wipCheck();
-        foreach ($query->with(['project', 'status', 'labels', 'fixVersions', 'affectsVersions', 'assignee', 'group', 'sprint', ...($this->field ? ['fieldValues'] : [])])->get() as $issue) {
+        foreach ($query->with(['project', 'status', 'labels', 'fixVersions', 'affectsVersions', 'assignee', 'group', 'sprint', ...($field ? ['fieldValues'] : [])])->get() as $issue) {
             [$reason, $status] = $check($issue);
             if ($reason) {
                 $out['skipped'][] = ['key' => $issue->key, 'reason' => $reason];
 
                 continue;
             }
-            if ($this->unchanged($issue, $changes, $status)) {
+            if ($this->unchanged($issue, $changes, $status, $field, $fieldRows)) {
                 $out['unchanged'][] = $issue->key;
 
                 continue;
@@ -107,7 +104,9 @@ class BulkEditService
             throw ValidationException::withMessages(['bulk' => self::tooMany()]);
         }
         $found = $this->keyed($user, array_column($items, 'key'))->with(['project', 'status', 'labels', 'fixVersions', 'affectsVersions'])->get()->keyBy(fn (Issue $i) => $i->key);
-        $check = $this->checker($user, $changes);
+        $field = isset($changes['custom_fields']) ? $this->bulkField($changes['custom_fields']) : null;
+        $fieldRows = new \ArrayObject;
+        $check = $this->checker($user, $changes, $field, $fieldRows);
 
         if (! empty($changes['delete'])) {
             // Level −1 issues first, so each gets its own delete (and restore) rather than going with its parent (9-R9).
@@ -271,13 +270,13 @@ class BulkEditService
     }
 
     /** Whether $changes would leave $issue as it is ($status: the target the project rule resolved). Delete always changes. */
-    private function unchanged(Issue $issue, array $changes, ?Status $status): bool
+    private function unchanged(Issue $issue, array $changes, ?Status $status, ?CustomField $field, \ArrayObject $fieldRows): bool
     {
         $same = fn (?string $a, ?string $b) => Str::lower(trim((string) $a)) === Str::lower(trim((string) $b));
         $labels = fn (array $names) => collect($names)->map(fn ($n) => Str::lower(trim($n)))->unique()->sort()->values()->all();
 
         return empty($changes['delete'])
-            && (! $this->field || $this->sameField($issue))
+            && (! $field || $this->sameField($issue, $field, $fieldRows))
             && (! array_key_exists('assignee', $changes) || $same($issue->assignee?->email, $changes['assignee']))
             && (! array_key_exists('group', $changes) || $same($issue->group?->name, $changes['group']) || $same($issue->group?->handle, $changes['group']))
             && (! $status || $status->id === $issue->status_id)
@@ -348,16 +347,15 @@ class BulkEditService
 
     /**
      * fn (Issue) => [skip reason or null, the target Status or null]: the policy and the project rules (status, open sprint,
-     * labels, assignee, team), worked out once per project.
+     * labels, assignee, team), worked out once per project. 11-R16: $field is the one a `custom_fields` change names; the closure
+     * fills $fieldRows (per project and type, the rows it resolves to or why not) as it runs.
      */
-    private function checker(User $user, array $changes): \Closure
+    private function checker(User $user, array $changes, ?CustomField $field, \ArrayObject $fieldRows): \Closure
     {
         $ability = empty($changes['delete']) ? 'update' : 'delete';
         $projects = [];
-        $this->field = isset($changes['custom_fields']) ? $this->bulkField($changes['custom_fields']) : null;
-        $this->fieldRows = [];
 
-        return function (Issue $issue) use ($user, $changes, $ability, &$projects) {
+        return function (Issue $issue) use ($user, $changes, $ability, &$projects, $field, $fieldRows) {
             $project = $issue->project;
             $projects[$project->id] ??= [$user->can($ability, $issue), ...$this->projectRule($project, $changes)];
             [$allowed, $reason, $status] = $projects[$project->id];
@@ -365,7 +363,7 @@ class BulkEditService
             return match (true) {
                 ! $project->isWritable() => [ProjectPolicy::archived($project), null],
                 ! $allowed => [$ability === 'delete' ? "You can't delete {$issue->key}." : "You can't edit {$issue->key}.", null],
-                default => [$reason ?? $this->versionRefusal($issue, $changes) ?? $this->fieldRefusal($issue, $changes), $status],
+                default => [$reason ?? $this->versionRefusal($issue, $changes) ?? $this->fieldRefusal($issue, $changes, $field, $fieldRows), $status],
             };
         };
     }
@@ -379,34 +377,34 @@ class BulkEditService
     }
 
     /** 11-R16: "Task has no Severity", or the value's refusal for this project and type (worked out once per pair). */
-    private function fieldRefusal(Issue $issue, array $changes): ?string
+    private function fieldRefusal(Issue $issue, array $changes, ?CustomField $field, \ArrayObject $fieldRows): ?string
     {
-        if (! $this->field) {
+        if (! $field) {
             return null;
         }
         $type = $issue->issueType;
-        $this->fieldRows[$issue->project_id.':'.$type->id] ??= (function () use ($issue, $type, $changes) {
-            if (! IssueTypeField::where('issue_type_id', $type->id)->where('custom_field_id', $this->field->id)->exists()) {
-                return "{$type->name} has no {$this->field->name}";
+        $fieldRows[$issue->project_id.':'.$type->id] ??= (function () use ($issue, $type, $changes, $field) {
+            if (! IssueTypeField::where('issue_type_id', $type->id)->where('custom_field_id', $field->id)->exists()) {
+                return "{$type->name} has no {$field->name}";
             }
             try {
-                return $this->fieldValues->resolve($issue->project, $type, $changes['custom_fields'], $issue)[$this->field->id] ?? [];
+                return $this->fieldValues->resolve($issue->project, $type, $changes['custom_fields'], $issue)[$field->id] ?? [];
             } catch (ValidationException $e) {
                 return collect($e->errors())->flatten()->first();
             }
         })();
-        $rows = $this->fieldRows[$issue->project_id.':'.$type->id];
+        $rows = $fieldRows[$issue->project_id.':'.$type->id];
 
         return is_string($rows) ? $rows : null;
     }
 
     /** Whether $issue already holds the rows the change resolved to (checker() ran first). */
-    private function sameField(Issue $issue): bool
+    private function sameField(Issue $issue, CustomField $field, \ArrayObject $fieldRows): bool
     {
         $norm = fn (array $r) => [isset($r['value_number']) ? CustomFieldService::number((string) $r['value_number']) : null, $r['value_text'] ?? null,
             isset($r['value_date']) ? substr((string) $r['value_date'], 0, 10) : null, isset($r['value_user_id']) ? (int) $r['value_user_id'] : null];
-        $new = $this->fieldRows[$issue->project_id.':'.$issue->issue_type_id] ?? null;
-        $old = $issue->fieldValues->where('custom_field_id', $this->field->id)->sortBy('seq')->map(fn ($v) => $v->getAttributes())->values()->all();
+        $new = $fieldRows[$issue->project_id.':'.$issue->issue_type_id] ?? null;
+        $old = $issue->fieldValues->where('custom_field_id', $field->id)->sortBy('seq')->map(fn ($v) => $v->getAttributes())->values()->all();
 
         return is_array($new) && array_map($norm, $new) === array_map($norm, $old);
     }

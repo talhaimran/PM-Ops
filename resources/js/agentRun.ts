@@ -9,7 +9,7 @@ export function runActions(run: AgentRun) {
     return { cancel: isActive(run), apply: proposed, discard: proposed + conflicts, propose: conflicts > 0 && !isActive(run) };
 }
 
-const text = (v: unknown): string => (Array.isArray(v) ? v.join(', ') : String(v ?? '')) || 'none';
+const text = (v: unknown): string => (Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v ?? '')) || 'none';
 
 const clip = (v: unknown, max = 200) => { const s = typeof v === 'string' ? v.trim() : ''; return s.length > max ? `${s.slice(0, max)}…` : s; };
 

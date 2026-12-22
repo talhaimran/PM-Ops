@@ -3,6 +3,9 @@
 
 import type { FieldKind } from '@/types';
 
+/** A plain decimal; refuses 0x1A, 1e3, Infinity that Number() accepts. */
+export const isNumber = (v: string) => /^-?\d+(\.\d+)?$/.test(v.trim());
+
 export type Range = { from?: string; to?: string };
 export type Estimate = { min?: number; max?: number };
 export type FilterValue = string[] | Range | Estimate | boolean | string | { [field: string]: FilterValue };

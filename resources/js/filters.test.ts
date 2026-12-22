@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { activeFields, addable, chipValue, def, queryFor, queryString, withField, type FilterOptions } from './filters.ts';
+import { activeFields, addable, chipValue, def, isNumber, queryFor, queryString, withField, type FilterOptions } from './filters.ts';
 
 const options: FilterOptions = {
     projects: ['OPS', 'WEB'],
@@ -152,4 +152,9 @@ test('queryFor carries columns; queryString writes nested field filters one leve
     assert.deepEqual(q.getAll('custom_fields[severity][]'), ['S1', 'S2']);
     assert.equal(q.get('custom_fields[value][min]'), '1');
     assert.equal(q.get('custom_fields[approved]'), 'false');
+});
+
+test('number chips take plain decimals only', () => {
+    for (const v of ['0', '-3', '1.5', ' 42 ']) assert.equal(isNumber(v), true, v);
+    for (const v of ['0x1A', '1e3', 'Infinity', '', '1.', '.5', 'abc']) assert.equal(isNumber(v), false, v);
 });

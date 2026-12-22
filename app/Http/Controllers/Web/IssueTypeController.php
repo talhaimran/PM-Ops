@@ -39,11 +39,13 @@ class IssueTypeController extends Controller
                 'fields' => array_map(fn ($f) => [...$f, 'values' => $counts[$t->id][$ids[$f['key']]] ?? 0], $defs[$t->id]['fields']), 'description_template' => $defs[$t->id]['template'],
             ])->values(),
             // 11-R3: what a type can add, live fields only; the catalog by group.
-            'library' => $workspace->customFields()->live()->orderBy('name')->get()->map(fn ($f) => [
-                'key' => $f->key, 'name' => $f->name, 'type' => $f->type->value, 'catalog' => $f->catalog,
-                'fits_on_card' => $f->type->fitsOnCard(), 'takes_default' => $f->type->takesDefault(),
-                'group' => $f->catalog ? FieldCatalog::group($f->key) : null, 'options' => collect($f->options)->pluck('name')->all(),
-            ])->values(),
+            'library' => $workspace->customFields()->live()->orderBy('name')->get()
+                ->sortBy(fn ($f) => $f->catalog ? array_search($f->key, array_column(FieldCatalog::FIELDS, 'key')) : PHP_INT_MAX) // catalog order, own fields last (name order)
+                ->map(fn ($f) => [
+                    'key' => $f->key, 'name' => $f->name, 'type' => $f->type->value, 'catalog' => $f->catalog,
+                    'fits_on_card' => $f->type->fitsOnCard(), 'takes_default' => $f->type->takesDefault(),
+                    'group' => $f->catalog ? FieldCatalog::group($f->key) : null, 'options' => collect($f->options)->pluck('name')->all(),
+                ])->values(),
             // 11-R4: one entry per preset; `added` when a type of that name exists (any case).
             'presets' => collect(IssueTypeService::PRESETS)->map(fn ($p, $key) => [
                 'key' => $key, 'name' => $p['name'], 'icon' => $p['icon'], 'added' => $types->contains(fn ($t) => mb_strtolower($t->name) === mb_strtolower($p['name'])),

@@ -208,7 +208,7 @@ class IssueTypeService
 
         return $this->entitlements->locked($workspace, function () use ($type, $actor, $fields, $workspace) {
             $fresh = $this->lockSiblings($type);
-            $all = $this->fields->inLockOrder($workspace->id)->lockForUpdate()->get()->sortBy('id');
+            $all = $this->fields->inLockOrder($workspace->id)->lockForUpdate()->get();
             $current = IssueTypeField::where('issue_type_id', $fresh->id)->orderBy('position')->get();
             $rows = [];
             foreach ($fields as $i => $entry) {
