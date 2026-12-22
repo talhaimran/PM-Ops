@@ -174,7 +174,17 @@ class FieldValueService
                 'fieldValues' => fn ($q) => $fieldIds === null ? $q : $q->whereIn('custom_field_id', $fieldIds),
                 'fieldValues.field', 'fieldValues.user:id,name,email',
             ])->loadMissing('issueType.fields');
+            $issues->each(fn (Issue $i) => $i->partialValues = $fieldIds !== null);
         }
+    }
+
+    /** For readers that need every value: drops a filtered load (lists, the board) and loads them all. */
+    private function loadAll(Issue $issue): void
+    {
+        if ($issue->partialValues) {
+            $issue->unsetRelation('fieldValues')->partialValues = false;
+        }
+        $this->loadFor([$issue]);
     }
 
     /**
@@ -225,7 +235,7 @@ class FieldValueService
      */
     public function all(Issue $issue): array
     {
-        $this->loadFor([$issue]);
+        $this->loadAll($issue);
 
         return $issue->fieldValues->sortBy('custom_field_id')->groupBy('custom_field_id')->mapWithKeys(fn (Collection $rows) => [
             $rows[0]->field->key => $this->value($rows[0]->field, $rows, input: true),
@@ -273,7 +283,7 @@ class FieldValueService
      */
     public function input(Issue $issue, bool $onType = false, array $refs = []): array
     {
-        $this->loadFor([$issue]);
+        $this->loadAll($issue);
         $values = $issue->fieldValues->groupBy('custom_field_id');
         $out = [];
         if ($onType) {
@@ -461,7 +471,8 @@ class FieldValueService
      */
     public function definitions(Workspace $workspace): array
     {
-        // One query: types left-joined to their live fields (a type with none still appears).
+        // One query (eager loads cost three): types left-joined to their live fields (a type with none still appears); rows are
+        // plain objects, so the field is built as a model only to reuse its type and options casts.
         $rows = DB::table('issue_types as t')->where('t.workspace_id', $workspace->id)
             ->leftJoin('issue_type_fields as b', 'b.issue_type_id', '=', 't.id')
             ->leftJoin('custom_fields as f', fn ($j) => $j->on('f.id', '=', 'b.custom_field_id')->whereNull('f.archived_at'))
@@ -473,13 +484,13 @@ class FieldValueService
             'name' => $group[0]->type_name, 'template' => $group[0]->description_template,
             'fields' => $group->filter(fn ($r) => $r->field_id !== null)->map(function ($r) {
                 $field = (new CustomField)->newFromBuilder(['id' => $r->field_id, 'key' => $r->key, 'name' => $r->name, 'type' => $r->type, 'help' => $r->help, 'options' => $r->options, 'catalog' => $r->catalog]);
-                $b = (new IssueTypeField)->newFromBuilder(['required' => $r->required, 'default' => $r->default, 'on_card' => $r->on_card]);
+                $default = $r->default === null ? null : json_decode($r->default, true);
 
                 return [
                     'key' => $field->key, 'name' => $field->name, 'type' => $field->type->value, 'help' => $field->help,
                     'options' => collect($field->options)->pluck('name')->all(), 'catalog' => $field->catalog,
                     'fits_on_card' => $field->type->fitsOnCard(), 'takes_default' => $field->type->takesDefault(),
-                    'required' => $b->required, 'default' => $b->default === null ? null : $this->defaultOut($field, $b->default), 'on_card' => $b->on_card,
+                    'required' => (bool) $r->required, 'default' => $default === null ? null : $this->defaultOut($field, $default), 'on_card' => (bool) $r->on_card,
                 ];
             })->values()->all(),
         ])->all();

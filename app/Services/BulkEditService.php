@@ -61,8 +61,8 @@ class BulkEditService
         }
 
         $out = ['items' => [], 'skipped' => [], 'unchanged' => [], 'warned' => []];
-        $field = null;
-        $fieldRows = [];
+        $field = isset($changes['custom_fields']) ? $this->bulkField($changes['custom_fields']) : null;
+        $fieldRows = new \ArrayObject;
         $check = $this->checker($user, $changes, $field, $fieldRows);
         $wip = $this->wipCheck();
         foreach ($query->with(['project', 'status', 'labels', 'fixVersions', 'affectsVersions', 'assignee', 'group', 'sprint', ...($field ? ['fieldValues'] : [])])->get() as $issue) {
@@ -104,8 +104,8 @@ class BulkEditService
             throw ValidationException::withMessages(['bulk' => self::tooMany()]);
         }
         $found = $this->keyed($user, array_column($items, 'key'))->with(['project', 'status', 'labels', 'fixVersions', 'affectsVersions'])->get()->keyBy(fn (Issue $i) => $i->key);
-        $field = null;
-        $fieldRows = [];
+        $field = isset($changes['custom_fields']) ? $this->bulkField($changes['custom_fields']) : null;
+        $fieldRows = new \ArrayObject;
         $check = $this->checker($user, $changes, $field, $fieldRows);
 
         if (! empty($changes['delete'])) {
@@ -270,7 +270,7 @@ class BulkEditService
     }
 
     /** Whether $changes would leave $issue as it is ($status: the target the project rule resolved). Delete always changes. */
-    private function unchanged(Issue $issue, array $changes, ?Status $status, ?CustomField $field, array $fieldRows): bool
+    private function unchanged(Issue $issue, array $changes, ?Status $status, ?CustomField $field, \ArrayObject $fieldRows): bool
     {
         $same = fn (?string $a, ?string $b) => Str::lower(trim((string) $a)) === Str::lower(trim((string) $b));
         $labels = fn (array $names) => collect($names)->map(fn ($n) => Str::lower(trim($n)))->unique()->sort()->values()->all();
@@ -347,17 +347,15 @@ class BulkEditService
 
     /**
      * fn (Issue) => [skip reason or null, the target Status or null]: the policy and the project rules (status, open sprint,
-     * labels, assignee, team), worked out once per project. 11-R16: sets $field (the one a `custom_fields` change names) and fills
-     * $fieldRows (per project and type, the rows it resolves to or why not) as the closure runs.
+     * labels, assignee, team), worked out once per project. 11-R16: $field is the one a `custom_fields` change names; the closure
+     * fills $fieldRows (per project and type, the rows it resolves to or why not) as it runs.
      */
-    private function checker(User $user, array $changes, ?CustomField &$field, array &$fieldRows): \Closure
+    private function checker(User $user, array $changes, ?CustomField $field, \ArrayObject $fieldRows): \Closure
     {
         $ability = empty($changes['delete']) ? 'update' : 'delete';
         $projects = [];
-        $field = isset($changes['custom_fields']) ? $this->bulkField($changes['custom_fields']) : null;
-        $fieldRows = [];
 
-        return function (Issue $issue) use ($user, $changes, $ability, &$projects, &$field, &$fieldRows) {
+        return function (Issue $issue) use ($user, $changes, $ability, &$projects, $field, $fieldRows) {
             $project = $issue->project;
             $projects[$project->id] ??= [$user->can($ability, $issue), ...$this->projectRule($project, $changes)];
             [$allowed, $reason, $status] = $projects[$project->id];
@@ -379,7 +377,7 @@ class BulkEditService
     }
 
     /** 11-R16: "Task has no Severity", or the value's refusal for this project and type (worked out once per pair). */
-    private function fieldRefusal(Issue $issue, array $changes, ?CustomField $field, array &$fieldRows): ?string
+    private function fieldRefusal(Issue $issue, array $changes, ?CustomField $field, \ArrayObject $fieldRows): ?string
     {
         if (! $field) {
             return null;
@@ -401,7 +399,7 @@ class BulkEditService
     }
 
     /** Whether $issue already holds the rows the change resolved to (checker() ran first). */
-    private function sameField(Issue $issue, CustomField $field, array $fieldRows): bool
+    private function sameField(Issue $issue, CustomField $field, \ArrayObject $fieldRows): bool
     {
         $norm = fn (array $r) => [isset($r['value_number']) ? CustomFieldService::number((string) $r['value_number']) : null, $r['value_text'] ?? null,
             isset($r['value_date']) ? substr((string) $r['value_date'], 0, 10) : null, isset($r['value_user_id']) ? (int) $r['value_user_id'] : null];

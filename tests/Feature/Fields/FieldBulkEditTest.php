@@ -2,6 +2,7 @@
 
 use App\Enums\ProjectRole;
 use App\Models\User;
+use App\Services\BulkEditService;
 use App\Services\FieldValueService;
 use App\Services\IssueService;
 use App\Services\IssueTypeService;
@@ -73,4 +74,18 @@ test('one field per action; an unknown field, an archived one or a bad value is 
     ]);
     [, $bulk] = ($this->bulk)('preview', ['keys' => ['WEB-1'], 'changes' => ['custom_fields' => ['reviewer' => 'zed@example.com']]]);
     expect($bulk['preview']['skipped'][0]['reason'])->toStartWith('zed@example.com is not a member of WEB.');
+});
+
+test('two bulk previews on one service with different fields share no state', function () {
+    $service = app(BulkEditService::class);
+    $keys = ['keys' => ['WEB-1', 'WEB-2', 'WEB-3', 'WEB-4']];
+    $this->actingAs($this->ann);
+    $a = $service->preview($this->ann, $keys, ['custom_fields' => ['severity' => 'S1']]);
+    $b = $service->preview($this->ann, $keys, ['custom_fields' => ['browser_device' => ['Chrome']]]);
+    $again = $service->preview($this->ann, $keys, ['custom_fields' => ['severity' => 'S1']]);
+
+    expect($a['skipped'])->toBe([['key' => 'WEB-3', 'reason' => 'Task has no Severity']])
+        ->and($b['skipped'])->toBe([['key' => 'WEB-3', 'reason' => 'Task has no Browser / device']])
+        ->and($b['unchanged'])->toBe(['WEB-1'])
+        ->and($again)->toEqual($a);
 });

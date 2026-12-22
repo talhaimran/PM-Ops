@@ -126,12 +126,12 @@ test('B4 cloning sub-tasks reads statuses, values and type fields once, not per 
         }
         $log = queriesOf(fn () => $this->issues->clone($parent->fresh(), $this->ann, subtasks: true));
         // What copy() repeated per child: a values read, a type's bindings read (no lock: create() locks its own), and the project's
-        // statuses. create() reads the statuses once per issue itself, so that one may grow by one per child and no more.
+        // statuses. create() reads the statuses once per issue itself: exactly one more per extra child (3 for 3), never two.
         $has = fn (string $re) => collect($log)->filter(fn ($q) => str_starts_with($q, 'select') && preg_match($re, $q) && ! str_contains($q, 'lock in share mode'))->count();
         $counts[$children] = [$has('/from `issue_field_values`|from `issue_type_fields`/'), $has('/from `statuses` inner join/')];
     }
 
-    expect($counts[5][0])->toBe($counts[2][0])->and($counts[5][1] - $counts[2][1])->toBeLessThanOrEqual(3);
+    expect($counts[5][0])->toBe($counts[2][0])->and($counts[5][1] - $counts[2][1])->toBe(3);
 });
 
 test('B5 a retype save reads the new type once', function () {
@@ -164,4 +164,22 @@ test('the Add a field library lists catalog fields in catalog order and own fiel
     expect($own)->not->toBeEmpty();
     expect($keys->take($keys->count() - $own->count())->values()->all())->toBe(array_values(array_intersect($catalog, $keys->all())));
     expect($keys->take(-$own->count())->values()->all())->toBe($own->all());
+});
+
+test('a filtered value load is never taken for a full one', function () {
+    filledTasks(1);
+    $issue = Issue::query()->get()->first();
+    app(FieldValueService::class)->loadFor([$issue], [$this->ws->customFields()->where('key', 'metric_1')->sole()->id]);
+
+    expect($issue->fieldValues)->toHaveCount(1)
+        ->and(app(FieldValueService::class)->all($issue))->toHaveKeys(['metric_1', 'metric_2', 'metric_3', 'metric_4', 'metric_5'])
+        ->and(app(FieldValueService::class)->input($issue))->toHaveCount(5);
+});
+
+test('a list looks its field columns up once', function () {
+    filledTasks(2);
+    $this->actingAs($this->ann)->get(w('/projects/WEB/issues'))->assertOk();
+    $log = queriesOf(fn () => $this->actingAs($this->ann)->get(w('/projects/WEB/issues?columns=metric_1'))->assertOk());
+
+    expect(collect($log)->filter(fn ($q) => preg_match('/from `custom_fields` where `workspace_id` = \? and `custom_fields`\.`archived_at` is null and `key` in/', $q))->count())->toBe(1);
 });
