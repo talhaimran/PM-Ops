@@ -13,6 +13,7 @@ use App\Models\IssueLink;
 use App\Models\IssueWatcher;
 use App\Models\User;
 use App\Models\WebhookDelivery;
+use App\Services\AttachmentService;
 use App\Services\CommentService;
 use App\Services\IssueService;
 use App\Services\LinkService;
@@ -469,4 +470,166 @@ test('PR D review: a clone with links racing a link the other way between the sa
     ))->toBe(['saved', 'saved'])
         ->and(IssueLink::where('type', LinkType::Blocks)->count())->toBe(2)
         ->and(IssueLink::where('type', LinkType::Duplicates)->count())->toBe(1);
+});
+
+// New in PR D (saved on 4457c37): insert() now holds the new original before the replaced one's activity locks it.
+test('PR D review: replacing the original with its own sub-task racing the old original\'s delete', function () {
+    // bug = O (old original, lowest id), other = S (the duplicate), sub = N (O's sub-task).
+    $sub = makeIssue($this->web, $this->ann, ['title' => 'Sub', 'type' => 'Sub-task', 'parent' => $this->bug->key]);
+    app(LinkService::class)->link($this->other, LinkType::Duplicates->value, $this->bug, $this->ann);
+    manyIssues($this);
+    $find = fn (Issue $i) => "App\\Models\\Issue::findOrFail({$i->id})";
+
+    expect(racePair($this, $sub->id,
+        "app(App\\Services\\LinkService::class)->link({$find($this->other)}, 'duplicates', {$find($sub)}, \$user)",
+        "app(App\\Services\\IssueService::class)->delete({$find($this->bug)}->load('project'), \$user)",
+    ))->toBe(['saved', 'saved']);
+});
+
+// Older than PR D: the same deadlock on 4457c37.
+test('PR D review: a sub-task that duplicates its parent gets another original, racing the parent\'s delete', function () {
+    $sub = makeIssue($this->web, $this->ann, ['title' => 'Sub', 'type' => 'Sub-task', 'parent' => $this->bug->key]);
+    app(LinkService::class)->link($sub, LinkType::Duplicates->value, $this->bug, $this->ann);
+    manyIssues($this);
+    $find = fn (Issue $i) => "App\\Models\\Issue::findOrFail({$i->id})";
+
+    expect(racePair($this, $sub->id,
+        "app(App\\Services\\LinkService::class)->link({$find($sub)}, 'duplicates', {$find($this->other)}, \$user)",
+        "app(App\\Services\\IssueService::class)->delete({$find($this->bug)}->load('project'), \$user)",
+    ))->toBe(['saved', 'saved']);
+});
+
+// Older than PR D: the same deadlock on 4457c37.
+test('PR D review: an unlink racing a rank renumber', function () {
+    // Rank order other, mid, bug, last; ids bug < other < mid < last. No gap between other and mid, so the move renumbers in rank order.
+    $mid = makeIssue($this->web, $this->ann, ['title' => 'Mid']);
+    $last = makeIssue($this->web, $this->ann, ['title' => 'Last']);
+    foreach ([[$this->other, 1], [$mid, 2], [$this->bug, 3], [$last, 4]] as [$i, $rank]) {
+        DB::table('issues')->where('id', $i->id)->update(['rank' => $rank]);
+    }
+    app(LinkService::class)->link($this->bug, LinkType::Blocks->value, $this->other, $this->ann);
+    $find = fn (Issue $i) => "App\\Models\\Issue::findOrFail({$i->id})";
+
+    expect(racePair($this, $mid->id,
+        "app(App\\Services\\BacklogService::class)->rank({$find($last)}, \$user, ['position' => 1])",
+        "app(App\\Services\\LinkService::class)->unlink({$find($this->bug)}, 'blocks', {$find($this->other)}, \$user)",
+    ))->toBe(['saved', 'saved']);
+});
+
+// Older than PR D: unlink never rechecked the archive.
+test('PR D review: an unlink racing an archive', function () {
+    app(LinkService::class)->link($this->bug, LinkType::Blocks->value, $this->other, $this->ann);
+    $locker = suspensionLocker();
+    $locker->beginTransaction();
+    $locker->table('projects')->where('id', $this->web->id)->lockForUpdate()->first();
+    $locker->table('projects')->where('id', $this->web->id)->update(['archived_at' => now()]);
+    $p = raceWrite($this->ws->id, $this->ann->id, "app(App\\Services\\LinkService::class)->unlink(App\\Models\\Issue::findOrFail({$this->bug->id}), 'blocks', App\\Models\\Issue::findOrFail({$this->other->id}), \$user)");
+    raceWaiters($p, 1, ['%`projects`%share mode%']);
+    $locker->commit();
+    expect(raceOutput($p))->toBe('refused: WEB is archived. Restore it to make changes.');
+});
+
+// PurgeDeletedIssues, unchanged by PR D: permanent loss of a live issue. On 4457c37 the restore times out waiting instead.
+test('PR D review: an issue restored after the purge listed it is kept', function () {
+    foreach ([$this->bug, $this->other] as $i) {
+        app(IssueService::class)->delete($i, $this->ann);
+    }
+    DB::table('issues')->whereIn('id', [$this->bug->id, $this->other->id])->update(['deleted_at' => now()->subDays(31)]);
+    manyIssues($this);
+    // The purge has listed both and waits on the first; the second is restored (committed) before its turn.
+    $locker = suspensionLocker();
+    $locker->beginTransaction();
+    $locker->table('issues')->where('id', $this->bug->id)->lockForUpdate()->first();
+    $purge = raceWrite($this->ws->id, $this->ann->id, "Illuminate\\Support\\Facades\\Artisan::call('issues:purge')");
+    expect(raceWaiters($purge, 1, ['%update `issues`%', 'delete from `issues`%', '%`issues`%for update%', '%insert into%']))->toBe(1);
+    app(IssueService::class)->restore(Issue::onlyTrashed()->with(['project', 'issueType'])->findOrFail($this->other->id), $this->ann);
+    $locker->commit();
+    expect(raceOutput($purge))->toBe('saved')->and(Issue::find($this->other->id))->not->toBeNull()->and(Issue::withTrashed()->find($this->bug->id))->toBeNull();
+});
+
+test('PR D review: a sub-task restored with its parent after the purge listed them is kept, with its files', function () {
+    $sub = makeIssue($this->web, $this->ann, ['title' => 'Sub', 'type' => 'Sub-task', 'parent' => $this->other->key]);
+    $file = raceAttachment($this, $sub, 'kept.txt');
+    foreach ([$this->bug, $this->other] as $i) {
+        app(IssueService::class)->delete($i, $this->ann);
+    }
+    DB::table('issues')->whereIn('id', [$this->bug->id, $this->other->id, $sub->id])->update(['deleted_at' => now()->subDays(31)]);
+    manyIssues($this);
+    $out = purgeHeldAt('issues', $this->bug->id, $this, fn () => app(IssueService::class)->restore(Issue::onlyTrashed()->with(['project', 'issueType'])->findOrFail($this->other->id), $this->ann));
+
+    expect($out)->toBe('saved')->and(Issue::withTrashed()->find($this->bug->id))->toBeNull()
+        ->and(Issue::whereKey([$this->other->id, $sub->id])->count())->toBe(2)
+        ->and(Attachment::find($file->id))->not->toBeNull();
+});
+
+test('PR D review: a sub-task that is live under a deleted parent past the cutoff keeps both from the purge', function () {
+    $sub = makeIssue($this->web, $this->ann, ['title' => 'Sub', 'type' => 'Sub-task', 'parent' => $this->bug->key]);
+    DB::table('issues')->where('id', $this->bug->id)->update(['deleted_at' => now()->subDays(31)]);
+    suspensionLocker(); // afterEach reads it
+    $this->artisan('issues:purge')->assertSuccessful();
+
+    expect(Issue::find($sub->id)?->parent_id)->toBe($this->bug->id)->and(Issue::onlyTrashed()->find($this->bug->id))->not->toBeNull()
+        ->and(DB::table('audit_logs')->where('action', 'issue.purged')->count())->toBe(0);
+});
+
+test('PR D review: an attachment restored after the purge listed it is kept', function () {
+    [$gone, $kept] = [raceAttachment($this, $this->bug, 'gone.txt'), raceAttachment($this, $this->bug, 'kept.txt')];
+    DB::table('attachments')->update(['deleted_at' => now()->subDays(31)]);
+    $out = purgeHeldAt('attachments', $gone->id, $this, fn () => app(AttachmentService::class)->restore(Attachment::onlyTrashed()->with('issue')->findOrFail($kept->id), $this->ann));
+
+    expect($out)->toBe('saved')->and(Attachment::withTrashed()->pluck('id')->all())->toBe([$kept->id]);
+});
+
+function raceAttachment($t, Issue $issue, string $name): Attachment
+{
+    return Attachment::create([
+        'workspace_id' => $t->ws->id, 'issue_id' => $issue->id, 'user_id' => $t->ann->id, 'via' => 'web',
+        'name' => $name, 'mime' => 'text/plain', 'size' => 5, 'path' => "{$t->ws->id}/{$t->web->id}/{$name}",
+    ]);
+}
+
+/** Starts issues:purge while another connection holds row $id of $table, runs $meanwhile once the purge waits there, then lets go. */
+function purgeHeldAt(string $table, int $id, $t, Closure $meanwhile): string
+{
+    $locker = suspensionLocker();
+    $locker->beginTransaction();
+    $locker->table($table)->where('id', $id)->lockForUpdate()->first();
+    $purge = raceWrite($t->ws->id, $t->ann->id, "Illuminate\\Support\\Facades\\Artisan::call('issues:purge')");
+    expect(raceWaiters($purge, 1, ['%update `issues`%', 'delete from %', '%for update%', '%insert into%']))->toBe(1);
+    $meanwhile();
+    $locker->commit();
+
+    return raceOutput($purge);
+}
+
+test('PR D review: an unlink still goes through when only the other project is being archived', function () {
+    app(LinkService::class)->link($this->bug, LinkType::Blocks->value, $this->opsIssue, $this->ann);
+    $locker = suspensionLocker();
+    $locker->beginTransaction();
+    $locker->table('projects')->where('id', $this->ops->id)->lockForUpdate()->first();
+    $locker->table('projects')->where('id', $this->ops->id)->update(['archived_at' => now()]);
+    $p = raceWrite($this->ws->id, $this->ann->id, "app(App\\Services\\LinkService::class)->unlink(App\\Models\\Issue::findOrFail({$this->opsIssue->id}), 'is blocked by', App\\Models\\Issue::findOrFail({$this->bug->id}), \$user)");
+    $waited = raceWaiters($p, 1, ['%`projects`%share mode%']);
+    $locker->commit();
+
+    expect([raceOutput($p), $waited])->toBe(['saved', 1])->and(IssueLink::count())->toBe(0);
+});
+
+test('PR D review: a replacement whose original changed while it waited starts again and replaces the new one', function () {
+    $third = makeIssue($this->web, $this->ann, ['title' => 'Third']);
+    app(LinkService::class)->link($this->other, LinkType::Duplicates->value, $this->bug, $this->ann);
+    manyIssues($this);
+    $locker = suspensionLocker();
+    $locker->beginTransaction();
+    $locker->table('issues')->where('id', $third->id)->lockForUpdate()->first();
+    $find = fn (Issue $i) => "App\\Models\\Issue::findOrFail({$i->id})";
+    $p = raceWrite($this->ws->id, $this->ann->id, "app(App\\Services\\LinkService::class)->link({$find($this->other)}, 'duplicates', {$find($third)}, \$user)");
+    expect(raceWaiters($p, 1, ['%`issues`%share mode%']))->toBe(1);
+    app(LinkService::class)->link($this->other, LinkType::Duplicates->value, $this->opsIssue, $this->ann);
+    $locker->commit();
+
+    expect(raceOutput($p))->toBe('saved')
+        ->and(IssueLink::pluck('target_issue_id')->all())->toBe([$third->id])
+        ->and(Activity::where('issue_id', $this->opsIssue->id)->whereIn('action', ['linked', 'unlinked'])->orderBy('id')->pluck('action')->all())->toBe(['linked', 'unlinked'])
+        ->and(Activity::where('issue_id', $this->bug->id)->where('action', 'unlinked')->count())->toBe(1);
 });

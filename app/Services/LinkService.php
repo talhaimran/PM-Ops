@@ -25,9 +25,9 @@ use Throwable;
  * Spec 7.5: issue links, shared by web, REST and MCP. Callers resolve both issues with IssueService::resolve (so an
  * issue the actor can't see is the usual 404) and authorize (IssuePolicy update / unlink) first.
  *
- * Locks (2-R4, owner review): link writes run in a short transaction: an add share-locks both project rows in id order (so
- * neither can be archived meanwhile), then the workspace row, then both issue rows in id order; a removal the same without
- * the projects. So neither runs while this request holds another issue row (IssueService defers the Duplicate link until
+ * Locks (2-R4, owner review): link writes run in a short transaction: both project rows shared, in id order (so
+ * neither can be archived meanwhile), then the workspace row, then the issue rows in id order (both ends, and the original
+ * an add replaces). So neither runs while this request holds another issue row (IssueService defers the Duplicate link until
  * after its commit), except in a clone, which locks every row its links need up front. blocks and precedes links are added one at a
  * time per workspace under a MySQL named lock, taken before the transaction, so the loop check and the insert can't
  * interleave with another request's. One original per Duplicate is held by a unique index (duplicate_source_id).
@@ -83,15 +83,15 @@ class LinkService
     /** The loop check, the replaced original (duplicates) and the insert, in one transaction. */
     private function insert(Issue $source, LinkType $type, Issue $target, User $actor, bool $retry = true): IssueLink
     {
+        // The original this one replaces: removing its link locks it too, so it is locked in order with the other two.
+        $old = $type === LinkType::Duplicates ? IssueLink::where('source_issue_id', $source->id)->where('type', $type)->value('target_issue_id') : null;
         try {
-            return DB::transaction(function () use ($source, $type, $target, $actor) {
+            $link = DB::transaction(function () use ($source, $type, $target, $actor, $old) {
                 // 5-R2 again under the locks: an archive committed since link()'s check is seen, one that starts now waits.
-                $projects = collect([$source->project_id, $target->project_id])->unique()->sort()
-                    ->mapWithKeys(fn ($id) => [$id => Project::whereKey($id)->sharedLock()->firstOrFail()]);
-                EnsureWorkspaceWritable::lockShared($projects[$source->project_id]->workspace_id);
+                $projects = $this->lockProjects($source, $target);
                 ProjectPolicy::ensureWritable($projects[$source->project_id]);
                 ProjectPolicy::ensureWritable($projects[$target->project_id]);
-                $this->lockIssues($source, $target);
+                $this->lockIssues($source->id, $target->id, $old);
                 if ($type->forbidsLoops()) {
                     $this->refuseLoop($source, $type, $target, $actor);
                 }
@@ -99,8 +99,11 @@ class LinkService
                     // One original per Duplicate (Should 3): a new one replaces the old, logged on both pairs. A locking
                     // read, so a retry sees what a concurrent replacement committed.
                     $replaced = IssueLink::where('source_issue_id', $source->id)->where('type', $type)->lockForUpdate()
-                        ->with(['source.project', 'target' => fn ($q) => $q->withTrashed()->with('project')])->get()
-                        ->each(fn (IssueLink $old) => $this->remove($old, $actor));
+                        ->with(['source.project', 'target' => fn ($q) => $q->withTrashed()->with('project')])->get();
+                    if ($replaced->contains(fn (IssueLink $l) => $l->target_issue_id !== $old)) {
+                        return null; // Replaced by another request since $old was read, so this original isn't locked: start again.
+                    }
+                    $replaced->each(fn (IssueLink $l) => $this->remove($l, $actor));
                 }
                 $attribution = ActivityLogger::attribution($actor);
                 $link = IssueLink::create([
@@ -121,24 +124,40 @@ class LinkService
             // The same link, sent twice at the same instant.
             throw $this->exists($source, $type, $target);
         }
+
+        return $link ?? ($retry ? $this->insert($source, $type, $target, $actor, retry: false)
+            : throw ValidationException::withMessages(['type' => "{$source->key}'s original is being changed; try again."])->status(409));
     }
 
-    /** Both issue rows, shared, in id order: the foreign keys would take them source first, which could deadlock with a delete. */
-    private function lockIssues(Issue $source, Issue $target): void
+    /** Both project rows, shared, in id order, then the workspace row. @return Collection<int, Project> by id */
+    private function lockProjects(Issue $source, Issue $target): Collection
     {
-        Issue::withTrashed()->whereKey([$source->id, $target->id])->orderBy('id')->sharedLock()->get(['id']);
+        $projects = collect([$source->project_id, $target->project_id])->unique()->sort()
+            ->mapWithKeys(fn ($id) => [$id => Project::whereKey($id)->sharedLock()->firstOrFail()]);
+        EnsureWorkspaceWritable::lockShared($projects[$source->project_id]->workspace_id);
+
+        return $projects;
+    }
+
+    /** The issue rows, shared, in id order: the foreign keys would take them source first, which could deadlock with a delete. */
+    private function lockIssues(?int ...$ids): void
+    {
+        Issue::withTrashed()->whereKey(array_filter($ids))->orderBy('id')->sharedLock()->get(['id']);
     }
 
     /** Remove the link between $a and $b ($type may be the reverse name, as for link()); returns it, as it was stored. */
     public function unlink(Issue $a, string $type, Issue $b, User $actor): IssueLink
     {
         [$type, $source, $target] = $this->stored($a, $type, $b);
-        $remove = function () use ($source, $type, $target, $actor) {
+        $remove = function () use ($a, $b, $source, $type, $target, $actor) {
             $link = $this->find($source, $type, $target)
                 ?? throw ValidationException::withMessages(['type' => "No link \"{$source->key} {$type->value} {$target->key}\" to remove."]);
-            DB::transaction(function () use ($link, $source, $target, $actor) {
-                EnsureWorkspaceWritable::lockShared($source->loadMissing('project')->project->workspace_id);
-                $this->lockIssues($source, $target);
+            DB::transaction(function () use ($link, $a, $b, $source, $target, $actor) {
+                $projects = $this->lockProjects($source, $target);
+                // 2-R3 again on the locked rows: either project may allow it, so one archived since the caller's check only
+                // refuses when the other doesn't.
+                Gate::forUser($actor)->authorize('unlink', [$a->setRelation('project', $projects[$a->project_id]), $b->setRelation('project', $projects[$b->project_id])]);
+                $this->lockIssues($source->id, $target->id);
                 $this->remove($link, $actor);
             });
 
