@@ -617,7 +617,7 @@ class DashboardService
     }
 
     /**
-     * 11-R15: a breakdown's field (key or name) in the current workspace: live, and a select, multi-select, user or checkbox.
+     * 11-R15: a breakdown's field (key or name) in the current workspace: live, and a single-select.
      *
      * @throws ValidationException saying why not
      */
@@ -627,8 +627,9 @@ class DashboardService
         if ($field->archived_at) {
             throw ValidationException::withMessages(['by' => "{$field->name} is archived."]);
         }
-        if (! in_array($field->type, [FieldType::Select, FieldType::MultiSelect, FieldType::User, FieldType::Checkbox], true)) {
-            throw ValidationException::withMessages(['by' => "{$field->name} can't be a breakdown: it's a {$field->type->label()} field. Breakdowns take select, multi-select, user and checkbox fields."]);
+        if ($field->type !== FieldType::Select) {
+            $selects = CustomField::where('workspace_id', $field->workspace_id)->live()->where('type', FieldType::Select)->orderBy('name')->pluck('name')->implode(', ');
+            throw ValidationException::withMessages(['by' => "{$field->name} can't be a breakdown: it's a {$field->type->label()} field. Breakdowns take single-select fields: ".($selects ?: 'none yet').'.']);
         }
 
         return $field;
@@ -639,7 +640,9 @@ class DashboardService
     {
         $query = Issue::visibleTo($viewer)->where('issues.project_id', $project->id)->when($by !== 'status', fn ($q) => $q->open())->toBase();
         if (str_starts_with($by, 'field:')) {
-            return ['by' => $by, 'chart' => $chart, 'rows' => $this->fieldBreakdown($query, $project->workspace_id, substr($by, 6))];
+            [$label, $rows] = $this->fieldBreakdown($query, substr($by, 6));
+
+            return ['by' => $by, 'label' => $label, 'chart' => $chart, 'rows' => $rows];
         }
         $rows = match ($by) {
             'status' => $query->join('statuses', 'statuses.id', '=', 'issues.status_id')->groupBy('statuses.id', 'statuses.name', 'statuses.color', 'statuses.category')
@@ -654,36 +657,28 @@ class DashboardService
                 ->selectRaw('issue_types.name as label, count(*) as count')->orderByDesc('count')->orderBy('label')->get(),
         };
 
-        return ['by' => $by, 'chart' => $chart, 'rows' => $rows->map(fn ($r) => [...(array) $r, 'count' => (int) $r->count])->all()];
+        return ['by' => $by, 'label' => ucfirst($by), 'chart' => $chart, 'rows' => $rows->map(fn ($r) => [...(array) $r, 'count' => (int) $r->count])->all()];
     }
 
     /**
-     * 11-R15: open issues per value of a field where it is on the issue's type (a multi-select counts an issue once per
-     * option), options in their order, people by count, then None (a checkbox: Yes, then No). Four queries.
+     * 11-R15: open issues per option of a single-select field where it is on the issue's type, options in their order,
+     * then None (the issues of types that have it and no value). Three queries.
      *
-     * @return list<array{label: string, count: int}>
+     * @return array{0: string, 1: list<array{label: string, count: int}>} the field's name and the rows
      */
-    private function fieldBreakdown(QueryBuilder $query, int $workspaceId, string $key): array
+    private function fieldBreakdown(QueryBuilder $query, string $key): array
     {
-        $field = CustomField::where('workspace_id', $workspaceId)->where('key', $key)->first();
-        if (! $field || $field->archived_at) {
-            throw ValidationException::withMessages(['by' => $field ? "{$field->name} is archived." : 'That field no longer exists. Pick another breakdown.']);
-        }
+        $field = $this->breakdownField($key);
         $onType = DB::table('issue_type_fields')->where('custom_field_id', $field->id)->select('issue_type_id');
         $counts = (clone $query)->join('issue_field_values as v', 'v.issue_id', '=', 'issues.id')->where('v.custom_field_id', $field->id)->whereIn('issues.issue_type_id', $onType)
-            ->groupBy('v.value_number', 'v.value_user_id')->selectRaw('v.value_number, v.value_user_id, count(distinct issues.id) as n')->get();
+            ->groupBy('v.value_number')->selectRaw('v.value_number, count(distinct issues.id) as n')->get();
         $with = (clone $query)->whereIn('issues.id', DB::table('issue_field_values')->where('custom_field_id', $field->id)->select('issue_id'))->whereIn('issues.issue_type_id', $onType)->count();
-        $none = (clone $query)->count() - $with;
+        $none = (clone $query)->whereIn('issues.issue_type_id', $onType)->count() - $with;
 
-        $rows = match ($field->type) {
-            FieldType::User => (fn ($names) => $counts->map(fn ($r) => ['label' => $names[$r->value_user_id] ?? '', 'count' => (int) $r->n])
-                ->sortBy(fn ($r) => [-$r['count'], $r['label']])->values()->all())(User::whereIn('id', $counts->pluck('value_user_id'))->pluck('name', 'id')),
-            FieldType::Checkbox => $with ? [['label' => 'Yes', 'count' => $with]] : [],
-            default => collect($field->options)->map(fn ($o) => ['label' => $o['name'], 'count' => (int) ($counts->first(fn ($r) => (int) $r->value_number === $o['id'])->n ?? 0)])
-                ->filter(fn ($r) => $r['count'] > 0)->values()->all(),
-        };
+        $rows = collect($field->options)->map(fn ($o) => ['label' => $o['name'], 'count' => (int) ($counts->first(fn ($r) => (int) $r->value_number === $o['id'])->n ?? 0)])
+            ->filter(fn ($r) => $r['count'] > 0)->values()->all();
 
-        return [...$rows, ...($none > 0 ? [['label' => $field->type === FieldType::Checkbox ? 'No' : 'None', 'count' => $none]] : [])];
+        return [$field->name, [...$rows, ...($none > 0 ? [['label' => 'None', 'count' => $none]] : [])]];
     }
 
     /** Issues created and resolved per UTC day over the last $days, clipped by the plan (10-R7). */

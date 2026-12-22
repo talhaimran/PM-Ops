@@ -44,7 +44,7 @@ class CustomFieldService
         $options = $this->options($type, $data['options'] ?? null, []);
 
         return $this->entitlements->locked($workspace, function () use ($workspace, $actor, $data, $type, $options) {
-            $this->ensureRoomForOwn($workspace);
+            $this->ensureRoomForOwn($workspace, creating: true);
             $all = $workspace->customFields()->get();
             $this->ensureNameFree($workspace, $data['name']);
             empty($data['confirm']) && $this->warnIfSimilar($all, $data['name'], 'Add');
@@ -239,10 +239,8 @@ class CustomFieldService
                 return $ids;
             })(),
             FieldType::Checkbox => $value === true ? true : $fail("{$field->name} takes true or false."),
-            // Within the digit rule a float is exact, so the default is kept as a JSON number.
-            FieldType::Number => ($s = self::number($value)) !== null
-                ? (str_contains($s, '.') ? (float) $s : (int) $s)
-                : $fail("{$field->name} takes a number with ".FieldType::NUMBER_RULE.'.'),
+            // Kept as the normal string: no float on the way, so every digit reads back.
+            FieldType::Number => self::number($value) ?? $fail("{$field->name} takes a number with ".FieldType::NUMBER_RULE.'.'),
             FieldType::ShortText => is_string($value) && ($s = trim($value)) !== '' && mb_strlen($s) <= FieldType::SHORT_MAX ? $s : $fail("{$field->name} takes text up to ".FieldType::SHORT_MAX.' characters.'),
         };
     }
@@ -281,11 +279,13 @@ class CustomFieldService
      *
      * @param  Collection<int, CustomField>  $fields
      * @param  list<string>  $refs
+     * @param  bool  $capped  at most 50 refs, for input a person or agent sent; an Undo's own values aren't capped
      * @return list<?CustomField> in $refs' order (null when unknown)
      */
-    public function resolveMany(Collection $fields, array $refs): array
+    public function resolveMany(Collection $fields, array $refs, bool $capped = true): array
     {
         $refs = array_map(fn ($r) => trim((string) $r), array_values($refs));
+        $capped && count($refs) > 50 && throw ValidationException::withMessages(['custom_fields' => 'At most 50 fields per request.']);
         $found = array_fill(0, count($refs), null);
         if (! $refs || $fields->isEmpty()) {
             return $found;
@@ -341,7 +341,7 @@ class CustomFieldService
     }
 
     /** 11-R6: own fields need custom_fields_mode full and a free slot under min(cap, custom_fields_own_max). */
-    private function ensureRoomForOwn(Workspace $workspace): void
+    private function ensureRoomForOwn(Workspace $workspace, bool $creating = false): void
     {
         ['own' => $own, 'cap' => $cap, 'catalog_only' => $catalogOnly] = $this->limits($workspace);
         if ($catalogOnly) {
@@ -351,6 +351,13 @@ class CustomFieldService
             $this->entitlements->ensureCount($workspace, Entitlement::CustomFieldsOwnMax, $own);
         } elseif ($own >= $cap) {
             throw ValidationException::withMessages(['field' => "You have {$own} custom fields, the most a workspace can have. Archive one you no longer use, or enable a catalog field."]);
+        }
+        // CR2: archived own fields keep their row, so a create counts them too (a restore adds no row).
+        if ($creating && ($total = $workspace->customFields()->where('catalog', false)->count()) >= (int) config('pm.custom_fields_total_cap')) {
+            // shortcut: names at most 10 archived fields, when workspaces hit the cap often enough to need a picker.
+            $archived = $workspace->customFields()->where('catalog', false)->whereNotNull('archived_at')->orderBy('name')->limit(10)->pluck('name');
+            throw ValidationException::withMessages(['field' => "You have {$total} custom fields counting archived ones, the most a workspace can have."
+                .($archived->isEmpty() ? '' : ' Delete archived fields you no longer need: '.$archived->implode(', ').'.')]);
         }
     }
 

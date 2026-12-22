@@ -74,6 +74,8 @@ return [
 
     // 11-D2: own custom fields a workspace may have, in every edition; custom_fields_own_max can only lower it. Archived ones don't count.
     'custom_fields_cap' => 25,
+    // CR2 (step 11 cleanup): own fields counting archived ones; a create over it is refused. Deleting an archived field frees a slot.
+    'custom_fields_total_cap' => 100,
 
     // 3-R11: @mentions one agent may send per hour; over it the text saves, nobody is notified and the response warns.
     'agent_mention_limit' => (int) env('PM_AGENT_MENTION_LIMIT', 20),

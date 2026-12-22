@@ -37,27 +37,27 @@ beforeEach(function () {
 test('select and multi-select: option names (any case) OR, none is empty, unknown names match nothing', function () {
     expect(($this->find)(['severity' => ['s1']]))->toBe(['WEB-1'])
         ->and(($this->find)(['severity' => ['S1', 'S2']]))->toBe(['WEB-1', 'WEB-2'])
-        // An issue whose type lacks the field has no value for it.
-        ->and(($this->find)(['severity' => ['none']]))->toBe(['WEB-3', 'WEB-4'])
-        ->and(($this->find)(['severity' => ['S2', 'none']]))->toBe(['WEB-2', 'WEB-3', 'WEB-4'])
+        // CR1: an issue whose type lacks the field is neither a value nor empty (WEB-4 is a Task).
+        ->and(($this->find)(['severity' => ['none']]))->toBe(['WEB-3'])
+        ->and(($this->find)(['severity' => ['S2', 'none']]))->toBe(['WEB-2', 'WEB-3'])
         ->and(($this->find)(['severity' => 'S9']))->toBe([])
         ->and(($this->find)(['browser_device' => ['safari', 'Firefox']]))->toBe(['WEB-1', 'WEB-2'])
         ->and(($this->find)(['Browser / device' => 'Chrome']))->toBe(['WEB-1'])
         // An option named None: "None" picks it, lowercase none is empty.
         ->and(($this->find)(['customer_impact' => 'None']))->toBe(['WEB-1'])
-        ->and(($this->find)(['customer_impact' => 'none']))->toBe(['WEB-2', 'WEB-3', 'WEB-4']);
+        ->and(($this->find)(['customer_impact' => 'none']))->toBe(['WEB-2', 'WEB-3']);
 });
 
 test('user: emails, me and none; date and number ranges; checkbox true and false (false = no row)', function () {
     expect(($this->find)(['reviewer' => 'BOB@example.com']))->toBe(['WEB-1'])
         ->and(($this->find)(['reviewer' => ['me']]))->toBe(['WEB-2'])
-        ->and(($this->find)(['reviewer' => ['none', 'me']]))->toBe(['WEB-2', 'WEB-3', 'WEB-4'])
+        ->and(($this->find)(['reviewer' => ['none', 'me']]))->toBe(['WEB-2', 'WEB-3'])
         ->and(($this->find)(['target_launch_date' => ['from' => '2027-01-10', 'to' => '2027-01-31']]))->toBe(['WEB-1'])
         ->and(($this->find)(['target_launch_date' => ['from' => '2027-01-11']]))->toBe(['WEB-2'])
         ->and(($this->find)(['business_value' => ['min' => -4, 'max' => 0]]))->toBe(['WEB-2'])
         ->and(($this->find)(['business_value' => ['min' => '5']]))->toBe(['WEB-1'])
         ->and(($this->find)(['approved' => 'true']))->toBe(['WEB-1'])
-        ->and(($this->find)(['approved' => 'false']))->toBe(['WEB-2', 'WEB-3', 'WEB-4'])
+        ->and(($this->find)(['approved' => 'false']))->toBe(['WEB-2', 'WEB-3'])
         // Fields are AND.
         ->and(($this->find)(['approved' => 'false', 'severity' => 'S2']))->toBe(['WEB-2']);
 });
@@ -150,4 +150,12 @@ test('PR 4 review: an empty value is dropped like the built-in fields do; a fals
     expect($filters->normalize(['custom_fields' => ['severity' => [''], 'reviewer' => [' '], 'target_launch_date' => ['from' => '', 'to' => ''], 'business_value' => ['min' => '']]], $this->ann))->toBe([])
         ->and($filters->normalize(['custom_fields' => ['target_launch_date' => ['from' => ''], 'approved' => false]], $this->ann))->toBe(['custom_fields' => ['approved' => false]])
         ->and(($this->find)(['severity' => [''], 'business_value' => ['min' => '']]))->toBe(['WEB-1', 'WEB-2', 'WEB-3', 'WEB-4']);
+});
+
+test('cleanup A5: an empty value on a removed, archived or unknown field is dropped like a live one; a real value is kept', function () {
+    app(CustomFieldService::class)->archive(field($this->ws, 'customer'), $this->ann);
+    $filters = app(FilterService::class);
+
+    expect($filters->normalize(['custom_fields' => ['customer' => [''], 'nope' => ['from' => '', 'to' => ''], 'gone' => '  ', 'old' => ['min' => ' ']]], $this->ann))->toBe([])
+        ->and($filters->normalize(['custom_fields' => ['nope' => ['x'], 'gone' => false]], $this->ann))->toBe(['custom_fields' => ['gone' => false, 'nope' => ['x']]]);
 });

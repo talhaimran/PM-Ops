@@ -106,3 +106,19 @@ test('Paid: own_max 25 is the cap message; a lower own_max is a plan limit', fun
     config(['pm.custom_fields_cap' => 2]);
     expect(fn () => ($this->own)('Third'))->toThrow(ValidationException::class, 'You have 2 custom fields, the most a workspace can have.');
 });
+
+test('cleanup A5 (CR2): own fields including archived stop at pm.custom_fields_total_cap; the message names the archived ones; restore is not a create', function () {
+    config(['pm.custom_fields_total_cap' => 3]);
+    foreach (['Metric A', 'Metric B', 'Metric C'] as $name) {
+        ($this->own)($name);
+    }
+    $this->fields->archive(field($this->ws, 'metric_a'), $this->owner);
+    $this->fields->archive(field($this->ws, 'metric_b'), $this->owner);
+
+    expect(fn () => ($this->own)('Metric D'))->toThrow(ValidationException::class, 'You have 3 custom fields counting archived ones, the most a workspace can have. Delete archived fields you no longer need: Metric A, Metric B.');
+
+    // Restoring adds no row, so it only answers to the live cap.
+    $this->fields->restore(field($this->ws, 'metric_a'), $this->owner);
+    $this->fields->delete(field($this->ws, 'metric_b'), $this->owner);
+    expect(($this->own)('Metric D')->name)->toBe('Metric D');
+});

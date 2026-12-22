@@ -74,9 +74,9 @@ class FieldValueService
         $live = $bound->filter(fn (IssueTypeField $b) => ! $all[$b->custom_field_id]->archived_at);
         $keys = fn () => $live->isEmpty() ? "{$type->name} has no custom fields." : "{$type->name}'s fields: ".$live->map(fn ($b) => $all[$b->custom_field_id]->key)->implode(', ').'.';
 
-        $resolved = $named = [];
+        $resolved = $named = $sent = [];
         // Matched against the locked rows in one query.
-        $found = $once('found', implode("\0", array_keys($input)), fn () => $this->fields->resolveMany($all, array_keys($input)));
+        $found = $once('found', implode("\0", array_keys($input)), fn () => $this->fields->resolveMany($all, array_keys($input), capped: ! $restoring));
         foreach (array_keys($input) as $i => $ref) {
             $value = $input[$ref];
             $key = "custom_fields.{$ref}";
@@ -89,6 +89,7 @@ class FieldValueService
             }
             isset($named[$field->id]) && throw ValidationException::withMessages(["custom_fields.{$field->key}" => "{$field->name} is named twice."]);
             $named[$field->id] = true;
+            $sent[$field->id] = $value;
             $rows = $this->parse($field, $value, $key, $project, $issue, $restoring);
             if ($rows !== null) {
                 $resolved[$field->id] = $rows;
@@ -104,8 +105,11 @@ class FieldValueService
                 if ($binding->required && empty($resolved[$id])) {
                     $field = $all[$id];
                     $options = $field->type->hasOptions() ? ' Options: '.collect($field->options)->pluck('name')->implode(', ').'.' : '';
+                    // A clone's person who left: the email sent for this field isn't an active member of the project.
+                    $who = $cloneOf && is_string($sent[$id] ?? null) ? User::where('email', strtolower(trim($sent[$id])))->first() : null;
+                    $left = $who ? "{$who->name} ({$who->email}) on {$cloneOf} is no longer a member of {$project->key}, so {$field->name} can't be copied. Change {$field->name} on {$cloneOf} to a current member, then clone it." : null;
                     throw ValidationException::withMessages(["custom_fields.{$field->key}" => $cloneOf
-                        ? "Set {$field->name} on {$cloneOf} first, then clone it."
+                        ? ($left ?? "Set {$field->name} on {$cloneOf} first, then clone it.")
                         : "{$field->name} is required for {$type->name}.{$options}"]);
                 }
             }
@@ -279,7 +283,7 @@ class FieldValueService
         }
         $workspace = $issue->loadMissing('project.workspace')->project->workspace;
         // An unknown ref is left out: the edit itself is refused.
-        foreach (array_filter($this->fields->resolveMany($workspace->customFields()->get(), $refs)) as $field) {
+        foreach (array_filter($this->fields->resolveMany($workspace->customFields()->get(), $refs, capped: false)) as $field) {
             $out[$field->key] ??= null;
         }
 
@@ -298,14 +302,16 @@ class FieldValueService
         foreach ($type->fields()->with('field')->get()->reject(fn ($b) => $b->field->archived_at) as $binding) {
             $field = $binding->field;
             $names = collect($field->options ?? [])->pluck('name')->all();
+            // CR7: the number rule rides in the description, where a client reads it ($comment is dropped by most).
+            $description = trim($field->help.($field->type === FieldType::Number ? ' '.ucfirst(FieldType::NUMBER_RULE).'.' : ''));
             $properties[$field->key] = [
                 'title' => $field->name,
-                ...($field->help ? ['description' => $field->help] : []),
+                ...($description !== '' ? ['description' => $description] : []),
                 ...match ($field->type) {
                     FieldType::ShortText => ['type' => 'string', 'maxLength' => FieldType::SHORT_MAX],
                     FieldType::LongText => ['type' => 'string', 'maxLength' => FieldType::LONG_MAX],
                     FieldType::Number => ['type' => 'number', 'minimum' => -FieldType::NUMBER_MAX, 'maximum' => FieldType::NUMBER_MAX,
-                        'multipleOf' => 10 ** -FieldType::NUMBER_DECIMALS, '$comment' => ucfirst(FieldType::NUMBER_RULE).'.'],
+                        'multipleOf' => 10 ** -FieldType::NUMBER_DECIMALS],
                     FieldType::Date => ['type' => 'string', 'format' => 'date'],
                     FieldType::Select => ['type' => 'string', 'enum' => $names],
                     FieldType::MultiSelect => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => $names], 'maxItems' => FieldType::MULTI_MAX, 'uniqueItems' => true],
@@ -361,8 +367,11 @@ class FieldValueService
     {
         $url = is_string($value) ? trim($value) : '';
         mb_strlen($url) > FieldType::URL_MAX && $fail("{$field->name} takes a link up to ".number_format(FieldType::URL_MAX).' characters.');
-        $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
-        if (! in_array($scheme, ['http', 'https'], true) || preg_match('/\s/', $url) || filter_var($url, FILTER_VALIDATE_URL) === false) {
+        // Scheme and host by regex: parse_url mangles some UTF-8 bytes (0x80-0x9F) in some locales. The check sees the host as punycode; the value is kept as typed.
+        preg_match('~^([a-z][a-z0-9+.-]*)://([^/?#@]*@)?([^/?#:]+)~i', $url, $m);
+        $scheme = strtolower($m[1] ?? '');
+        $ascii = isset($m[3]) && ($converted = idn_to_ascii($m[3])) ? $m[1].'://'.($m[2] ?? '').$converted.substr($url, strlen($m[0])) : $url;
+        if (! in_array($scheme, ['http', 'https'], true) || preg_match('/\s/', $url) || filter_var($ascii, FILTER_VALIDATE_URL) === false) {
             $fail('Links must start with http:// or https://.');
         }
 
@@ -386,6 +395,7 @@ class FieldValueService
             return $member;
         }
         if ($restoring) {
+            // A clone skips someone who left (a deactivated person is still a member, so it copies them); resolve() names them if the field is required.
             return null;
         }
         $why = $member ? "is deactivated in {$project->loadMissing('workspace')->workspace->name}" : "is not a member of {$project->key}";
@@ -481,6 +491,8 @@ class FieldValueService
         return match ($field->type) {
             FieldType::Select => $name($default),
             FieldType::MultiSelect => array_values(array_filter(array_map($name, (array) $default))),
+            // A number default is stored as its normal string (CustomFieldService::defaultValue); older rows hold a number.
+            FieldType::Number => is_string($default) ? json_decode($default) : $default,
             default => $default,
         };
     }

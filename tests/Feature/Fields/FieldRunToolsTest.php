@@ -86,7 +86,7 @@ test('apply writes the value through IssueService as the starter (via web, agent
         ->and($row->changes)->toHaveKey('field:severity');
 });
 
-test('a proposed child issue keeps required-on-create: without the field it is a conflict, with custom_fields it applies', function () {
+test('a proposed child issue keeps required-on-create: without the field it is refused when proposed, with custom_fields it applies', function () {
     scriptAi([
         toolReply('propose_child_issue', ['title' => 'No value']),
         toolReply('propose_child_issue', ['title' => 'With value', 'custom_fields' => ['business_value' => 3]]),
@@ -96,9 +96,21 @@ test('a proposed child issue keeps required-on-create: without the field it is a
 
     $result = app(ChangeSetService::class)->apply($run, $this->owner);
 
-    // Applied: the second child and the reply's comment.
-    expect($result['applied'])->toBe(2)
-        ->and($result['conflicts'])->toHaveCount(1)->and($result['conflicts'][0]['message'])->toBe('Business value is required for Sub-task.')
+    // The first was an error to the model; applied: the second child and the reply's comment.
+    expect($result['applied'])->toBe(2)->and($result['conflicts'])->toBe([])
         ->and(Issue::where('parent_id', $this->bug->id)->pluck('title')->all())->toBe(['With value'])
         ->and(app(FieldValueService::class)->present(Issue::where('parent_id', $this->bug->id)->sole()))->toBe(['business_value' => 3]);
+});
+
+test('cleanup A5: a proposed child\'s fields are checked against its type now; propose_fields checks against the type sent with them', function () {
+    app(IssueTypeService::class)->setFields($this->ws->issueTypes()->where('key', 'task')->sole(), $this->owner, [['field' => 'business_value']]);
+    $run = ($this->start)();
+    $tools = app(RunTools::class);
+
+    expect($tools->call($run, 'propose_child_issue', ['title' => 'x', 'custom_fields' => ['severity' => 'S1']])['error'])->toContain("Severity isn't a field of Sub-task.")
+        ->and($tools->call($run, 'propose_child_issue', ['title' => 'x', 'custom_fields' => ['business_value' => 'lots']])['error'])->toContain('Business value')
+        ->and($tools->call($run, 'propose_fields', ['type' => 'Task', 'custom_fields' => ['severity' => 'S1']])['error'])->toContain("Severity isn't a field of Task.")
+        ->and($run->changes()->count())->toBe(0)
+        ->and($tools->call($run, 'propose_child_issue', ['title' => 'ok', 'custom_fields' => ['business_value' => 3]]))->toBe(['proposed' => 'child_issue'])
+        ->and($tools->call($run, 'propose_fields', ['type' => 'Task', 'custom_fields' => ['business_value' => 3]]))->toBe(['proposed' => ['type', 'field:business_value']]);
 });

@@ -162,3 +162,11 @@ test('field definitions and bindings are read once per import, not per row', fun
     expect($count(3))->toBe($count(30));
     expect(Issue::count())->toBe(33);
 });
+
+test('cleanup A5: two entries naming one field, or one column mapped twice, are refused under the second entry', function () {
+    fieldCsv($this, ['Title', 'A', 'B'], [['A', 'S1', 'S2']]);
+
+    fieldPreview($this, ['title' => 0, 'field:severity' => 1, 'field:Severity' => 2])->assertSessionHasErrors(['mapping.field:Severity' => 'Severity is mapped twice.']);
+    fieldPreview($this, ['title' => 0, 'field:severity' => 1, 'field:environment' => 1])->assertSessionHasErrors(['mapping.field:environment' => 'Column 2 is mapped twice.']);
+    fieldPreview($this, ['title' => 0, 'field:severity' => 1, 'field:environment' => 2])->assertSessionHasNoErrors();
+});

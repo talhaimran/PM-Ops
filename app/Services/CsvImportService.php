@@ -113,9 +113,14 @@ class CsvImportService
     private function check(Project $project, User $user, array $upload, array $mapping): array
     {
         [$headers, $rows, $numbers] = $this->parse($upload['csv'], $upload['delimiter']);
+        $used = [];
         foreach ($mapping as $field => $column) {
             if ($column !== null && $column >= count($headers)) {
                 throw ValidationException::withMessages(["mapping.{$field}" => 'Column '.($column + 1)." isn't in the file; it has ".count($headers).' columns.']);
+            }
+            if ($column !== null) {
+                isset($used[$column]) && throw ValidationException::withMessages(["mapping.{$field}" => 'Column '.($column + 1).' is mapped twice.']);
+                $used[$column] = true;
             }
         }
 
@@ -313,13 +318,15 @@ class CsvImportService
     private function mappedFields(Project $project, array $mapping): array
     {
         $workspace = $project->workspace;
-        $fields = [];
+        $fields = $seen = [];
         foreach (array_filter(array_keys($mapping), fn ($f) => str_starts_with($f, 'field:')) as $entry) {
             if ($mapping[$entry] === null) {
                 continue;
             }
             $field = $this->fields->resolve($workspace, substr($entry, 6), "mapping.{$entry}");
             $field->archived_at && throw ValidationException::withMessages(["mapping.{$entry}" => "{$field->name} is archived."]);
+            isset($seen[$field->id]) && throw ValidationException::withMessages(["mapping.{$entry}" => "{$field->name} is mapped twice."]);
+            $seen[$field->id] = true;
             $fields[$entry] = $field;
         }
 

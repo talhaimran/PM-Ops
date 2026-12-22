@@ -1,9 +1,11 @@
 <?php
 
 use App\Enums\ProjectRole;
+use App\Models\Issue;
 use App\Models\User;
 use App\Services\CustomFieldService;
 use App\Services\DashboardService;
+use App\Services\FilterService;
 use App\Services\IssueTypeService;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -68,21 +70,33 @@ test('a CSV number cell keeps every digit at the precision limit (15 digits, 4 a
     expect(array_map(fn ($r) => end($r), array_slice($rows, 1)))->toBe(['8.5', '', '', '12345678901.2345', "'-99999999999.9999"]);
 });
 
-test('the breakdown widget counts open issues by a select, multi-select, user or checkbox field', function () {
+test('the breakdown widget counts open issues by a single-select field; None counts only issues whose type has it (CR1)', function () {
     $dashboards = app(DashboardService::class);
     $d = $dashboards->create($this->ann, ['name' => 'Mine']);
     $data = fn (string $by) => $dashboards->widgetData($dashboards->addWidget($d, $this->ann, 'breakdown', ['project' => 'WEB', 'by' => $by]), $this->ann)['data'];
+    makeIssue($this->web, $this->ann, ['type' => 'bug']);
 
-    expect($data('field:severity'))->toBe(['by' => 'field:severity', 'chart' => 'pie', 'rows' => [
+    expect($data('field:severity'))->toBe(['by' => 'field:severity', 'label' => 'Severity', 'chart' => 'pie', 'rows' => [
         ['label' => 'S1', 'count' => 1], ['label' => 'S2', 'count' => 1], ['label' => 'None', 'count' => 1],
     ]])
-        ->and($data('field:browser_device')['rows'])->toBe([['label' => 'Chrome', 'count' => 1], ['label' => 'Safari', 'count' => 1], ['label' => 'None', 'count' => 2]])
-        ->and($data('field:reviewer')['rows'])->toBe([['label' => '=Bob', 'count' => 1], ['label' => 'None', 'count' => 2]])
-        ->and($data('field:approved')['rows'])->toBe([['label' => 'Yes', 'count' => 1], ['label' => 'No', 'count' => 2]]);
+        ->and($data('status')['label'])->toBe('Status');
 
-    expect(fn () => $dashboards->addWidget($d, $this->ann, 'breakdown', ['project' => 'WEB', 'by' => 'field:customer']))
-        ->toThrow(ValidationException::class, 'Breakdowns take select, multi-select, user and checkbox fields.');
+    // The filter's none and the breakdown's None are the same issues.
+    $none = app(FilterService::class)->apply(Issue::visibleTo($this->ann)->open(), ['custom_fields' => ['severity' => ['none']]], $this->ann)->count();
+    expect($none)->toBe(1);
+
+    $refusal = 'Breakdowns take single-select fields: Customer impact, Effort, Environment, Risk, Severity.';
+    foreach (['browser_device' => 'multi-select', 'reviewer' => 'user', 'approved' => 'checkbox'] as $key => $kind) {
+        expect(fn () => $dashboards->addWidget($d, $this->ann, 'breakdown', ['project' => 'WEB', 'by' => "field:{$key}"]))->toThrow(ValidationException::class, $refusal);
+    }
+    expect(fn () => $dashboards->addWidget($d, $this->ann, 'breakdown', ['project' => 'WEB', 'by' => 'field:reviewer']))
+        ->toThrow(ValidationException::class, "Reviewer can't be a breakdown: it's a user field. {$refusal}");
     expect(fn () => $dashboards->addWidget($d, $this->ann, 'breakdown', ['project' => 'WEB', 'by' => 'field:nope']))->toThrow(ValidationException::class, 'Unknown field "nope"');
+
+    // Saved earlier by a field that is not single-select: the widget says why, the dashboard still loads.
+    $old = $dashboards->addWidget($d, $this->ann, 'breakdown', ['project' => 'WEB', 'by' => 'field:severity']);
+    $old->update(['settings' => [...$old->settings, 'by' => 'field:reviewer']]);
+    expect($dashboards->widgetData($old->fresh(), $this->ann)['unavailable'])->toBe("Reviewer can't be a breakdown: it's a user field. {$refusal}");
 
     // Archived later: the widget says why it has no data.
     $widget = $dashboards->addWidget($d, $this->ann, 'breakdown', ['project' => 'WEB', 'by' => 'field:severity']);

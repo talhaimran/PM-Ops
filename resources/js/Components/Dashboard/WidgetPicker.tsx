@@ -22,8 +22,8 @@ export default function WidgetPicker({ open, onClose, dashboardId, types, projec
     const [busy, setBusy] = useState(false);
     const set = (k: string, v: string) => setS((p) => ({ ...p, [k]: v }));
     const needsProject = projectTypes.includes(type);
-    // 10-R14 / 11-R15: a breakdown can also count by a select, multi-select, person or checkbox field.
-    const byFields = fieldChoices(usePage<PageProps>().props.field_defs).filter((f) => ['select', 'multi_select', 'user', 'checkbox'].includes(f.type));
+    // 10-R14 / 11-R15: a breakdown can also count by a single-select field.
+    const byFields = fieldChoices(usePage<PageProps>().props.field_defs).filter((f) => f.type === 'select');
 
     const submit = (e: FormEvent) => {
         e.preventDefault();
