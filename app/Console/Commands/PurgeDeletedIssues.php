@@ -38,8 +38,8 @@ class PurgeDeletedIssues extends Command
                     return;
                 }
                 $subtasks = Issue::withTrashed()->where('parent_id', $issue->id)->subtaskLevel()->pluck('id');
-                if (Issue::whereKey($subtasks)->exists()) {
-                    return; // A sub-task restored as its parent was being deleted: it needs that parent, so both stay.
+                if (Issue::withTrashed()->whereKey($subtasks)->where(fn ($q) => $q->whereNull('deleted_at')->orWhere('deleted_at', '>=', $before))->exists()) {
+                    return; // A sub-task that is live, or deleted less than 30 days ago, needs its parent: both stay for now.
                 }
                 // E8: the audit log by key only; the title goes with the issue.
                 $audit->system('issue.purged', $issue, $workspace, ['deleted_at' => $issue->deleted_at->toIso8601String()]);
