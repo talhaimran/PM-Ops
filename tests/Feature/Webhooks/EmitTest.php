@@ -294,3 +294,15 @@ test('a filter owner who left: inside the transaction the webhook is only skippe
         ->and($audits())->toBe(1)
         ->and(InboxItem::where('event', 'webhook_disabled')->count())->toBe(1);
 });
+
+// Spec 7.14: changes are old → new (owner ruling 2026-12-21, over 7-R4). A deleted comment's body is still never sent.
+test('comment.edited sends the old and new body, without email addresses; comment.deleted sends neither', function () {
+    $comment = app(CommentService::class)->add($this->issue, $this->ann, 'Ask ann@example.com first');
+    app(CommentService::class)->update($comment, 'Ask bob@other.test instead', 1, $this->ann);
+    app(CommentService::class)->delete(Comment::find($comment->id), $this->ann);
+
+    $payload = fn (string $event) => WebhookDelivery::where('webhook_id', $this->all->id)->where('event', $event)->sole()->payload['changes'];
+
+    expect($payload('comment.edited')['body'])->toEqual(['from' => 'Ask Ann Admin first', 'to' => 'Ask [email] instead'])
+        ->and($payload('comment.deleted'))->toBe([]);
+});

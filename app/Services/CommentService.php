@@ -50,9 +50,9 @@ class CommentService
                 $comment->increment('version', 1, ['body' => $body]);
                 $issue = $comment->issue()->with('project')->first();
                 $comment->warnings = $this->mentions->sync($issue, $comment, $old, $body, $actor ?? User::findOrFail($comment->user_id));
-                // 7-R4: edits have no activity row, so the webhook outbox row is written here (in this transaction). The new body only:
-                // text an edit removed (a pasted secret) isn't sent on.
-                $this->webhooks->emit($issue->project, 'comment.edited', ['issue' => $issue, 'comment' => $comment], $actor ?? $comment->author);
+                // 7-R4: edits have no activity row, so the webhook outbox row is written here (in this transaction). The old body is
+                // sent too: spec 7.14 (changes old → new) overrides 7-R4 on this, owner ruling 2026-12-21.
+                $this->webhooks->emit($issue->project, 'comment.edited', ['issue' => $issue, 'comment' => $comment, 'changes' => ['body' => ['from' => $old, 'to' => $body]]], $actor ?? $comment->author);
                 // Edits, deletes and restores aren't in the activity log, so they tell live viewers here.
                 ProjectChanged::about($comment->issue_id, 'comment_edited');
             }
