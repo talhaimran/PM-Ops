@@ -27,6 +27,9 @@ class BulkEditController extends Controller
         $changes = $request->validated('changes');
         $result = $this->bulk->apply($request->user(), $request->validated('items'), $changes, $request->boolean('confirm'));
         $back = back()->with('bulk', ['result' => ['applied' => $result['applied'], 'skipped' => $result['skipped'], 'unchanged' => $result['unchanged']]]);
+        if ($result['refused']) {
+            $back->with('warning', $result['refused']);
+        }
 
         return $result['undo'] ? $back->with('undo', [
             'message' => $this->message($changes, count($result['applied'])),
@@ -43,7 +46,7 @@ class BulkEditController extends Controller
             return back();
         }
         $total = count($result['applied']) + count($result['skipped']);
-        $reasons = collect($result['skipped'])->pluck('reason');
+        $reasons = collect($result['skipped'])->pluck('reason')->unique()->values();
         // shortcut: names the first five skipped issues, list them all in a dialog if people undo big mixed batches.
         $more = $reasons->count() > 5 ? ' And '.($reasons->count() - 5).' more.' : '';
 
