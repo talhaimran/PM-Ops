@@ -417,3 +417,56 @@ test('D2: a clone copying links to a parent and its lower-id sub-task elsewhere,
         ->and(IssueLink::where('type', LinkType::Blocks)->count())->toBe(4)
         ->and(Issue::where('project_id', $this->ops->id)->count())->toBe(0);
 });
+
+/*
+ * PR D review. On a handful of rows MySQL reads issues by scanning the table and so locks all of it, which hides a wrong
+ * order; with these rows, reads by id lock only their own rows, as on a real install.
+ */
+function manyIssues($t): void
+{
+    $row = (array) DB::table('issues')->find($t->opsIssue->id);
+    $generated = DB::table('information_schema.columns')->where('table_schema', DB::getDatabaseName())->where('table_name', 'issues')->where('extra', 'like', '%GENERATED%')->pluck('column_name')->all();
+    $row = array_diff_key($row, array_flip(['id', ...$generated]));
+    DB::table('issues')->insert(array_map(fn ($n) => ['number' => 1000 + $n] + $row, range(1, 500)));
+    DB::statement('analyze table issues');
+}
+
+test('PR D review: at a real table size, a parent\'s delete racing a retype of, or a link to, its lower-id sub-task never deadlocks', function (string $op) {
+    lowerIdSubtask($this);
+    manyIssues($this);
+    $find = fn (Issue $i) => "App\\Models\\Issue::findOrFail({$i->id})";
+    $delete = "app(App\\Services\\IssueService::class)->delete({$find($this->other)}->load('project'), \$user)";
+
+    [$first, $second] = $op === 'retype'
+        ? racePair($this, $this->bug->id, "app(App\\Services\\IssueService::class)->update({$find($this->bug)}, \$user, ['type' => 'Task'])", $delete)
+        : racePair($this, $this->other->id, "app(App\\Services\\LinkService::class)->link({$find($this->other)}, 'blocks', {$find($this->bug)}, \$user)", $delete);
+
+    expect($second)->toBe('saved')->and($first)->not->toStartWith('db: ')
+        ->and(Issue::whereKey([$this->bug->id, $this->other->id])->count())->toBe(0);
+})->with(['retype', 'link']);
+
+test('PR D review: opposite links across two projects racing a bulk update of both issues never deadlock', function (string $type) {
+    manyIssues($this);
+    $find = fn (Issue $i) => "App\\Models\\Issue::findOrFail({$i->id})";
+
+    // The link names OPS first, the bulk update takes both projects FOR UPDATE.
+    expect(racePair($this, $this->bug->id,
+        "app(App\\Services\\LinkService::class)->link({$find($this->opsIssue)}, '{$type}', {$find($this->bug)}, \$user)",
+        "app(App\\Services\\IssueService::class)->updateMany(\$user, [['key' => 'OPS-1', 'priority' => 'high'], ['key' => 'WEB-1', 'priority' => 'high']])",
+    ))->toBe(['saved', 'saved'])
+        ->and(IssueLink::count())->toBe(1)
+        ->and(Issue::where('priority', 'high')->count())->toBe(2);
+})->with(['blocks', 'duplicates', 'relates to']);
+
+test('PR D review: a clone with links racing a link the other way between the same projects never deadlocks', function () {
+    app(LinkService::class)->link($this->bug, LinkType::Blocks->value, $this->opsIssue, $this->ann);
+    manyIssues($this);
+    $find = fn (Issue $i) => "App\\Models\\Issue::findOrFail({$i->id})";
+
+    expect(racePair($this, $this->opsIssue->id,
+        "app(App\\Services\\IssueService::class)->clone({$find($this->bug)}, \$user, links: true)",
+        "app(App\\Services\\LinkService::class)->link({$find($this->opsIssue)}, 'duplicates', {$find($this->bug)}, \$user)",
+    ))->toBe(['saved', 'saved'])
+        ->and(IssueLink::where('type', LinkType::Blocks)->count())->toBe(2)
+        ->and(IssueLink::where('type', LinkType::Duplicates)->count())->toBe(1);
+});
