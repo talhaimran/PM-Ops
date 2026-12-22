@@ -200,6 +200,16 @@ class SprintService
         }
     }
 
+    /**
+     * CR4 (step 11 cleanup): with sprints off an issue keeps the sprint it has or loses it, on every channel. Why $ref (a name
+     * or id, as sent) is refused, or null when it names $current, the issue's own sprint.
+     */
+    public static function offRefusal(Project $project, ?Sprint $current, string $ref): ?string
+    {
+        return $current && ((string) $current->id === trim($ref) || strcasecmp($current->name, trim($ref)) === 0)
+            ? null : "{$project->key} has sprints turned off. Turn them on in project settings, or leave sprint out.";
+    }
+
     /** 10-R8: with sprints off, no sprint is created or started (planned ones stay as they are). */
     private static function ensureEnabled(Project $project): void
     {

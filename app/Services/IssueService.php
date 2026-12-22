@@ -908,7 +908,14 @@ class IssueService
             $attributes['group_id'] = $data['group'] === null ? null : $this->resolveTeamId($project, $data['group'], $issue?->group);
         }
         if (array_key_exists('sprint', $data)) {
-            $attributes['sprint_id'] = $data['sprint'] === null ? null : $this->resolveOpenSprintId($project, (string) $data['sprint']);
+            if ($data['sprint'] === null) {
+                $attributes['sprint_id'] = null;
+            } elseif (Project::whereKey($project->id)->sharedLock()->value('sprints_enabled')) {
+                // A locking read, so a save that waited for the settings change sees it.
+                $attributes['sprint_id'] = $this->resolveOpenSprintId($project, (string) $data['sprint']);
+            } elseif ($refusal = SprintService::offRefusal($project, $issue?->sprint, (string) $data['sprint'])) {
+                throw ValidationException::withMessages(['sprint' => $refusal]);
+            }
         }
         if (array_key_exists('labels', $data)) {
             $labelIds = $this->resolveLabelIds($project, $data['labels'] ?? []);

@@ -104,7 +104,7 @@ class BulkEditService
         if (count($items) > self::limit()) {
             throw ValidationException::withMessages(['bulk' => self::tooMany()]);
         }
-        $found = $this->keyed($user, array_column($items, 'key'))->with(['project', 'status', 'labels', 'fixVersions', 'affectsVersions'])->get()->keyBy(fn (Issue $i) => $i->key);
+        $found = $this->keyed($user, array_column($items, 'key'))->with(['project', 'status', 'labels', 'fixVersions', 'affectsVersions', 'sprint'])->get()->keyBy(fn (Issue $i) => $i->key);
         $field = isset($changes['custom_fields']) ? $this->bulkField($changes['custom_fields']) : null;
         $fieldRows = new \ArrayObject;
         $check = $this->checker($user, $changes, $field, $fieldRows);
@@ -362,6 +362,10 @@ class BulkEditService
             $project = $issue->project;
             $projects[$project->id] ??= [$user->can($ability, $issue), ...$this->projectRule($project, $changes)];
             [$allowed, $reason, $status] = $projects[$project->id];
+            // CR4: per issue, as the one already in that sprint is left unchanged.
+            if (isset($changes['sprint']) && ! $project->sprints_enabled) {
+                $reason = SprintService::offRefusal($project, $issue->sprint, $changes['sprint']) ?? $reason;
+            }
 
             return match (true) {
                 ! $project->isWritable() => [ProjectPolicy::archived($project), null],
