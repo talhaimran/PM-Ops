@@ -640,7 +640,7 @@ class DashboardService
     {
         $query = Issue::visibleTo($viewer)->where('issues.project_id', $project->id)->when($by !== 'status', fn ($q) => $q->open())->toBase();
         if (str_starts_with($by, 'field:')) {
-            [$label, $rows] = $this->fieldBreakdown($query, $project->workspace_id, substr($by, 6));
+            [$label, $rows] = $this->fieldBreakdown($query, substr($by, 6));
 
             return ['by' => $by, 'label' => $label, 'chart' => $chart, 'rows' => $rows];
         }
@@ -666,13 +666,9 @@ class DashboardService
      *
      * @return array{0: string, 1: list<array{label: string, count: int}>} the field's name and the rows
      */
-    private function fieldBreakdown(QueryBuilder $query, int $workspaceId, string $key): array
+    private function fieldBreakdown(QueryBuilder $query, string $key): array
     {
-        $field = CustomField::where('workspace_id', $workspaceId)->where('key', $key)->first();
-        if (! $field || $field->archived_at) {
-            throw ValidationException::withMessages(['by' => $field ? "{$field->name} is archived." : 'That field no longer exists. Pick another breakdown.']);
-        }
-        $this->breakdownField($key);
+        $field = $this->breakdownField($key);
         $onType = DB::table('issue_type_fields')->where('custom_field_id', $field->id)->select('issue_type_id');
         $counts = (clone $query)->join('issue_field_values as v', 'v.issue_id', '=', 'issues.id')->where('v.custom_field_id', $field->id)->whereIn('issues.issue_type_id', $onType)
             ->groupBy('v.value_number')->selectRaw('v.value_number, count(distinct issues.id) as n')->get();

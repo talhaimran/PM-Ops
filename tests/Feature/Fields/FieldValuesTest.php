@@ -202,3 +202,11 @@ test('cleanup A5: a link with an international host is accepted and stored as ty
         ->and(($this->refusal)(['design_link' => 'javascript:alert(1)']))->toHaveKey('custom_fields.design_link')
         ->and(($this->refusal)(['design_link' => 'https://exa mple.com']))->toHaveKey('custom_fields.design_link');
 });
+
+test('cleanup: an IPv6 literal host is accepted, as FILTER_VALIDATE_URL accepts it', function () {
+    expect(filter_var('https://[::1]/x', FILTER_VALIDATE_URL))->not->toBeFalse();
+    foreach (['https://[::1]/x', 'https://[2001:db8::1]/x'] as $url) {
+        ($this->set)(['design_link' => $url]);
+        expect(($this->out)($this->bug->fresh())['design_link'])->toBe($url);
+    }
+});

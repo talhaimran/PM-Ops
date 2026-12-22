@@ -28,9 +28,6 @@ class FieldValueService
     /** Definitions read once while batch() runs, by workspace: the field rows, the type's bindings and the lookups already made. */
     private ?array $batch = null;
 
-    /** @var array<int, array{0: ?User, 1: string}> field id => the person a clone skipped and why */
-    private array $skipped = [];
-
     public function __construct(private CustomFieldService $fields) {}
 
     /**
@@ -62,7 +59,6 @@ class FieldValueService
         if ($input !== [] && array_is_list($input)) {
             throw ValidationException::withMessages(['custom_fields' => 'custom_fields maps field keys to values, e.g. {"severity": "S1"}.']);
         }
-        $this->skipped = [];
         $retyped = $issue && $issue->issue_type_id !== $type->id;
         // A plain read: binding rows are locked only after the field rows below, the order setFields takes them in.
         if (! $input && ! $retyped && ($issue || ($this->batch === null && IssueTypeField::where('issue_type_id', $type->id)->doesntExist()))) {
@@ -78,7 +74,7 @@ class FieldValueService
         $live = $bound->filter(fn (IssueTypeField $b) => ! $all[$b->custom_field_id]->archived_at);
         $keys = fn () => $live->isEmpty() ? "{$type->name} has no custom fields." : "{$type->name}'s fields: ".$live->map(fn ($b) => $all[$b->custom_field_id]->key)->implode(', ').'.';
 
-        $resolved = $named = [];
+        $resolved = $named = $sent = [];
         // Matched against the locked rows in one query.
         $found = $once('found', implode("\0", array_keys($input)), fn () => $this->fields->resolveMany($all, array_keys($input), capped: ! $restoring));
         foreach (array_keys($input) as $i => $ref) {
@@ -93,6 +89,7 @@ class FieldValueService
             }
             isset($named[$field->id]) && throw ValidationException::withMessages(["custom_fields.{$field->key}" => "{$field->name} is named twice."]);
             $named[$field->id] = true;
+            $sent[$field->id] = $value;
             $rows = $this->parse($field, $value, $key, $project, $issue, $restoring);
             if ($rows !== null) {
                 $resolved[$field->id] = $rows;
@@ -108,8 +105,9 @@ class FieldValueService
                 if ($binding->required && empty($resolved[$id])) {
                     $field = $all[$id];
                     $options = $field->type->hasOptions() ? ' Options: '.collect($field->options)->pluck('name')->implode(', ').'.' : '';
-                    [$who, $why] = $this->skipped[$id] ?? [null, null];
-                    $left = $who ? "{$who->name} ({$who->email}) on {$cloneOf} {$why}, so {$field->name} can't be copied. Change {$field->name} on {$cloneOf} to a current member, then clone it." : null;
+                    // A clone's person who left: the email sent for this field isn't an active member of the project.
+                    $who = $cloneOf && is_string($sent[$id] ?? null) ? User::where('email', strtolower(trim($sent[$id])))->first() : null;
+                    $left = $who ? "{$who->name} ({$who->email}) on {$cloneOf} is no longer a member of {$project->key}, so {$field->name} can't be copied. Change {$field->name} on {$cloneOf} to a current member, then clone it." : null;
                     throw ValidationException::withMessages(["custom_fields.{$field->key}" => $cloneOf
                         ? ($left ?? "Set {$field->name} on {$cloneOf} first, then clone it.")
                         : "{$field->name} is required for {$type->name}.{$options}"]);
@@ -397,10 +395,7 @@ class FieldValueService
             return $member;
         }
         if ($restoring) {
-            // The person a clone couldn't copy, for the required check's message.
-            // (A deactivated person is still a member, so a clone copies them.)
-            $this->skipped[$field->id] = [User::where('email', $email)->first(), "is no longer a member of {$project->key}"];
-
+            // A clone skips someone who left (a deactivated person is still a member, so it copies them); resolve() names them if the field is required.
             return null;
         }
         $why = $member ? "is deactivated in {$project->loadMissing('workspace')->workspace->name}" : "is not a member of {$project->key}";
