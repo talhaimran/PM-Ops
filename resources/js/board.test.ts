@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cellKey, clearedQuery, dropAnnouncement, isCompact, moveQuestions, splitCell, wipNote } from './board.ts';
+import { cellKey, clearedQuery, dropAnnouncement, isCompact, moveQuestions, splitCell, wipNote, skipReason } from './board.ts';
 
 test('a drop is announced as a move only once the server took it', () => {
     assert.equal(dropAnnouncement('WEB-20', 'In Progress', 2, 10, 'moved'), 'WEB-20 moved to In Progress, position 3 of 10');
@@ -40,4 +40,12 @@ test('the cleared link keeps the board filters and asks for cleared issues in th
         cleared: true,
     });
     assert.deepEqual(clearedQuery({}, ['Done']), { status: ['Done'], cleared: true });
+});
+
+test('a skipped issue is named once, whether or not the reason names it', () => {
+    const archived = 'WEB is archived. Restore it to make changes.';
+    assert.equal(skipReason({ key: 'WEB-3', reason: archived }), `WEB-3: ${archived}`);
+    assert.equal(skipReason({ key: 'WEB-3', reason: "You can't edit WEB-3." }), "You can't edit WEB-3.");
+    // WEB-36 in the reason doesn't name WEB-3.
+    assert.equal(skipReason({ key: 'WEB-3', reason: 'WEB-36 is its parent.' }), 'WEB-3: WEB-36 is its parent.');
 });

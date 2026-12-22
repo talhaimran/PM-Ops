@@ -34,5 +34,8 @@ test('typing in a field keeps the native text undo', () => {
     for (const tagName of ['INPUT', 'TEXTAREA', 'SELECT']) assert.equal(isTyping({ tagName }), true);
     assert.equal(isTyping({ tagName: 'DIV', isContentEditable: true }), true);
     assert.equal(isTyping({ tagName: 'BUTTON' }), false);
+    // A bulk edit leaves focus on the last ticked checkbox: nothing is typed there, so ⌘Z must reach the toast.
+    assert.equal(isTyping({ tagName: 'INPUT', type: 'checkbox' }), false);
+    assert.equal(isTyping({ tagName: 'INPUT', type: 'text' }), true);
     assert.equal(isTyping(null), false);
 });
