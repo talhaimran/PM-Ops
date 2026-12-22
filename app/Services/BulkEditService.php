@@ -300,11 +300,13 @@ class BulkEditService
     /** Soft delete, if the issue is still at the version read at preview. */
     private function delete(User $user, Issue $issue, int $version, array &$undo): ?string
     {
-        return DB::transaction(function () use ($user, $issue, $version, &$undo) {
-            // IssueService::delete's project and workspace rows before the issue row (CLAUDE.md lock order).
+        $ids = $this->issues->withSubtaskIds($issue);
+
+        return DB::transaction(function () use ($user, $issue, $version, $ids, &$undo) {
+            // IssueService::delete's project and workspace rows, then its issue rows in id order (CLAUDE.md lock order).
             EnsureWorkspaceWritable::lockProject($issue->project_id);
-            $current = Issue::whereKey($issue->id)->lockForUpdate()->value('version');
-            if ($current === null || (int) $current !== $version) {
+            $current = $this->issues->lockRows($ids)->get($issue->id);
+            if (! $current || $current->trashed() || $current->version !== $version) {
                 return "{$issue->key} changed since you selected it.";
             }
             // Bound to this deletion's activity row, so a replayed token can't restore a later one.

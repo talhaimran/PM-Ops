@@ -2,6 +2,7 @@
 
 use App\Enums\LinkType;
 use App\Enums\Reaction;
+use App\Enums\StatusCategory;
 use App\Http\Middleware\EnsureWorkspaceWritable;
 use App\Models\Activity;
 use App\Models\Attachment;
@@ -16,6 +17,7 @@ use App\Services\CommentService;
 use App\Services\IssueService;
 use App\Services\LinkService;
 use App\Services\ReactionService;
+use App\Services\StatusService;
 use Illuminate\Contracts\Process\InvokedProcess;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Process;
@@ -283,4 +285,135 @@ test('PR 112 review: an issue restored twice at once is restored once, with one 
         ->toBe(["refused: Issue {$this->bug->key} was not found. Search the project's issues to find the right key.", 'saved'])
         ->and(Activity::where('issue_id', $this->bug->id)->where('action', 'restored')->count())->toBe(1)
         ->and(Issue::find($this->bug->id))->not->toBeNull();
+});
+
+/*
+ * Step 11 cleanup D2: every write that locks several issues takes them in id order. $first and $second start in turn while
+ * another connection holds issue $held; both must be waiting before it lets go. Returns [$first's output, $second's].
+ */
+function racePair($t, int $held, string $first, string $second): array
+{
+    $locker = suspensionLocker();
+    $locker->beginTransaction();
+    $locker->table('issues')->where('id', $held)->lockForUpdate()->first();
+    // Anything but the poll itself that is running a statement is waiting on the held row, or behind the one that is.
+    $busy = ['%for update%', '%share mode%', 'insert into %', 'update `issues`%'];
+    $a = raceWrite($t->ws->id, $t->ann->id, $first);
+    expect(raceWaiters($a, 1, $busy))->toBe(1);
+    $b = raceWrite($t->ws->id, $t->ann->id, $second);
+    expect(raceWaiters($b, 2, $busy))->toBe(2);
+    $locker->commit();
+
+    return [raceOutput($a), raceOutput($b)];
+}
+
+/** Makes $bug (the lower id) a sub-task of $other, so locking the parent first is the wrong order. */
+function lowerIdSubtask($t): void
+{
+    app(IssueService::class)->update($t->bug, $t->ann, ['type' => 'Sub-task', 'parent' => $t->other->key]);
+}
+
+test('D2: a parent\'s delete, bulk delete or restore racing a retype of its lower-id sub-task never deadlocks', function (string $op) {
+    lowerIdSubtask($this);
+    if ($op === 'restore') {
+        app(IssueService::class)->delete($this->other, $this->ann);
+    }
+    $run = [
+        'delete' => "app(App\\Services\\IssueService::class)->delete(App\\Models\\Issue::with('project')->findOrFail({$this->other->id}), \$user)",
+        'bulk delete' => "\$r = app(App\\Services\\BulkEditService::class)->apply(\$user, [['key' => '{$this->other->key}', 'version' => {$this->other->version}]], ['delete' => true], false); throw_if(\$r['skipped'], new RuntimeException(json_encode(\$r)))",
+        'restore' => "app(App\\Services\\IssueService::class)->restore(App\\Models\\Issue::onlyTrashed()->with(['project', 'issueType'])->findOrFail({$this->other->id}), \$user)",
+    ][$op];
+
+    // The retype locks the sub-task, then its parent; it is refused in the end, but holds both rows until then.
+    [$retype, $write] = racePair($this, $this->bug->id, "app(App\\Services\\IssueService::class)->update(App\\Models\\Issue::withTrashed()->findOrFail({$this->bug->id}), \$user, ['type' => 'Task'])", $run);
+
+    expect($write)->toBe('saved')
+        ->and($retype)->toStartWith('refused: ')
+        ->and(Issue::whereKey([$this->bug->id, $this->other->id])->count())->toBe($op === 'restore' ? 2 : 0);
+})->with(['delete', 'bulk delete', 'restore']);
+
+test('D2: adding or removing a link between a parent and its lower-id sub-task, racing the parent\'s delete, never deadlocks', function (string $op) {
+    lowerIdSubtask($this);
+    if ($op === 'unlink') {
+        app(LinkService::class)->link($this->other, LinkType::Blocks->value, $this->bug, $this->ann);
+    }
+    $find = fn (Issue $i) => "App\\Models\\Issue::findOrFail({$i->id})";
+
+    expect(racePair($this, $this->other->id,
+        "app(App\\Services\\LinkService::class)->{$op}({$find($this->other)}, 'blocks', {$find($this->bug)}, \$user)",
+        "app(App\\Services\\IssueService::class)->delete({$find($this->other)}->load('project'), \$user)",
+    ))->toBe(['saved', 'saved'])
+        ->and(IssueLink::count())->toBe($op === 'link' ? 1 : 0)
+        ->and(Issue::whereKey([$this->bug->id, $this->other->id])->count())->toBe(0);
+})->with(['link', 'unlink']);
+
+test('D3: a link add that starts while either project is being archived waits, then is refused and writes nothing', function (string $key, string $type) {
+    $archiving = $key === 'WEB' ? $this->web : $this->ops;
+    $locker = suspensionLocker();
+    $locker->beginTransaction();
+    $locker->table('projects')->where('id', $archiving->id)->lockForUpdate()->first();
+    $locker->table('projects')->where('id', $archiving->id)->update(['archived_at' => now()]);
+    $link = raceWrite($this->ws->id, $this->ann->id, "app(App\\Services\\LinkService::class)->link(App\\Models\\Issue::findOrFail({$this->bug->id}), '{$type}', App\\Models\\Issue::findOrFail({$this->opsIssue->id}), \$user)");
+    $waited = raceWaiters($link, 1, ['%`projects`%share mode%']);
+    $locker->commit();
+
+    expect([raceOutput($link), $waited])->toBe(["refused: {$key} is archived. Restore it to make changes.", 1])
+        ->and(IssueLink::count())->toBe(0);
+})->with(['WEB', 'OPS'])->with(['blocks', 'relates to', 'is duplicated by']);
+
+test('D3: an archive that starts while a link is being added waits for it, so the link is there before the archive', function () {
+    $find = fn (Issue $i) => "App\\Models\\Issue::findOrFail({$i->id})";
+
+    expect(racePair($this, $this->opsIssue->id,
+        "app(App\\Services\\LinkService::class)->link({$find($this->bug)}, 'relates to', {$find($this->opsIssue)}, \$user)",
+        "app(App\\Services\\ProjectService::class)->archive(App\\Models\\Project::findOrFail({$this->ops->id}), \$user)",
+    ))->toBe(['saved', 'saved'])
+        ->and(IssueLink::count())->toBe(1)
+        ->and($this->ops->refresh()->archived_at)->not->toBeNull();
+});
+
+test('D3: a clone with links into another project racing a status merge there never deadlocks', function () {
+    app(LinkService::class)->link($this->bug, LinkType::Blocks->value, $this->opsIssue, $this->ann);
+    // Mapped in OPS only, so the merge takes the OPS row (not WEB's, which the clone holds) and then the workspace row.
+    $statuses = app(StatusService::class);
+    $from = $statuses->create($this->ws, $this->ann, 'Checking', StatusCategory::InProgress);
+    $into = $statuses->create($this->ws, $this->ann, 'Verifying', StatusCategory::InProgress);
+    $this->ops->columns()->where('name', 'In Review')->sole()->statuses()->attach([$from->id => ['position' => 1], $into->id => ['position' => 2]]);
+
+    expect(racePair($this, $this->bug->id,
+        "app(App\\Services\\IssueService::class)->clone(App\\Models\\Issue::findOrFail({$this->bug->id}), \$user, links: true)",
+        "app(App\\Services\\StatusService::class)->merge(App\\Models\\Status::findOrFail({$from->id}), 'Verifying', \$user)",
+    ))->toBe(['saved', 'saved'])
+        ->and(IssueLink::where('type', LinkType::Blocks)->where('target_issue_id', $this->opsIssue->id)->count())->toBe(2)
+        ->and(DB::table('statuses')->where('id', $from->id)->exists())->toBeFalse();
+});
+
+test('D3: a clone with links that waits for the linked project\'s archive leaves that link out', function () {
+    app(LinkService::class)->link($this->bug, LinkType::Blocks->value, $this->opsIssue, $this->ann);
+    app(LinkService::class)->link($this->bug, LinkType::Blocks->value, $this->other, $this->ann);
+    $locker = suspensionLocker();
+    $locker->beginTransaction();
+    $locker->table('projects')->where('id', $this->ops->id)->lockForUpdate()->first();
+    $locker->table('projects')->where('id', $this->ops->id)->update(['archived_at' => now()]);
+    $clone = raceWrite($this->ws->id, $this->ann->id, "app(App\\Services\\IssueService::class)->clone(App\\Models\\Issue::findOrFail({$this->bug->id}), \$user, links: true)");
+    $waited = raceWaiters($clone, 1, ['%`projects`%share mode%']);
+    $locker->commit();
+
+    expect([raceOutput($clone), $waited])->toBe(['saved', 1])
+        ->and(IssueLink::where('type', LinkType::Blocks)->orderBy('id')->pluck('target_issue_id')->all())->toBe([$this->opsIssue->id, $this->other->id, $this->other->id]);
+});
+
+test('D2: a clone copying links to a parent and its lower-id sub-task elsewhere, racing that parent\'s delete, never deadlocks', function () {
+    $parent = makeIssue($this->ops, $this->ann, ['title' => 'Rack']);
+    app(IssueService::class)->update($this->opsIssue, $this->ann, ['type' => 'Sub-task', 'parent' => $parent->key]);
+    foreach ([$parent, $this->opsIssue] as $to) {
+        app(LinkService::class)->link($this->bug, LinkType::Blocks->value, $to, $this->ann);
+    }
+
+    expect(racePair($this, $parent->id,
+        "app(App\\Services\\IssueService::class)->clone(App\\Models\\Issue::findOrFail({$this->bug->id}), \$user, links: true)",
+        "app(App\\Services\\IssueService::class)->delete(App\\Models\\Issue::with('project')->findOrFail({$parent->id}), \$user)",
+    ))->toBe(['saved', 'saved'])
+        ->and(IssueLink::where('type', LinkType::Blocks)->count())->toBe(4)
+        ->and(Issue::where('project_id', $this->ops->id)->count())->toBe(0);
 });

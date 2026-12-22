@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\LinkType;
+use App\Enums\ProjectRole;
 use App\Mcp\Servers\PmServer;
 use App\Mcp\Tools\GetIssue;
 use App\Mcp\Tools\LinkIssues;
@@ -11,6 +12,10 @@ use App\Models\Issue;
 use App\Models\IssueLink;
 use App\Models\User;
 use App\Services\IssueService;
+use App\Services\ProjectService;
+use Illuminate\Database\Events\TransactionBeginning;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Inertia\Testing\AssertableInertia as Assert;
 
@@ -317,4 +322,37 @@ test('the web issue page shows links and Blocked', function () {
 
     $this->actingAs($this->admin)->get(w('/issues/WEB-2'))->assertOk()
         ->assertInertia(fn (Assert $page) => $page->where('issue.blocked', true)->where('issue.links.is blocked by.0.key', 'WEB-1'));
+});
+
+/** Links WEB-1 to $to on the clone's own transaction, after it read which rows to lock. */
+function linkAsCloneBegins(Issue $from, Issue $to): void
+{
+    $done = false;
+    Event::listen(TransactionBeginning::class, function () use ($from, $to, &$done) {
+        $done || ($done = true) && DB::table('issue_links')->insert(['source_issue_id' => $from->id, 'target_issue_id' => $to->id, 'type' => 'relates to', 'via' => 'web']);
+    });
+}
+
+test('step 11 cleanup D3: a link that appears while a clone starts is a retry, and writes nothing', function () {
+    $ops = makeIssue(makeProject($this->admin, 'OPS', 'Operations'), $this->admin);
+    linkAsCloneBegins(web(1), $ops);
+
+    $this->postJson('/api/v1/issues/WEB-1/clone', ['links' => true])->assertConflict()
+        ->assertJsonPath('errors.links.0', 'Links on WEB-1 changed while cloning. Try again.');
+    expect(Issue::count())->toBe(6);
+});
+
+test('step 11 cleanup D3: a link to a project the cloner can\'t see neither stops the clone nor is hinted', function () {
+    $bob = addMember($this->web, User::factory()->create(), ProjectRole::Member);
+    $hidden = makeProject($this->admin, 'SEC', 'Secret');
+    $secret = makeIssue($hidden, $this->admin);
+    $this->postJson('/api/v1/issues/WEB-1/links', ['type' => 'blocks', 'to' => 'SEC-1'])->assertCreated();
+    app(ProjectService::class)->archive($hidden, $this->admin);
+    linkAsCloneBegins(web(1), $secret);
+
+    app('auth')->forgetGuards();
+    apiAsPerson($bob);
+    $clone = $this->postJson('/api/v1/issues/WEB-1/clone', ['links' => true])->assertCreated();
+    expect($clone->getContent())->not->toContain('SEC')
+        ->and(IssueLink::where('target_issue_id', $secret->id)->count())->toBe(2);
 });

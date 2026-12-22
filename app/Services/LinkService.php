@@ -7,6 +7,7 @@ use App\Enums\StatusCategory;
 use App\Http\Middleware\EnsureWorkspaceWritable;
 use App\Models\Issue;
 use App\Models\IssueLink;
+use App\Models\Project;
 use App\Models\Status;
 use App\Models\User;
 use App\Policies\ProjectPolicy;
@@ -24,9 +25,10 @@ use Throwable;
  * Spec 7.5: issue links, shared by web, REST and MCP. Callers resolve both issues with IssueService::resolve (so an
  * issue the actor can't see is the usual 404) and authorize (IssuePolicy update / unlink) first.
  *
- * Locks (2-R4, owner review): link writes run in a short transaction that holds no issue row locks of its own. The
- * insert share-locks both issue rows through the foreign keys, so it never runs while this request holds another issue
- * row (IssueService defers the Duplicate link until after its commit). blocks and precedes links are added one at a
+ * Locks (2-R4, owner review): link writes run in a short transaction: an add share-locks both project rows in id order (so
+ * neither can be archived meanwhile), then the workspace row, then both issue rows in id order; a removal the same without
+ * the projects. So neither runs while this request holds another issue row (IssueService defers the Duplicate link until
+ * after its commit), except in a clone, which locks every row its links need up front. blocks and precedes links are added one at a
  * time per workspace under a MySQL named lock, taken before the transaction, so the loop check and the insert can't
  * interleave with another request's. One original per Duplicate is held by a unique index (duplicate_source_id).
  */
@@ -83,10 +85,13 @@ class LinkService
     {
         try {
             return DB::transaction(function () use ($source, $type, $target, $actor) {
-                // The workspace row (shared) before the issue rows the insert locks, so a suspension can't commit in between (3-R16).
-                // No project rows: a clone copies links while holding its own issue rows and the workspace row, and a project row
-                // taken there would wait behind a status merge (project, then workspace) that waits for this one.
-                EnsureWorkspaceWritable::lockShared($source->loadMissing('project')->project->workspace_id);
+                // 5-R2 again under the locks: an archive committed since link()'s check is seen, one that starts now waits.
+                $projects = collect([$source->project_id, $target->project_id])->unique()->sort()
+                    ->mapWithKeys(fn ($id) => [$id => Project::whereKey($id)->sharedLock()->firstOrFail()]);
+                EnsureWorkspaceWritable::lockShared($projects[$source->project_id]->workspace_id);
+                ProjectPolicy::ensureWritable($projects[$source->project_id]);
+                ProjectPolicy::ensureWritable($projects[$target->project_id]);
+                $this->lockIssues($source, $target);
                 if ($type->forbidsLoops()) {
                     $this->refuseLoop($source, $type, $target, $actor);
                 }
@@ -118,6 +123,12 @@ class LinkService
         }
     }
 
+    /** Both issue rows, shared, in id order: the foreign keys would take them source first, which could deadlock with a delete. */
+    private function lockIssues(Issue $source, Issue $target): void
+    {
+        Issue::withTrashed()->whereKey([$source->id, $target->id])->orderBy('id')->sharedLock()->get(['id']);
+    }
+
     /** Remove the link between $a and $b ($type may be the reverse name, as for link()); returns it, as it was stored. */
     public function unlink(Issue $a, string $type, Issue $b, User $actor): IssueLink
     {
@@ -125,8 +136,9 @@ class LinkService
         $remove = function () use ($source, $type, $target, $actor) {
             $link = $this->find($source, $type, $target)
                 ?? throw ValidationException::withMessages(['type' => "No link \"{$source->key} {$type->value} {$target->key}\" to remove."]);
-            DB::transaction(function () use ($link, $source, $actor) {
+            DB::transaction(function () use ($link, $source, $target, $actor) {
                 EnsureWorkspaceWritable::lockShared($source->loadMissing('project')->project->workspace_id);
+                $this->lockIssues($source, $target);
                 $this->remove($link, $actor);
             });
 
