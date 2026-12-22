@@ -311,7 +311,7 @@ class ReportService
             }
         }
         $board = $project->statuses()->get()->unique('id');
-        $others = Status::whereIn('id', array_diff(array_keys($counts), $board->pluck('id')->all()))->orderBy('name')->get();
+        $others = Status::whereIn('id', array_diff(array_filter(array_keys($counts), is_int(...)), $board->pluck('id')->all()))->orderBy('name')->get();
         $statuses = $board->concat($others)->mapWithKeys(fn (Status $s) => [$s->id => [$s->name, $s->category, $s->color]])->all();
         foreach (['to_do' => 'To do', 'in_progress' => 'In progress', 'done' => 'Done'] as $category => $label) {
             if (isset($counts["deleted-{$category}"])) {

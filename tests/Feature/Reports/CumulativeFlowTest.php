@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Services\IssueService;
 use App\Services\ReportService;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
 
 // 10-R5 cumulative flow: issues per status at the end of each UTC day, board order then other statuses by name.
 
@@ -85,7 +86,13 @@ test('a deleted status is counted under the category its history rows kept', fun
     $taken = $status('Deleted status (Done)', StatusCategory::Done);
     IssueStatusHistory::where('issue_id', $this->issues->resolve($this->ann, 'WEB-4')->id)->update(['to_status_id' => $taken->id, 'to_category' => 'done']);
 
+    $ids = [];
+    DB::listen(function ($q) use (&$ids) {
+        str_contains($q->sql, 'from `statuses` where `id` in') && array_push($ids, ...$q->bindings);
+    });
     $r = ($this->report)();
+    // Only real status ids are looked up, never the made-up "deleted-…" keys (MySQL would read those as 0).
+    expect($ids)->toBe([$taken->id]);
     $deleted = collect($r['series'])->filter(fn ($s) => str_starts_with($s['key'], 'deleted-'));
     expect($deleted->map(fn ($s) => [$s['name'], $s['category']])->values()->all())->toBe([['Deleted status (To do)', 'to_do'], ['Deleted status (In progress)', 'in_progress'], ['Deleted status (Done) *', 'done']])
         ->and(($this->counts)($r))->toMatchArray([
