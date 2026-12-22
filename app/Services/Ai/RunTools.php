@@ -245,12 +245,10 @@ class RunTools
     {
         $data = $this->validated($args, ['title', 'description', 'type', 'priority', 'estimate', 'custom_fields'], new StoreIssueRequest);
         $issue = $this->issue($run);
-        if (! empty($data['custom_fields'])) {
-            // Checked now against the child's type (the one sent, else the level below this issue), as apply would; nothing is written.
-            $workspace = $issue->project->loadMissing('workspace')->workspace;
-            $type = isset($data['type']) ? $this->types->resolve($workspace, $data['type']) : $this->types->defaultFor($workspace, $issue->issueType->level);
-            $this->fieldValues->resolve($issue->project, $type, $data['custom_fields'], null);
-        }
+        // Checked now against the child's type (the one sent, else the level below this issue), as apply would, required fields included; nothing is written.
+        $workspace = $issue->project->loadMissing('workspace')->workspace;
+        $type = isset($data['type']) ? $this->types->resolve($workspace, $data['type']) : $this->types->defaultFor($workspace, $issue->issueType->level);
+        $this->fieldValues->resolve($issue->project, $type, $data['custom_fields'] ?? [], null);
         $this->ensureRoom($run, 1);
         AgentRunChange::create(['run_id' => $run->id, 'kind' => 'child_issue', 'after' => $data, 'issue_version' => $issue->version, 'status' => AgentRunChangeStatus::Proposed]);
 

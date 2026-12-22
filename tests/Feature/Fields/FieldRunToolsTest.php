@@ -86,7 +86,7 @@ test('apply writes the value through IssueService as the starter (via web, agent
         ->and($row->changes)->toHaveKey('field:severity');
 });
 
-test('a proposed child issue keeps required-on-create: without the field it is a conflict, with custom_fields it applies', function () {
+test('a proposed child issue keeps required-on-create: without the field it is refused when proposed, with custom_fields it applies', function () {
     scriptAi([
         toolReply('propose_child_issue', ['title' => 'No value']),
         toolReply('propose_child_issue', ['title' => 'With value', 'custom_fields' => ['business_value' => 3]]),
@@ -96,9 +96,8 @@ test('a proposed child issue keeps required-on-create: without the field it is a
 
     $result = app(ChangeSetService::class)->apply($run, $this->owner);
 
-    // Applied: the second child and the reply's comment.
-    expect($result['applied'])->toBe(2)
-        ->and($result['conflicts'])->toHaveCount(1)->and($result['conflicts'][0]['message'])->toBe('Business value is required for Sub-task.')
+    // The first was an error to the model; applied: the second child and the reply's comment.
+    expect($result['applied'])->toBe(2)->and($result['conflicts'])->toBe([])
         ->and(Issue::where('parent_id', $this->bug->id)->pluck('title')->all())->toBe(['With value'])
         ->and(app(FieldValueService::class)->present(Issue::where('parent_id', $this->bug->id)->sole()))->toBe(['business_value' => 3]);
 });

@@ -80,7 +80,7 @@ class FieldValueService
 
         $resolved = $named = [];
         // Matched against the locked rows in one query.
-        $found = $once('found', implode("\0", array_keys($input)), fn () => $this->fields->resolveMany($all, array_keys($input)));
+        $found = $once('found', implode("\0", array_keys($input)), fn () => $this->fields->resolveMany($all, array_keys($input), capped: ! $restoring));
         foreach (array_keys($input) as $i => $ref) {
             $value = $input[$ref];
             $key = "custom_fields.{$ref}";
@@ -285,7 +285,7 @@ class FieldValueService
         }
         $workspace = $issue->loadMissing('project.workspace')->project->workspace;
         // An unknown ref is left out: the edit itself is refused.
-        foreach (array_filter($this->fields->resolveMany($workspace->customFields()->get(), $refs)) as $field) {
+        foreach (array_filter($this->fields->resolveMany($workspace->customFields()->get(), $refs, capped: false)) as $field) {
             $out[$field->key] ??= null;
         }
 
@@ -369,10 +369,10 @@ class FieldValueService
     {
         $url = is_string($value) ? trim($value) : '';
         mb_strlen($url) > FieldType::URL_MAX && $fail("{$field->name} takes a link up to ".number_format(FieldType::URL_MAX).' characters.');
-        $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
-        // The check sees the host as punycode (an international host is valid); the value is kept as typed.
-        $host = parse_url($url, PHP_URL_HOST);
-        $ascii = is_string($host) && ($converted = idn_to_ascii($host)) ? Str::replaceFirst($host, $converted, $url) : $url;
+        // Scheme and host by regex: parse_url mangles some UTF-8 bytes (0x80-0x9F) in some locales. The check sees the host as punycode; the value is kept as typed.
+        preg_match('~^([a-z][a-z0-9+.-]*)://([^/?#@]*@)?([^/?#:]+)~i', $url, $m);
+        $scheme = strtolower($m[1] ?? '');
+        $ascii = isset($m[3]) && ($converted = idn_to_ascii($m[3])) ? $m[1].'://'.($m[2] ?? '').$converted.substr($url, strlen($m[0])) : $url;
         if (! in_array($scheme, ['http', 'https'], true) || preg_match('/\s/', $url) || filter_var($ascii, FILTER_VALIDATE_URL) === false) {
             $fail('Links must start with http:// or https://.');
         }

@@ -279,12 +279,13 @@ class CustomFieldService
      *
      * @param  Collection<int, CustomField>  $fields
      * @param  list<string>  $refs
+     * @param  bool  $capped  at most 50 refs, for input a person or agent sent; an Undo's own values aren't capped
      * @return list<?CustomField> in $refs' order (null when unknown)
      */
-    public function resolveMany(Collection $fields, array $refs): array
+    public function resolveMany(Collection $fields, array $refs, bool $capped = true): array
     {
         $refs = array_map(fn ($r) => trim((string) $r), array_values($refs));
-        count($refs) > 50 && throw ValidationException::withMessages(['custom_fields' => 'At most 50 fields per request.']);
+        $capped && count($refs) > 50 && throw ValidationException::withMessages(['custom_fields' => 'At most 50 fields per request.']);
         $found = array_fill(0, count($refs), null);
         if (! $refs || $fields->isEmpty()) {
             return $found;
@@ -352,8 +353,7 @@ class CustomFieldService
             throw ValidationException::withMessages(['field' => "You have {$own} custom fields, the most a workspace can have. Archive one you no longer use, or enable a catalog field."]);
         }
         // CR2: archived own fields keep their row, so a create counts them too (a restore adds no row).
-        $total = $workspace->customFields()->where('catalog', false)->count();
-        if ($creating && $total >= (int) config('pm.custom_fields_total_cap')) {
+        if ($creating && ($total = $workspace->customFields()->where('catalog', false)->count()) >= (int) config('pm.custom_fields_total_cap')) {
             // shortcut: names at most 10 archived fields, when workspaces hit the cap often enough to need a picker.
             $archived = $workspace->customFields()->where('catalog', false)->whereNotNull('archived_at')->orderBy('name')->limit(10)->pluck('name');
             throw ValidationException::withMessages(['field' => "You have {$total} custom fields counting archived ones, the most a workspace can have."

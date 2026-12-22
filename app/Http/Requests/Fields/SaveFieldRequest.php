@@ -10,16 +10,14 @@ use Illuminate\Support\Facades\Gate;
 /** Settings → Fields (11-R2): the shape only; CustomFieldService checks names, options and limits. A create needs a name and a type. */
 class SaveFieldRequest extends FormRequest
 {
-    /** Before rules(): a create needs the create right, an edit the update right on that field (a missing one is the service's 404). */
+    /** Before rules(): a create needs the create right, an edit the update right on that field. */
     public function authorize(): bool
     {
         $workspace = app(CurrentWorkspace::class)->get();
-        if ($this->isMethod('post')) {
-            return Gate::authorize('create', [CustomField::class, $workspace])->allowed();
-        }
-        $field = $workspace->customFields()->whereKey((int) $this->route('field'))->first();
+        $field = $this->isMethod('post') ? null : $workspace->customFields()->whereKey((int) $this->route('field'))->first();
 
-        return ! $field || Gate::authorize('update', $field)->allowed();
+        // A missing id (or another workspace's) is the service's 404 for someone who may manage fields, a 403 for anyone else.
+        return ($field ? Gate::authorize('update', $field) : Gate::authorize('create', [CustomField::class, $workspace]))->allowed();
     }
 
     public function rules(): array

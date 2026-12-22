@@ -8,6 +8,7 @@ use App\Services\AgentRunService;
 use App\Services\Ai\RunTools;
 use App\Services\CustomFieldService;
 use App\Services\DashboardService;
+use App\Services\FieldValueService;
 use App\Services\IssueTypeService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Queue;
@@ -208,4 +209,47 @@ test('CR2: another workspace\'s archived fields are neither counted nor named in
     }
     // Their own count is separate: Eve still has room for one more (1 live + 1 archived = 2 would be the cap, so she is at it).
     expect(fn () => $fields->create($this->theirs, $this->eve, ['name' => 'Third', 'type' => 'number']))->toThrow(ValidationException::class);
+});
+
+test('a Viewer patching a field id that is not in this workspace (or missing) with a junk body gets 403/404, not a 422 describing the form', function () {
+    $this->actingAs($this->vic);
+    foreach ([$this->theirField->id, 999999] as $id) {
+        expect($this->patchJson(w("/settings/fields/{$id}"), ['name' => str_repeat('x', 99)])->status())->toBeIn([403, 404]);
+    }
+});
+
+test('links: an international host is accepted whatever its letters (uppercase, Cyrillic, CJK), not only ones parse_url leaves intact', function () {
+    apiAs($this->ann);
+    // parse_url() replaces bytes it takes for control characters (0x80-0x9F in this locale) with "_", so these hosts are mangled and refused.
+    foreach (['HTTPS://BÜCHER.example', 'https://пример.рф/', 'https://例え.jp/', 'https://ÉCOLE.fr/'] as $good) {
+        $key = $this->postJson('/api/v1/projects/WEB/issues', ['title' => 'x', 'type' => 'bug', 'custom_fields' => ['design_link' => $good]])->assertCreated()->json('data.key');
+        expect($this->getJson("/api/v1/issues/{$key}")->json('data.custom_fields.design_link'))->toBe($good);
+    }
+});
+
+test('a restore (Undo) is not held to the 50-ref cap that user input is', function () {
+    $issue = makeIssue($this->web, $this->ann, ['title' => 'x', 'type' => 'bug']);
+    $refs = array_fill_keys(array_map(fn ($i) => "f{$i}", range(1, 51)), null);
+    $messages = function (bool $restoring) use ($issue, $refs) {
+        try {
+            app(FieldValueService::class)->resolve($this->web, $this->bugType, $refs, $issue, restoring: $restoring);
+        } catch (ValidationException $e) {
+            return collect($e->errors())->flatten()->implode(' ');
+        }
+
+        return '';
+    };
+
+    expect($messages(false))->toBe('At most 50 fields per request.')->and($messages(true))->not->toContain('At most 50');
+});
+
+test('a proposed child whose type has a required field is refused now even with no custom_fields', function () {
+    app(IssueTypeService::class)->setFields($this->ws->issueTypes()->where('key', 'subtask')->sole(), $this->ann, [['field' => 'business_value', 'required' => true]]);
+    [$agent] = makeAgent($this->ann, AgentLevel::Write, name: 'Helper');
+    aiReady($this->ws);
+    $bug = makeIssue($this->web, $this->ann, ['title' => 'Login fails', 'type' => 'bug']);
+    $run = app(AgentRunService::class)->start($this->ann, $agent, $bug, null, 'Triage.');
+
+    expect(app(RunTools::class)->call($run, 'propose_child_issue', ['title' => 'x'])['error'])->toBe('Business value is required for Sub-task.')
+        ->and($run->changes()->count())->toBe(0);
 });
