@@ -26,7 +26,6 @@ use App\Models\Status;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Policies\ProjectPolicy;
-use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
@@ -73,7 +72,7 @@ class IssueService
             $row = Project::whereKey($project->id)->lockForUpdate()->firstOrFail();
             ProjectPolicy::ensureWritable($row);
             // Then the workspace row (shared), checked too, before any type or field row resolveInput share-locks.
-            $this->lockWritableWorkspace($row->workspace_id);
+            EnsureWorkspaceWritable::lockShared($row->workspace_id);
             // A clone copies what the original has, so an archived version is kept as it is on an Undo.
             [$attributes, $labelIds, $status, $versionIds, $values] = $this->resolveInput($project, $actor, $data, null, restoring: (bool) $clonedFrom, cloneOf: $clonedFrom?->key);
             $this->checkDates($attributes, null);
@@ -288,13 +287,6 @@ class IssueService
         return ($may = $this->mayShift($data, $actor, $action)) ? $this->links->withLinkLock($issue, fn () => $this->save($issue, $actor, $data, $action, $may)) : $this->save($issue, $actor, $data, $action, $may);
     }
 
-    /** Share-locks the workspace row and refuses, with the middleware's message, when it is suspended or archived (3-R16). */
-    private function lockWritableWorkspace(int $id): void
-    {
-        ($refusal = EnsureWorkspaceWritable::refusal(Workspace::whereKey($id)->sharedLock()->firstOrFail()))
-            && throw new AuthorizationException($refusal['message']);
-    }
-
     private function save(Issue $issue, User $actor, array $data, string $action, bool $may): Issue
     {
         $due = fn (Issue $current) => array_key_exists('due_date', $data) ? $data['due_date'] : $current->due_date?->format('Y-m-d');
@@ -317,7 +309,7 @@ class IssueService
             // or archive (workspace row) can't commit between the checks and this write, a run start (workspace row, then the issue)
             // and a settings write (workspace row, then type and field rows) can't close a cycle, and an agent's Done request
             // (its insert share-locks the workspace row) never asks for it after an issue row.
-            $this->lockWritableWorkspace(Project::whereKey($issue->project_id)->value('workspace_id'));
+            EnsureWorkspaceWritable::lockShared(Project::whereKey($issue->project_id)->value('workspace_id'));
             if ($reach || $related) {
                 Issue::withTrashed()->whereIn('id', [$issue->id, ...array_keys($reach), ...$related])->orderBy('id')->lockForUpdate()->get(['id']);
             }
@@ -328,7 +320,7 @@ class IssueService
             if ($issue->trashed()) {
                 // Deleted after the caller loaded it: the same 404 as asking for a deleted issue (its project was unset above).
                 $issue->load('project');
-                throw ValidationException::withMessages(['issue' => "Issue {$issue->key} was not found. Search the project's issues to find the right key."])->status(404);
+                throw self::issueNotFound($issue);
             }
             if (isset($data['version']) && (int) $data['version'] !== $issue->version) {
                 throw EditConflict::issue($issue, (int) $data['version'], $actor);
@@ -596,7 +588,7 @@ class IssueService
             // Every project row first, in id order, before any issue row: the order move and approve use, so no deadlock.
             $projects = Project::whereIn('id', $issues->pluck('project_id')->unique())->orderBy('id')->lockForUpdate()->get(['id', 'workspace_id']);
             // As save() does for one issue, before any issue row (each update() then re-takes it, already held).
-            $projects->pluck('workspace_id')->unique()->sort()->each(fn ($id) => $this->lockWritableWorkspace($id));
+            $projects->pluck('workspace_id')->unique()->sort()->each(fn ($id) => EnsureWorkspaceWritable::lockShared($id));
             // Then every issue row and every parent named, in id order, so all stale items are found before anything changes (1-R11, 9-R8).
             $versions = Issue::whereIn('id', $issues->pluck('id')->merge($parents)->unique()->sort()->values())->orderBy('id')->lockForUpdate()->pluck('version', 'id');
             // Deleted meanwhile: the same not-found error as if it had been gone before the call.
@@ -648,6 +640,10 @@ class IssueService
     public function delete(Issue $issue, User $actor): Activity
     {
         return DB::transaction(function () use ($issue, $actor) {
+            ProjectPolicy::lockWritable($issue->project_id);
+            // Then the issue row, held and read again: of two deletes, the second finds it deleted and gets the 404 a later
+            // request would, with no second stamp, activity or event (PR 112 review).
+            Issue::withTrashed()->whereKey($issue->id)->lockForUpdate()->first()?->trashed() === false || throw self::issueNotFound($issue);
             // One timestamp for the issue and its sub-tasks, so restore() can tell them from sub-tasks deleted earlier.
             // shortcut: second precision, so a sub-task deleted in the same second as its parent is restored with it.
             $at = now()->startOfSecond();
@@ -672,15 +668,25 @@ class IssueService
         }
 
         return DB::transaction(function () use ($issue, $actor) {
+            ProjectPolicy::lockWritable($issue->project_id);
+            // As delete(): a restore that finds it restored already is the 404 a later request would get. Its sub-tasks go by
+            // the deletion time read under the lock, not the caller's copy.
+            $row = Issue::withTrashed()->whereKey($issue->id)->lockForUpdate()->first();
+            $row?->trashed() || throw self::issueNotFound($issue);
             Issue::onlyTrashed()
                 ->where(fn ($q) => $q->whereKey($issue->id)->orWhere(fn ($q) => $q->where('parent_id', $issue->id)->subtaskLevel()))
-                ->where('deleted_at', $issue->deleted_at)
+                ->where('deleted_at', $row->deleted_at)
                 ->restore();
             $issue->setAttribute('deleted_at', null)->syncOriginal();
             $this->activity->log($issue, $actor, 'restored');
 
             return $issue;
         });
+    }
+
+    private static function issueNotFound(Issue $issue): ValidationException
+    {
+        return ValidationException::withMessages(['issue' => "Issue {$issue->key} was not found. Search the project's issues to find the right key."])->status(404);
     }
 
     /**
@@ -911,7 +917,14 @@ class IssueService
             $attributes['group_id'] = $data['group'] === null ? null : $this->resolveTeamId($project, $data['group'], $issue?->group);
         }
         if (array_key_exists('sprint', $data)) {
-            $attributes['sprint_id'] = $data['sprint'] === null ? null : $this->resolveOpenSprintId($project, (string) $data['sprint']);
+            if ($data['sprint'] === null) {
+                $attributes['sprint_id'] = null;
+            } elseif (Project::whereKey($project->id)->sharedLock()->value('sprints_enabled')) {
+                // A locking read, so a save that waited for the settings change sees it.
+                $attributes['sprint_id'] = $this->resolveOpenSprintId($project, (string) $data['sprint']);
+            } elseif ($refusal = SprintService::offRefusal($project, $issue?->sprint, (string) $data['sprint'])) {
+                throw ValidationException::withMessages(['sprint' => $refusal]);
+            }
         }
         if (array_key_exists('labels', $data)) {
             $labelIds = $this->resolveLabelIds($project, $data['labels'] ?? []);

@@ -213,7 +213,8 @@ class BoardService
     public function move(Issue $issue, User $actor, array $input, string $action = 'updated'): Issue
     {
         return DB::transaction(function () use ($issue, $actor, $input, $action) {
-            Project::whereKey($issue->project_id)->lockForUpdate()->first();
+            // A rank-only move writes through no IssueService call, so it checks the archive and suspension itself.
+            ProjectPolicy::lockWritable($issue->project_id, forUpdate: true);
 
             if (isset($input['status']) || isset($input['resolution']) || isset($input['duplicate_of'])) {
                 // confirm: 2-D4, the move goes ahead although the issue is blocked (IssueService::update asks).

@@ -2,6 +2,7 @@
 
 use App\Enums\Entitlement;
 use App\Enums\ProjectRole;
+use App\Exceptions\WorkspaceNotWritable;
 use App\Jobs\DeliverWebhook;
 use App\Models\AuditLog;
 use App\Models\Comment;
@@ -125,7 +126,8 @@ test('nothing is sent for an inactive webhook, on Free, in a suspended workspace
 
     app(Entitlements::class)->unset($this->ws, Entitlement::Webhooks);
     $this->ws->forceFill(['suspended_at' => now()])->save();
-    app(CommentService::class)->add($this->issue, $this->ann, 'x');
+    // Step 11 cleanup C2: the write itself is now refused under the workspace lock, so nothing is emitted either.
+    expect(fn () => app(CommentService::class)->add($this->issue, $this->ann, 'x'))->toThrow(WorkspaceNotWritable::class);
     expect(WebhookDelivery::count())->toBe(0);
 
     $this->ws->forceFill(['suspended_at' => null])->save();
@@ -291,4 +293,16 @@ test('a filter owner who left: inside the transaction the webhook is only skippe
     expect($tasks->fresh())->active->toBeFalse()->disabled_reason->toBe('filter_owner_left')
         ->and($audits())->toBe(1)
         ->and(InboxItem::where('event', 'webhook_disabled')->count())->toBe(1);
+});
+
+// Spec 7.14: changes are old → new (owner ruling 2026-12-21, over 7-R4). A deleted comment's body is still never sent.
+test('comment.edited sends the old and new body, without email addresses; comment.deleted sends neither', function () {
+    $comment = app(CommentService::class)->add($this->issue, $this->ann, 'Ask ann@example.com first');
+    app(CommentService::class)->update($comment, 'Ask bob@other.test instead', 1, $this->ann);
+    app(CommentService::class)->delete(Comment::find($comment->id), $this->ann);
+
+    $payload = fn (string $event) => WebhookDelivery::where('webhook_id', $this->all->id)->where('event', $event)->sole()->payload['changes'];
+
+    expect($payload('comment.edited')['body'])->toEqual(['from' => 'Ask Ann Admin first', 'to' => 'Ask [email] instead'])
+        ->and($payload('comment.deleted'))->toBe([]);
 });

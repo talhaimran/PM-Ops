@@ -4,9 +4,11 @@ namespace App\Services;
 
 use App\Enums\Reaction;
 use App\Events\ReactionChanged;
+use App\Http\Middleware\EnsureWorkspaceWritable;
 use App\Models\Comment;
 use App\Models\CommentReaction;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Spec 7.11 (3-R13): reactions on comments. A person and each of their agents react separately. Not in the activity log, no
@@ -18,17 +20,26 @@ class ReactionService
     {
         $agent = $actor->agent();
         // insertOrIgnore: a concurrent identical add loses to the unique key quietly; only the one that inserted announces it.
-        $inserted = CommentReaction::insertOrIgnore([
-            'comment_id' => $comment->id, 'emoji' => $emoji->value, 'reactor' => $agent ? "a{$agent->id}" : "u{$actor->id}",
-            'user_id' => $actor->id, 'agent_id' => $agent?->id, 'via' => ActivityLogger::via($actor), 'created_at' => now(),
-        ]);
+        $inserted = DB::transaction(function () use ($comment, $emoji, $actor, $agent) {
+            // The project row, then the workspace row (both shared): a suspension can't commit between the check and the write (3-R16).
+            EnsureWorkspaceWritable::lockProject($comment->issue->project_id);
+
+            return CommentReaction::insertOrIgnore([
+                'comment_id' => $comment->id, 'emoji' => $emoji->value, 'reactor' => $agent ? "a{$agent->id}" : "u{$actor->id}",
+                'user_id' => $actor->id, 'agent_id' => $agent?->id, 'via' => ActivityLogger::via($actor), 'created_at' => now(),
+            ]);
+        });
         $inserted && $this->changed($comment);
     }
 
     public function remove(Comment $comment, Reaction $emoji, User $actor): void
     {
         $agent = $actor->agent();
-        $removed = CommentReaction::where(['comment_id' => $comment->id, 'emoji' => $emoji->value, 'reactor' => $agent ? "a{$agent->id}" : "u{$actor->id}"])->delete();
+        $removed = DB::transaction(function () use ($comment, $emoji, $actor, $agent) {
+            EnsureWorkspaceWritable::lockProject($comment->issue->project_id);
+
+            return CommentReaction::where(['comment_id' => $comment->id, 'emoji' => $emoji->value, 'reactor' => $agent ? "a{$agent->id}" : "u{$actor->id}"])->delete();
+        });
         $removed && $this->changed($comment);
     }
 

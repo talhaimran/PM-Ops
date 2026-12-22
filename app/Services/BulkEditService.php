@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Enums\SprintState;
 use App\Events\ProjectChanged;
 use App\Exceptions\EditConflict;
+use App\Http\Middleware\EnsureWorkspaceWritable;
 use App\Models\CustomField;
 use App\Models\Issue;
 use App\Models\IssueTypeField;
@@ -103,7 +104,7 @@ class BulkEditService
         if (count($items) > self::limit()) {
             throw ValidationException::withMessages(['bulk' => self::tooMany()]);
         }
-        $found = $this->keyed($user, array_column($items, 'key'))->with(['project', 'status', 'labels', 'fixVersions', 'affectsVersions'])->get()->keyBy(fn (Issue $i) => $i->key);
+        $found = $this->keyed($user, array_column($items, 'key'))->with(['project', 'status', 'labels', 'fixVersions', 'affectsVersions', 'sprint'])->get()->keyBy(fn (Issue $i) => $i->key);
         $field = isset($changes['custom_fields']) ? $this->bulkField($changes['custom_fields']) : null;
         $fieldRows = new \ArrayObject;
         $check = $this->checker($user, $changes, $field, $fieldRows);
@@ -193,7 +194,14 @@ class BulkEditService
                     if ($user->cannot('delete', $issue)) {
                         return "You can't restore {$issue->key}.";
                     }
-                    $this->issues->restore($issue, $user);
+                    try {
+                        $this->issues->restore($issue, $user);
+                    } catch (ValidationException $e) {
+                        // Restored by someone else at the same moment: done, as when it was back already above.
+                        if ($e->status !== 404 || ! $this->issues->peek($user, $key)) {
+                            throw $e;
+                        }
+                    }
                 }, $stale);
                 $reason ? $skipped[] = ['key' => $key, 'reason' => $reason] : $applied[] = $key;
             }
@@ -293,6 +301,8 @@ class BulkEditService
     private function delete(User $user, Issue $issue, int $version, array &$undo): ?string
     {
         return DB::transaction(function () use ($user, $issue, $version, &$undo) {
+            // IssueService::delete's project and workspace rows before the issue row (CLAUDE.md lock order).
+            EnsureWorkspaceWritable::lockProject($issue->project_id);
             $current = Issue::whereKey($issue->id)->lockForUpdate()->value('version');
             if ($current === null || (int) $current !== $version) {
                 return "{$issue->key} changed since you selected it.";
@@ -359,6 +369,10 @@ class BulkEditService
             $project = $issue->project;
             $projects[$project->id] ??= [$user->can($ability, $issue), ...$this->projectRule($project, $changes)];
             [$allowed, $reason, $status] = $projects[$project->id];
+            // CR4: per issue, as the one already in that sprint is left unchanged.
+            if (isset($changes['sprint']) && ! $project->sprints_enabled) {
+                $reason = SprintService::offRefusal($project, $issue->sprint, $changes['sprint']) ?? $reason;
+            }
 
             return match (true) {
                 ! $project->isWritable() => [ProjectPolicy::archived($project), null],

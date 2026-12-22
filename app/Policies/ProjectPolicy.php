@@ -2,6 +2,7 @@
 
 namespace App\Policies;
 
+use App\Http\Middleware\EnsureWorkspaceWritable;
 use App\Models\Project;
 use App\Models\User;
 use App\Models\Workspace;
@@ -26,6 +27,16 @@ class ProjectPolicy
     public static function ensureWritable(Project $project): void
     {
         $project->isWritable() || Response::deny(self::archived($project))->authorize();
+    }
+
+    /**
+     * Inside a write's transaction: the project row (shared, or FOR UPDATE), then the workspace row (shared), and both checked
+     * under the locks, so an archive or a suspension committed since the request's checks is seen and one that starts now
+     * waits (5-R2, 3-R16). Returns the locked project row.
+     */
+    public static function lockWritable(int $projectId, bool $forUpdate = false): Project
+    {
+        return tap(EnsureWorkspaceWritable::lockProject($projectId, $forUpdate), self::ensureWritable(...));
     }
 
     public function view(User $user, Project $project): Response

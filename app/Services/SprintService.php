@@ -163,6 +163,10 @@ class SprintService
         if (strcasecmp(trim($moveTo), 'backlog') === 0) {
             return null;
         }
+        // CR4 (owner ruling, PR C fix round 1): with sprints off, unfinished issues never move into another sprint.
+        if (! $sprint->project->sprints_enabled) {
+            throw ValidationException::withMessages(['move_open_issues_to' => "{$sprint->project->key} has sprints turned off, so unfinished issues go to the backlog. Valid targets: backlog."]);
+        }
 
         $planned = $sprint->project->sprints()->where('state', SprintState::Planned)->orderBy('id')->get();
         $target = $planned->first(fn ($s) => (string) $s->id === trim($moveTo) || strcasecmp($s->name, trim($moveTo)) === 0);
@@ -198,6 +202,16 @@ class SprintService
         if ($start && $end && Carbon::parse($end)->lt(Carbon::parse($start))) {
             throw ValidationException::withMessages(['end_date' => 'The end date must be on or after the start date.']);
         }
+    }
+
+    /**
+     * CR4 (step 11 cleanup): with sprints off an issue keeps the sprint it has or loses it, on every channel. Why $ref (a name
+     * or id, as sent) is refused, or null when it names $current, the issue's own sprint.
+     */
+    public static function offRefusal(Project $project, ?Sprint $current, string $ref): ?string
+    {
+        return $current && ((string) $current->id === trim($ref) || strcasecmp($current->name, trim($ref)) === 0)
+            ? null : "{$project->key} has sprints turned off. Turn them on in project settings, or leave sprint out.";
     }
 
     /** 10-R8: with sprints off, no sprint is created or started (planned ones stay as they are). */

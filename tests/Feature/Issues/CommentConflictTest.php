@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Comment;
+use App\Models\Issue;
 use App\Models\User;
 use App\Services\CommentService;
 use App\Services\IssueService;
@@ -94,4 +95,23 @@ test('an edit that loaded the comment before someone deleted its issue is a 404 
     expect(fn () => app(CommentService::class)->update($loaded, 'Late', 1))
         ->toThrow(ValidationException::class, "Comment {$comment->id} was not found. Get the issue to see its comment ids.");
     expect(Comment::withTrashed()->sole())->body->toBe('First')->version->toBe(1);
+});
+
+test('PR C fix round 1: editing, deleting or restoring a comment whose issue was purged since it was loaded is the usual 404', function () {
+    $comments = app(CommentService::class);
+    $live = $comments->add($this->issue, $this->admin, 'Live');
+    $gone = $comments->add($this->issue, $this->admin, 'Gone');
+    $comments->delete($gone, $this->admin);
+    // The purge (comments cascade with their issue) lands after the caller loaded the comments.
+    Issue::withTrashed()->whereKey($this->issue->id)->forceDelete();
+
+    foreach ([fn () => $comments->update($live, 'Edited', 1, $this->admin), fn () => $comments->delete($live, $this->admin), fn () => $comments->restore($gone)] as $call) {
+        try {
+            $call();
+            $this->fail('Expected a 404.');
+        } catch (ValidationException $e) {
+            expect($e->status)->toBe(404)->and($e->errors())->toHaveKey('comment');
+        }
+    }
+    expect(Comment::withTrashed()->count())->toBe(0);
 });

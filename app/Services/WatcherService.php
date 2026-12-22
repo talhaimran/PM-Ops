@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\WorkspaceRole;
+use App\Http\Middleware\EnsureWorkspaceWritable;
 use App\Models\Issue;
 use App\Models\IssueWatcher;
 use App\Models\User;
@@ -22,16 +23,27 @@ class WatcherService
     /** $actor is who asked (kept for the notifications in step 3's next slices); a manual watch upgrades an existing auto row. */
     public function watch(Issue $issue, User $user, User $actor, string $source = 'manual'): void
     {
-        IssueWatcher::insertOrIgnore(['issue_id' => $issue->id, 'user_id' => $user->id, 'source' => $source, 'created_at' => now(), 'updated_at' => now()]);
-        if ($source === 'manual') {
+        if ($source !== 'manual') {
+            // autoWatch: inside its caller's write, which already holds its project and workspace rows.
+            IssueWatcher::insertOrIgnore(['issue_id' => $issue->id, 'user_id' => $user->id, 'source' => $source, 'created_at' => now(), 'updated_at' => now()]);
+
+            return;
+        }
+        DB::transaction(function () use ($issue, $user) {
+            // The project row, then the workspace row (both shared): a suspension can't commit between the check and the write (3-R16).
+            EnsureWorkspaceWritable::lockProject($issue->project_id);
+            IssueWatcher::insertOrIgnore(['issue_id' => $issue->id, 'user_id' => $user->id, 'source' => 'manual', 'created_at' => now(), 'updated_at' => now()]);
             // An explicit watch outranks an earlier auto one; autoWatch never lowers it (insertOrIgnore keeps the row).
             IssueWatcher::where('issue_id', $issue->id)->where('user_id', $user->id)->where('source', 'auto')->update(['source' => 'manual']);
-        }
+        });
     }
 
     public function unwatch(Issue $issue, User $user, User $actor): void
     {
-        IssueWatcher::where('issue_id', $issue->id)->where('user_id', $user->id)->delete();
+        DB::transaction(function () use ($issue, $user) {
+            EnsureWorkspaceWritable::lockProject($issue->project_id);
+            IssueWatcher::where('issue_id', $issue->id)->where('user_id', $user->id)->delete();
+        });
     }
 
     /**

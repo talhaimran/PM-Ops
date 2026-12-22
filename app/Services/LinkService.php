@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\LinkType;
 use App\Enums\StatusCategory;
+use App\Http\Middleware\EnsureWorkspaceWritable;
 use App\Models\Issue;
 use App\Models\IssueLink;
 use App\Models\Status;
@@ -82,6 +83,10 @@ class LinkService
     {
         try {
             return DB::transaction(function () use ($source, $type, $target, $actor) {
+                // The workspace row (shared) before the issue rows the insert locks, so a suspension can't commit in between (3-R16).
+                // No project rows: a clone copies links while holding its own issue rows and the workspace row, and a project row
+                // taken there would wait behind a status merge (project, then workspace) that waits for this one.
+                EnsureWorkspaceWritable::lockShared($source->loadMissing('project')->project->workspace_id);
                 if ($type->forbidsLoops()) {
                     $this->refuseLoop($source, $type, $target, $actor);
                 }
@@ -120,7 +125,10 @@ class LinkService
         $remove = function () use ($source, $type, $target, $actor) {
             $link = $this->find($source, $type, $target)
                 ?? throw ValidationException::withMessages(['type' => "No link \"{$source->key} {$type->value} {$target->key}\" to remove."]);
-            DB::transaction(fn () => $this->remove($link, $actor));
+            DB::transaction(function () use ($link, $source, $actor) {
+                EnsureWorkspaceWritable::lockShared($source->loadMissing('project')->project->workspace_id);
+                $this->remove($link, $actor);
+            });
 
             return $link;
         };

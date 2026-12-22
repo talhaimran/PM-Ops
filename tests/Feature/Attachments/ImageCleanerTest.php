@@ -108,17 +108,27 @@ test('an MP4 (ftyp isom/mp42) is not mistaken for a photo', function () {
     expect(app(ImageCleaner::class)->clean(($this->tmp)("\0\0\0\x18ftypmp42\0\0\0\0mp42isom".str_repeat("\0", 32)), 'video/mp4'))->toBe(['mime' => 'video/mp4', 'thumb' => null]);
 });
 
+/** A limit under 512M the cleaner must raise, but above what this process already holds (a full suite run is past 256M). */
+function lowLimit(): string
+{
+    $mb = max(256, intdiv(memory_get_usage(true), 1048576) + 64);
+    $mb < 512 || test()->markTestSkipped("The process already holds {$mb} MB; no limit under 512M is left to test.");
+
+    return "{$mb}M";
+}
+
 test('memory_limit is raised only around the decode and is back afterwards, also when the image is large', function () {
+    // Built before the limit is lowered: the fixture's own 48 MB, on top of what a full suite run already holds, goes over it.
+    $path = ($this->tmp)(imageBytes('jpeg', 4000, 3000));
     $before = ini_get('memory_limit');
-    ini_set('memory_limit', '256M');
+    ini_set('memory_limit', $low = lowLimit());
     try {
-        $path = ($this->tmp)(imageBytes('jpeg', 4000, 3000));
         $result = app(ImageCleaner::class)->clean($path, 'image/jpeg');
 
-        expect(ini_get('memory_limit'))->toBe('256M')->and($result['thumb'])->toBeFile();
+        expect(ini_get('memory_limit'))->toBe($low)->and($result['thumb'])->toBeFile();
         // A refusal after the raise restores it too.
         expect(fn () => app(ImageCleaner::class)->clean(($this->tmp)('not a jpeg but '.str_repeat('x', 100)), 'image/jpeg'))->toThrow(ValidationException::class);
-        expect(ini_get('memory_limit'))->toBe('256M');
+        expect(ini_get('memory_limit'))->toBe($low);
     } finally {
         ini_set('memory_limit', $before);
     }
@@ -171,11 +181,11 @@ test('a GIF is stripped with memory_limit already raised, and the limit is back 
         }
     };
     $before = ini_get('memory_limit');
-    ini_set('memory_limit', '256M');
+    ini_set('memory_limit', $low = lowLimit());
     try {
         $cleaner->clean(($this->tmp)(imageBytes('gif')), 'image/gif');
 
-        expect($cleaner->seen)->toBe('512M')->and(ini_get('memory_limit'))->toBe('256M');
+        expect($cleaner->seen)->toBe('512M')->and(ini_get('memory_limit'))->toBe($low);
     } finally {
         ini_set('memory_limit', $before);
     }

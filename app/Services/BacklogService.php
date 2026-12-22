@@ -7,6 +7,7 @@ use App\Events\ProjectChanged;
 use App\Models\Issue;
 use App\Models\Project;
 use App\Models\User;
+use App\Policies\ProjectPolicy;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -59,7 +60,8 @@ class BacklogService
     public function rank(Issue $issue, User $actor, array $input, string $action = 'updated'): Issue
     {
         return DB::transaction(function () use ($issue, $actor, $input, $action) {
-            Project::whereKey($issue->project_id)->lockForUpdate()->first();
+            // A rank-only move writes through no IssueService call, so it checks the archive and suspension itself.
+            ProjectPolicy::lockWritable($issue->project_id, forUpdate: true);
 
             if (array_key_exists('sprint', $input)) {
                 $target = $input['sprint'] === null || strcasecmp($input['sprint'], 'backlog') === 0 ? null : $input['sprint'];
