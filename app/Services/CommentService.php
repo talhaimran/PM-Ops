@@ -72,6 +72,9 @@ class CommentService
         $project = $this->projectOf($comment);
         DB::transaction(function () use ($comment, $actor, $project) {
             EnsureWorkspaceWritable::lockProject($project);
+            // Then the comment row, held and read again: of two deletes of one comment, the second finds it deleted and gets
+            // the 404 a later request would, with no second write or event (PR 112 review).
+            Comment::withTrashed()->whereKey($comment->id)->lockForUpdate()->first()?->trashed() === false || throw self::notFound($comment);
             $comment->delete();
             ProjectChanged::about($comment->issue_id, 'comment_deleted');
             $issue = Issue::withTrashed()->with('project')->find($comment->issue_id);
@@ -85,6 +88,8 @@ class CommentService
         $project = $this->projectOf($comment);
         DB::transaction(function () use ($comment, $project) {
             EnsureWorkspaceWritable::lockProject($project);
+            // As delete(): a restore that finds it restored already is the 404 a later request would get.
+            Comment::withTrashed()->whereKey($comment->id)->lockForUpdate()->first()?->trashed() || throw self::notFound($comment);
             $comment->restore();
             ProjectChanged::about($comment->issue_id, 'comment_restored');
         });
@@ -98,8 +103,12 @@ class CommentService
      */
     private function projectOf(Comment $comment): int
     {
-        return Issue::withTrashed()->whereKey($comment->issue_id)->value('project_id')
-            ?? throw ValidationException::withMessages(['comment' => "Comment {$comment->id} was not found. Get the issue to see its comment ids."])->status(404);
+        return Issue::withTrashed()->whereKey($comment->issue_id)->value('project_id') ?? throw self::notFound($comment);
+    }
+
+    private static function notFound(Comment $comment): ValidationException
+    {
+        return ValidationException::withMessages(['comment' => "Comment {$comment->id} was not found. Get the issue to see its comment ids."])->status(404);
     }
 
     /** Find a comment by id; comments in projects the user isn't in are reported as missing. */

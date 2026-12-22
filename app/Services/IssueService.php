@@ -320,7 +320,7 @@ class IssueService
             if ($issue->trashed()) {
                 // Deleted after the caller loaded it: the same 404 as asking for a deleted issue (its project was unset above).
                 $issue->load('project');
-                throw ValidationException::withMessages(['issue' => "Issue {$issue->key} was not found. Search the project's issues to find the right key."])->status(404);
+                throw self::issueNotFound($issue);
             }
             if (isset($data['version']) && (int) $data['version'] !== $issue->version) {
                 throw EditConflict::issue($issue, (int) $data['version'], $actor);
@@ -641,6 +641,9 @@ class IssueService
     {
         return DB::transaction(function () use ($issue, $actor) {
             ProjectPolicy::lockWritable($issue->project_id);
+            // Then the issue row, held and read again: of two deletes, the second finds it deleted and gets the 404 a later
+            // request would, with no second stamp, activity or event (PR 112 review).
+            Issue::withTrashed()->whereKey($issue->id)->lockForUpdate()->first()?->trashed() === false || throw self::issueNotFound($issue);
             // One timestamp for the issue and its sub-tasks, so restore() can tell them from sub-tasks deleted earlier.
             // shortcut: second precision, so a sub-task deleted in the same second as its parent is restored with it.
             $at = now()->startOfSecond();
@@ -666,15 +669,24 @@ class IssueService
 
         return DB::transaction(function () use ($issue, $actor) {
             ProjectPolicy::lockWritable($issue->project_id);
+            // As delete(): a restore that finds it restored already is the 404 a later request would get. Its sub-tasks go by
+            // the deletion time read under the lock, not the caller's copy.
+            $row = Issue::withTrashed()->whereKey($issue->id)->lockForUpdate()->first();
+            $row?->trashed() || throw self::issueNotFound($issue);
             Issue::onlyTrashed()
                 ->where(fn ($q) => $q->whereKey($issue->id)->orWhere(fn ($q) => $q->where('parent_id', $issue->id)->subtaskLevel()))
-                ->where('deleted_at', $issue->deleted_at)
+                ->where('deleted_at', $row->deleted_at)
                 ->restore();
             $issue->setAttribute('deleted_at', null)->syncOriginal();
             $this->activity->log($issue, $actor, 'restored');
 
             return $issue;
         });
+    }
+
+    private static function issueNotFound(Issue $issue): ValidationException
+    {
+        return ValidationException::withMessages(['issue' => "Issue {$issue->key} was not found. Search the project's issues to find the right key."])->status(404);
     }
 
     /**

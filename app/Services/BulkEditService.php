@@ -194,7 +194,14 @@ class BulkEditService
                     if ($user->cannot('delete', $issue)) {
                         return "You can't restore {$issue->key}.";
                     }
-                    $this->issues->restore($issue, $user);
+                    try {
+                        $this->issues->restore($issue, $user);
+                    } catch (ValidationException $e) {
+                        // Restored by someone else at the same moment: done, as when it was back already above.
+                        if ($e->status !== 404 || ! $this->issues->peek($user, $key)) {
+                            throw $e;
+                        }
+                    }
                 }, $stale);
                 $reason ? $skipped[] = ['key' => $key, 'reason' => $reason] : $applied[] = $key;
             }

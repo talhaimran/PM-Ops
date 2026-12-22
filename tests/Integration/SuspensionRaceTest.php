@@ -3,6 +3,7 @@
 use App\Enums\LinkType;
 use App\Enums\Reaction;
 use App\Http\Middleware\EnsureWorkspaceWritable;
+use App\Models\Activity;
 use App\Models\Attachment;
 use App\Models\Comment;
 use App\Models\CommentReaction;
@@ -10,6 +11,7 @@ use App\Models\Issue;
 use App\Models\IssueLink;
 use App\Models\IssueWatcher;
 use App\Models\User;
+use App\Models\WebhookDelivery;
 use App\Services\CommentService;
 use App\Services\IssueService;
 use App\Services\LinkService;
@@ -35,8 +37,8 @@ function suspensionLocker()
     return DB::connection('locker');
 }
 
-/** A real process running $php as $user (the workspace's Owner). Prints saved, refused: <message> or db: <error>. */
-function raceWrite(int $workspace, int $user, string $php): InvokedProcess
+/** A real process running $php as $user (the workspace's Owner). Prints saved, refused: <message> or db: <error>. $queue 'database' only queues jobs (no webhook call). */
+function raceWrite(int $workspace, int $user, string $php, string $queue = 'sync'): InvokedProcess
 {
     $code = <<<PHP
         \$ws = App\\Models\\Workspace::findOrFail((int) getenv('PM_WS'));
@@ -57,7 +59,7 @@ function raceWrite(int $workspace, int $user, string $php): InvokedProcess
 
     return Process::path(base_path())->env([
         'APP_ENV' => 'testing', 'DB_CONNECTION' => 'mysql', 'DB_DATABASE' => config('database.connections.mysql.database'),
-        'CACHE_STORE' => 'array', 'SESSION_DRIVER' => 'array', 'BROADCAST_CONNECTION' => 'null', 'QUEUE_CONNECTION' => 'sync', 'MAIL_MAILER' => 'array',
+        'CACHE_STORE' => 'array', 'SESSION_DRIVER' => 'array', 'BROADCAST_CONNECTION' => 'null', 'QUEUE_CONNECTION' => $queue, 'MAIL_MAILER' => 'array',
         'PM_WS' => (string) $workspace, 'PM_USER' => (string) $user,
     ])->timeout(120)->start([PHP_BINARY, 'artisan', 'tinker', '--execute='.$code]);
 }
@@ -221,4 +223,63 @@ test('PR C fix round 1: two edits of one comment from the same version: one save
     expect($saved)->not->toBeFalse()
         ->and($out[1 - $saved])->toStartWith('refused: ')
         ->and(Comment::find($this->comment->id)->only(['body', 'version']))->toBe(['body' => $saved === 0 ? 'From A' : 'From B', 'version' => 2]);
+});
+
+/**
+ * PR 112 review: two requests that both loaded the same row race to delete (or restore) it. Both wait on the row; the first
+ * makes the change and the second finds it done: no second write, event or activity, and the same 404 as a second request
+ * sent after the first.
+ */
+function twoAtOnce($t, string $table, int $id, string $php): array
+{
+    $locker = suspensionLocker();
+    $locker->beginTransaction();
+    $locker->table($table)->where('id', $id)->lockForUpdate()->first();
+    $a = raceWrite($t->ws->id, $t->ann->id, $php, 'database');
+    expect(raceWaiters($a, 1, ["%`{$table}`%"]))->toBe(1);
+    $b = raceWrite($t->ws->id, $t->ann->id, $php, 'database');
+    expect(raceWaiters($b, 2, ["%`{$table}`%"]))->toBe(2);
+    $locker->commit();
+    $out = [raceOutput($a), raceOutput($b)];
+    sort($out);
+
+    return $out;
+}
+
+test('PR 112 review: a comment deleted twice at once is deleted once, with one comment.deleted event', function () {
+    makeWebhook($this->web, $this->ann);
+    WebhookDelivery::query()->delete();
+
+    expect(twoAtOnce($this, 'comments', $this->comment->id, "app(App\\Services\\CommentService::class)->delete(App\\Models\\Comment::findOrFail({$this->comment->id}), \$user)"))
+        ->toBe(["refused: Comment {$this->comment->id} was not found. Get the issue to see its comment ids.", 'saved'])
+        ->and(WebhookDelivery::where('event', 'comment.deleted')->count())->toBe(1)
+        ->and(Comment::onlyTrashed()->whereKey($this->comment->id)->exists())->toBeTrue();
+});
+
+test('PR 112 review: a comment restored twice at once is restored once', function () {
+    app(CommentService::class)->delete($this->comment, $this->ann);
+
+    expect(twoAtOnce($this, 'comments', $this->comment->id, "app(App\\Services\\CommentService::class)->restore(App\\Models\\Comment::onlyTrashed()->findOrFail({$this->comment->id}))"))
+        ->toBe(["refused: Comment {$this->comment->id} was not found. Get the issue to see its comment ids.", 'saved'])
+        ->and(Comment::find($this->comment->id))->not->toBeNull();
+});
+
+test('PR 112 review: an issue deleted twice at once is deleted once, with one activity and one issue.deleted event', function () {
+    makeWebhook($this->web, $this->ann);
+    WebhookDelivery::query()->delete();
+
+    expect(twoAtOnce($this, 'issues', $this->bug->id, "app(App\\Services\\IssueService::class)->delete(App\\Models\\Issue::with('project')->findOrFail({$this->bug->id}), \$user)"))
+        ->toBe(["refused: Issue {$this->bug->key} was not found. Search the project's issues to find the right key.", 'saved'])
+        ->and(Activity::where('issue_id', $this->bug->id)->where('action', 'deleted')->count())->toBe(1)
+        ->and(WebhookDelivery::where('event', 'issue.deleted')->count())->toBe(1)
+        ->and(Issue::onlyTrashed()->whereKey($this->bug->id)->value('deleted_at'))->toEqual(Activity::where('issue_id', $this->bug->id)->where('action', 'deleted')->sole()->created_at->startOfSecond());
+});
+
+test('PR 112 review: an issue restored twice at once is restored once, with one activity', function () {
+    app(IssueService::class)->delete($this->bug, $this->ann);
+
+    expect(twoAtOnce($this, 'issues', $this->bug->id, "app(App\\Services\\IssueService::class)->restore(App\\Models\\Issue::onlyTrashed()->with(['project', 'issueType'])->findOrFail({$this->bug->id}), \$user)"))
+        ->toBe(["refused: Issue {$this->bug->key} was not found. Search the project's issues to find the right key.", 'saved'])
+        ->and(Activity::where('issue_id', $this->bug->id)->where('action', 'restored')->count())->toBe(1)
+        ->and(Issue::find($this->bug->id))->not->toBeNull();
 });
