@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Enums\SprintState;
 use App\Events\ProjectChanged;
-use App\Http\Middleware\EnsureWorkspaceWritable;
 use App\Models\Issue;
 use App\Models\Project;
 use App\Models\User;
@@ -61,11 +60,8 @@ class BacklogService
     public function rank(Issue $issue, User $actor, array $input, string $action = 'updated'): Issue
     {
         return DB::transaction(function () use ($issue, $actor, $input, $action) {
-            // Checked under the project row, then the workspace row (shared): an archive or a suspension committed since the
-            // request's checks is seen, and one that starts now waits; a rank-only move writes through no IssueService call.
-            $project = Project::whereKey($issue->project_id)->lockForUpdate()->firstOrFail();
-            ProjectPolicy::ensureWritable($project);
-            EnsureWorkspaceWritable::lockShared($project->workspace_id);
+            // A rank-only move writes through no IssueService call, so it checks the archive and suspension itself.
+            ProjectPolicy::lockWritable($issue->project_id, forUpdate: true);
 
             if (array_key_exists('sprint', $input)) {
                 $target = $input['sprint'] === null || strcasecmp($input['sprint'], 'backlog') === 0 ? null : $input['sprint'];

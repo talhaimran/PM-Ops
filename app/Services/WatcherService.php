@@ -31,7 +31,7 @@ class WatcherService
         }
         DB::transaction(function () use ($issue, $user) {
             // The project row, then the workspace row (both shared): a suspension can't commit between the check and the write (3-R16).
-            EnsureWorkspaceWritable::lockProjects($issue->project_id);
+            EnsureWorkspaceWritable::lockProject($issue->project_id);
             IssueWatcher::insertOrIgnore(['issue_id' => $issue->id, 'user_id' => $user->id, 'source' => 'manual', 'created_at' => now(), 'updated_at' => now()]);
             // An explicit watch outranks an earlier auto one; autoWatch never lowers it (insertOrIgnore keeps the row).
             IssueWatcher::where('issue_id', $issue->id)->where('user_id', $user->id)->where('source', 'auto')->update(['source' => 'manual']);
@@ -41,7 +41,7 @@ class WatcherService
     public function unwatch(Issue $issue, User $user, User $actor): void
     {
         DB::transaction(function () use ($issue, $user) {
-            EnsureWorkspaceWritable::lockProjects($issue->project_id);
+            EnsureWorkspaceWritable::lockProject($issue->project_id);
             IssueWatcher::where('issue_id', $issue->id)->where('user_id', $user->id)->delete();
         });
     }

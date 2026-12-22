@@ -6,7 +6,6 @@ use App\Enums\IssuePriority;
 use App\Enums\SprintState;
 use App\Enums\StatusCategory;
 use App\Events\ProjectChanged;
-use App\Http\Middleware\EnsureWorkspaceWritable;
 use App\Models\BoardPreference;
 use App\Models\Column;
 use App\Models\ColumnWipLimit;
@@ -214,11 +213,8 @@ class BoardService
     public function move(Issue $issue, User $actor, array $input, string $action = 'updated'): Issue
     {
         return DB::transaction(function () use ($issue, $actor, $input, $action) {
-            // Checked under the project row, then the workspace row (shared): an archive or a suspension committed since the
-            // request's checks is seen, and one that starts now waits; a rank-only move writes through no IssueService call.
-            $project = Project::whereKey($issue->project_id)->lockForUpdate()->firstOrFail();
-            ProjectPolicy::ensureWritable($project);
-            EnsureWorkspaceWritable::lockShared($project->workspace_id);
+            // A rank-only move writes through no IssueService call, so it checks the archive and suspension itself.
+            ProjectPolicy::lockWritable($issue->project_id, forUpdate: true);
 
             if (isset($input['status']) || isset($input['resolution']) || isset($input['duplicate_of'])) {
                 // confirm: 2-D4, the move goes ahead although the issue is blocked (IssueService::update asks).

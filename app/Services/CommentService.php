@@ -19,7 +19,7 @@ class CommentService
     {
         return DB::transaction(function () use ($issue, $author, $body) {
             // The project row, then the workspace row (both shared): a suspension can't commit between the check and the write (3-R16).
-            EnsureWorkspaceWritable::lockProjects($issue->project_id);
+            EnsureWorkspaceWritable::lockProject($issue->project_id);
             $comment = $issue->comments()->create(['user_id' => $author->id, 'body' => $body, 'agent_id' => ActivityLogger::attribution($author)['agent_id']]);
             $this->activity->log($issue, $author, 'commented', ['comment_id' => $comment->id]);
             $this->watchers->autoWatch($issue, $author);
@@ -32,8 +32,12 @@ class CommentService
     /** Spec 7.11 ($actor: who edits, default the author; they get the mention warnings): $version must be the comment's current version, or nothing is saved (EditConflict). A change bumps it. */
     public function update(Comment $comment, string $body, int $version, ?User $actor = null): Comment
     {
-        return DB::transaction(function () use ($comment, $body, $version, $actor) {
-            EnsureWorkspaceWritable::lockProjects(Issue::withTrashed()->whereKey($comment->issue_id)->value('project_id'));
+        $project = $this->projectOf($comment);
+
+        return DB::transaction(function () use ($comment, $body, $version, $actor, $project) {
+            // The project row, then the workspace row (both shared), first: the transaction's first read is a locking one, so the
+            // plain reads after the row locks below see the latest commit (3-R16, and no edit is lost to an older snapshot).
+            EnsureWorkspaceWritable::lockProject($project);
             // The issue row, then the comment row, held: the check and the write can't interleave with another save or a delete.
             $issueGone = Issue::withTrashed()->whereKey($comment->issue_id)->lockForUpdate()->first()?->trashed() ?? true;
             Comment::withTrashed()->whereKey($comment->id)->lockForUpdate()->first();
@@ -65,8 +69,9 @@ class CommentService
     public function delete(Comment $comment, ?User $actor = null): void
     {
         // One transaction, so the webhook outbox row commits with the delete (7-R5).
-        DB::transaction(function () use ($comment, $actor) {
-            EnsureWorkspaceWritable::lockProjects(Issue::withTrashed()->whereKey($comment->issue_id)->value('project_id'));
+        $project = $this->projectOf($comment);
+        DB::transaction(function () use ($comment, $actor, $project) {
+            EnsureWorkspaceWritable::lockProject($project);
             $comment->delete();
             ProjectChanged::about($comment->issue_id, 'comment_deleted');
             $issue = Issue::withTrashed()->with('project')->find($comment->issue_id);
@@ -77,13 +82,24 @@ class CommentService
 
     public function restore(Comment $comment): Comment
     {
-        DB::transaction(function () use ($comment) {
-            EnsureWorkspaceWritable::lockProjects(Issue::withTrashed()->whereKey($comment->issue_id)->value('project_id'));
+        $project = $this->projectOf($comment);
+        DB::transaction(function () use ($comment, $project) {
+            EnsureWorkspaceWritable::lockProject($project);
             $comment->restore();
             ProjectChanged::about($comment->issue_id, 'comment_restored');
         });
 
         return $comment;
+    }
+
+    /**
+     * The comment's project id, read before the write's transaction (an issue never changes project). Its issue purged since
+     * the caller loaded it: the same 404 as asking for a deleted comment.
+     */
+    private function projectOf(Comment $comment): int
+    {
+        return Issue::withTrashed()->whereKey($comment->issue_id)->value('project_id')
+            ?? throw ValidationException::withMessages(['comment' => "Comment {$comment->id} was not found. Get the issue to see its comment ids."])->status(404);
     }
 
     /** Find a comment by id; comments in projects the user isn't in are reported as missing. */

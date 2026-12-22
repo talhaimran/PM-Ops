@@ -640,9 +640,7 @@ class IssueService
     public function delete(Issue $issue, User $actor): Activity
     {
         return DB::transaction(function () use ($issue, $actor) {
-            // The project row, then the workspace row (both shared), checked under them: an archive or a suspension committed
-            // since the request's checks is seen, and one that starts now waits for this delete (5-R2, 3-R16).
-            ProjectPolicy::ensureWritable(EnsureWorkspaceWritable::lockProjects($issue->project_id)->sole());
+            ProjectPolicy::lockWritable($issue->project_id);
             // One timestamp for the issue and its sub-tasks, so restore() can tell them from sub-tasks deleted earlier.
             // shortcut: second precision, so a sub-task deleted in the same second as its parent is restored with it.
             $at = now()->startOfSecond();
@@ -667,8 +665,7 @@ class IssueService
         }
 
         return DB::transaction(function () use ($issue, $actor) {
-            // As delete() does.
-            ProjectPolicy::ensureWritable(EnsureWorkspaceWritable::lockProjects($issue->project_id)->sole());
+            ProjectPolicy::lockWritable($issue->project_id);
             Issue::onlyTrashed()
                 ->where(fn ($q) => $q->whereKey($issue->id)->orWhere(fn ($q) => $q->where('parent_id', $issue->id)->subtaskLevel()))
                 ->where('deleted_at', $issue->deleted_at)

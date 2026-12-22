@@ -291,10 +291,7 @@ class AttachmentService
     {
         $issue = $attachment->issue;
         DB::transaction(function () use ($attachment, $actor, $delete, $issue) {
-            $project = Project::whereKey($issue->project_id)->lockForUpdate()->firstOrFail();
-            ProjectPolicy::ensureWritable($project);
-            // Then the workspace row (shared), so a suspension can't commit between this check and the write (3-R16).
-            EnsureWorkspaceWritable::lockShared($project->workspace_id);
+            ProjectPolicy::lockWritable($issue->project_id, forUpdate: true);
             Issue::whereKey($issue->id)->sharedLock()->exists()
                 || throw ValidationException::withMessages(['attachment' => "{$issue->key} was deleted. Restore it first."])->status(404);
             $row = Attachment::withTrashed()->whereKey($attachment->id)->lockForUpdate()->firstOrFail();

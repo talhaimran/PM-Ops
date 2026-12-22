@@ -203,3 +203,22 @@ test('reactions and watchers: adding or removing either after the suspension is 
     expect(CommentReaction::pluck('emoji')->map(fn ($e) => $e instanceof Reaction ? $e->value : $e)->all())->toBe([Reaction::Heart->value])
         ->and(IssueWatcher::where('user_id', $this->ann->id)->pluck('issue_id')->sort()->values()->all())->toBe([$this->bug->id, $this->opsIssue->id]);
 });
+
+test('PR C fix round 1: two edits of one comment from the same version: one saves, the other is a conflict, never a silent overwrite', function () {
+    // Both wait on the issue row; the second must see the first's commit (its version check isn't read from an older snapshot).
+    $locker = suspensionLocker();
+    $locker->beginTransaction();
+    $locker->table('issues')->where('id', $this->bug->id)->lockForUpdate()->first();
+    $edit = fn (string $body) => raceWrite($this->ws->id, $this->ann->id, "app(App\\Services\\CommentService::class)->update(App\\Models\\Comment::findOrFail({$this->comment->id}), '{$body}', 1, \$user)");
+    $a = $edit('From A');
+    expect(raceWaiters($a, 1, ['%`issues`%for update%']))->toBe(1);
+    $b = $edit('From B');
+    expect(raceWaiters($b, 2, ['%`issues`%for update%']))->toBe(2);
+    $locker->commit();
+
+    $out = [raceOutput($a), raceOutput($b)];
+    $saved = array_search('saved', $out, true);
+    expect($saved)->not->toBeFalse()
+        ->and($out[1 - $saved])->toStartWith('refused: ')
+        ->and(Comment::find($this->comment->id)->only(['body', 'version']))->toBe(['body' => $saved === 0 ? 'From A' : 'From B', 'version' => 2]);
+});

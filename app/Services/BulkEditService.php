@@ -295,7 +295,7 @@ class BulkEditService
     {
         return DB::transaction(function () use ($user, $issue, $version, &$undo) {
             // IssueService::delete's project and workspace rows before the issue row (CLAUDE.md lock order).
-            EnsureWorkspaceWritable::lockProjects($issue->project_id);
+            EnsureWorkspaceWritable::lockProject($issue->project_id);
             $current = Issue::whereKey($issue->id)->lockForUpdate()->value('version');
             if ($current === null || (int) $current !== $version) {
                 return "{$issue->key} changed since you selected it.";

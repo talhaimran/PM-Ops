@@ -22,7 +22,7 @@ class ReactionService
         // insertOrIgnore: a concurrent identical add loses to the unique key quietly; only the one that inserted announces it.
         $inserted = DB::transaction(function () use ($comment, $emoji, $actor, $agent) {
             // The project row, then the workspace row (both shared): a suspension can't commit between the check and the write (3-R16).
-            EnsureWorkspaceWritable::lockProjects($comment->issue->project_id);
+            EnsureWorkspaceWritable::lockProject($comment->issue->project_id);
 
             return CommentReaction::insertOrIgnore([
                 'comment_id' => $comment->id, 'emoji' => $emoji->value, 'reactor' => $agent ? "a{$agent->id}" : "u{$actor->id}",
@@ -36,7 +36,7 @@ class ReactionService
     {
         $agent = $actor->agent();
         $removed = DB::transaction(function () use ($comment, $emoji, $actor, $agent) {
-            EnsureWorkspaceWritable::lockProjects($comment->issue->project_id);
+            EnsureWorkspaceWritable::lockProject($comment->issue->project_id);
 
             return CommentReaction::where(['comment_id' => $comment->id, 'emoji' => $emoji->value, 'reactor' => $agent ? "a{$agent->id}" : "u{$actor->id}"])->delete();
         });

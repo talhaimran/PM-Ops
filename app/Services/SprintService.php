@@ -163,6 +163,10 @@ class SprintService
         if (strcasecmp(trim($moveTo), 'backlog') === 0) {
             return null;
         }
+        // CR4 (owner ruling, PR C fix round 1): with sprints off, unfinished issues never move into another sprint.
+        if (! $sprint->project->sprints_enabled) {
+            throw ValidationException::withMessages(['move_open_issues_to' => "{$sprint->project->key} has sprints turned off, so unfinished issues go to the backlog. Valid targets: backlog."]);
+        }
 
         $planned = $sprint->project->sprints()->where('state', SprintState::Planned)->orderBy('id')->get();
         $target = $planned->first(fn ($s) => (string) $s->id === trim($moveTo) || strcasecmp($s->name, trim($moveTo)) === 0);

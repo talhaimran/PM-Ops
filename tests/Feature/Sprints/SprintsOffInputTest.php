@@ -7,6 +7,7 @@ use App\Models\Issue;
 use App\Models\User;
 use App\Services\BulkEditService;
 use App\Services\SprintService;
+use Illuminate\Validation\ValidationException;
 
 // CR4 (step 11 cleanup): with sprints off, no channel moves an issue into a sprint. null and the issue's own sprint pass.
 
@@ -77,4 +78,21 @@ test('bulk names every refused issue and leaves the one already in the sprint as
         ->and($result['applied'])->toBe([])->and(($this->sprintOf)($third))->toBeNull();
 
     expect(app(BulkEditService::class)->apply($this->ann, [['key' => 'WEB-1', 'version' => 1]], ['sprint' => null], false)['applied'])->toBe(['WEB-1']);
+});
+
+test('PR C fix round 1 (CR4): completing the active sprint with sprints off sends its open issues to the backlog, never to another sprint', function () {
+    $this->web->forceFill(['sprints_enabled' => true])->save();
+    $this->sprints->start($this->alpha, [], $this->ann);
+    // Turned off underneath it (updatePlanning refuses while a sprint is active, so only a race or old data gets here).
+    $this->web->forceFill(['sprints_enabled' => false])->save();
+    $alpha = $this->alpha->fresh()->setRelation('project', $this->web->fresh());
+
+    expect(fn () => $this->sprints->complete($alpha, $this->ann, 'Beta'))->toThrow(
+        ValidationException::class,
+        'WEB has sprints turned off, so unfinished issues go to the backlog. Valid targets: backlog.',
+    );
+    expect(($this->sprintOf)($this->in))->toBe('Alpha');
+
+    expect($this->sprints->complete($alpha, $this->ann, 'backlog'))->toBe(1)
+        ->and(($this->sprintOf)($this->in))->toBeNull();
 });

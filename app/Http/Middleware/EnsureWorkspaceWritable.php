@@ -7,7 +7,6 @@ use App\Models\Project;
 use App\Models\Workspace;
 use App\Services\CurrentWorkspace;
 use Closure;
-use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -71,16 +70,14 @@ class EnsureWorkspaceWritable
     }
 
     /**
-     * lockShared() for a write that holds no project row yet: share-locks the projects' rows in id order, then their
-     * workspace's row. Returns the rows, keyed by id, for an archive check under the lock (ProjectPolicy::ensureWritable).
-     *
-     * @return Collection<int, Project>
+     * lockShared() for a write that holds no project row yet: locks the project's row (shared, or FOR UPDATE), then its
+     * workspace's row (shared). Returns the locked project row.
      */
-    public static function lockProjects(int ...$projectIds): Collection
+    public static function lockProject(int $projectId, bool $forUpdate = false): Project
     {
-        $projects = Project::whereKey($projectIds)->orderBy('id')->sharedLock()->get()->keyBy('id');
-        self::lockShared($projects->firstOrFail()->workspace_id);
+        $project = Project::whereKey($projectId)->when($forUpdate, fn ($q) => $q->lockForUpdate(), fn ($q) => $q->sharedLock())->firstOrFail();
+        self::lockShared($project->workspace_id);
 
-        return $projects;
+        return $project;
     }
 }
