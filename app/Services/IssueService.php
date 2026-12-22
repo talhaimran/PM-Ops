@@ -61,12 +61,12 @@ class IssueService
     ) {}
 
     /**
-     * Create an issue. $data uses the shared input shape: status = status name, assignee = email,
+     * Create an issue. $into is the status when $data names none, already read (clone). $data uses the shared input shape: status = status name, assignee = email,
      * labels = names, parent = an issue key (`epic` too, for a level 1 key: 9-D2).
      */
-    public function create(Project $project, User $actor, array $data, ?Issue $clonedFrom = null, int $attached = 0): Issue
+    public function create(Project $project, User $actor, array $data, ?Issue $clonedFrom = null, int $attached = 0, ?Status $into = null): Issue
     {
-        return DB::transaction(function () use ($project, $actor, $data, $clonedFrom, $attached) {
+        return DB::transaction(function () use ($project, $actor, $data, $clonedFrom, $attached, $into) {
             // The project row first (as moves and column changes do), so the status read below can't race a column delete,
             // and checked under it: an archive committed since the policy check is seen (5-R2).
             $row = Project::whereKey($project->id)->lockForUpdate()->firstOrFail();
@@ -78,7 +78,7 @@ class IssueService
             $this->checkDates($attributes, null);
 
             // A-L6: an agent can't skip the approval by creating the issue in Done, even when Done is the default (first) status.
-            $status ??= $project->statuses()->first();
+            $status ??= $into ?? $project->statuses()->first();
             if ($this->approvals->needsApproval(new Issue, $status, $actor->agent())) {
                 throw ValidationException::withMessages([
                     'status' => "Agents can't create issues in {$status->name}. Create it in another status, then move it; a person approves the move.",
@@ -204,7 +204,8 @@ class IssueService
             // 9-R14: a level −1 issue cloned alone stays under the same parent (it needs one).
             $parent = $issue->issueType->level < 0 && $issue->parent ? "{$issue->project->key}-{$issue->parent->number}" : null;
             // Read once for the original and its sub-tasks: the To Do status, their values and their types' fields.
-            $todo = $issue->project->statuses()->get()->first(fn (Status $s) => $s->category === StatusCategory::ToDo);
+            $statuses = $issue->project->statuses()->get();
+            $todo = $statuses->first(fn (Status $s) => $s->category === StatusCategory::ToDo) ?? $statuses->first();
             $all = EloquentCollection::make([$issue, ...$subs]);
             $this->fieldValues->loadFor($all);
             $all->loadMissing('issueType.fields.field');
@@ -260,8 +261,8 @@ class IssueService
             'fix_versions' => $from->fixVersions->pluck('name')->all(), 'affects_versions' => $from->affectsVersions->pluck('name')->all(),
             // 11-R17: the live fields of its type, empty ones too (so no default fills what the original left empty).
             'custom_fields' => $this->fieldValues->input($from, onType: true),
-            ...($todo ? ['status' => $todo->name] : []), ...($parent ? ['parent' => $parent] : []),
-        ], clonedFrom: $from, attached: $attached->count());
+            ...($parent ? ['parent' => $parent] : []),
+        ], clonedFrom: $from, attached: $attached->count(), into: $todo);
         $this->links->link($copy, LinkType::Clones->value, $from, $actor);
 
         return [$from, $copy];

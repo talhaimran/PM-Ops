@@ -66,8 +66,8 @@ class IssueResource extends JsonResource
             'epic' => $link($this->resource->nearestEpic()),
             'parent' => $link($parent),
             'sprint' => $this->sprint ? ['id' => $this->sprint->id, 'name' => $this->sprint->name, 'state' => $this->sprint->state->value] : null,
-            // 11-R10: the live fields on its type that have a value, by key; always an object. Lists load them in collection().
-            'custom_fields' => (object) app(FieldValueService::class)->present($this->resource),
+            // 11-R10: the live fields on its type that have a value, by key; always an object. Lists load them in collection(), some only the chosen columns'.
+            'custom_fields' => (object) app(FieldValueService::class)->present($this->resource, asLoaded: true),
             // Spec 7.5: an unresolved blocker the viewer can see; set on lists (Issue::withBlocked) and the single issue.
             'blocked' => $this->when(array_key_exists('blocked', $this->resource->getAttributes()), fn () => (bool) $this->resource->getAttributes()['blocked']),
             // Spec 5.1: the Focus group on My issues rows (null for done ones); only there.
