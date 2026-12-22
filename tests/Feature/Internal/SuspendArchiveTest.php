@@ -122,11 +122,12 @@ test('REST: a bulk update is refused', function () {
 
 test('MCP over HTTP: a write tool is refused, a read tool works', function () {
     suspendWorkspace($this);
-    // A JSON-RPC error (laravel/mcp answers those with HTTP 400), with the same error and message as REST's 403.
-    mcpToolCall($this->plain, 'create_issue', ['project' => 'WEB', 'title' => 'New'])
-        ->assertJsonPath('error.message', SUSPENDED)
-        ->assertJsonPath('error.data', ['error' => 'workspace_suspended', 'message' => SUSPENDED]);
-    mcpToolCall($this->plain, 'bulk_update_issues', ['updates' => [['key' => 'WEB-1', 'title' => 'x']]])->assertJsonPath('error.data.error', 'workspace_suspended');
+    // A tool error: the sentence, then the same {error, message} JSON as REST's 403.
+    $text = SUSPENDED."\n\n".json_encode(['error' => 'workspace_suspended', 'message' => SUSPENDED]);
+    foreach ([['create_issue', ['project' => 'WEB', 'title' => 'New']], ['bulk_update_issues', ['updates' => [['key' => 'WEB-1', 'title' => 'x']]]]] as [$tool, $args]) {
+        mcpToolCall($this->plain, $tool, $args)->assertOk()
+            ->assertJsonPath('result.isError', true)->assertJsonPath('result.content.0.text', $text);
+    }
 
     expect(mcpJson($this->plain, 'get_issue', ['issue' => 'WEB-1'])['title'])->toBe('First')
         ->and(Issue::count())->toBe(1)->and(Issue::first()->title)->toBe('First');
@@ -198,7 +199,7 @@ test('archived while a stdio process runs: its next call is refused', function (
     PmServer::tool(GetIssue::class, ['issue' => 'WEB-1'])->assertOk();
     $this->ws->forceFill(['archived_at' => now()])->save();
 
-    PmServer::tool(GetIssue::class, ['issue' => 'WEB-1'])->assertHasErrors(['This workspace was archived after 12 months without activity.']);
+    PmServer::tool(GetIssue::class, ['issue' => 'WEB-1'])->assertHasErrors(['This workspace was archived after 12 months without activity.', '"error":"workspace_archived"']);
 });
 
 test('a Viewer-only member of a suspended workspace still reads', function () {

@@ -186,6 +186,10 @@ class PmServer extends Server
             app(AgentService::class)->ensureUsable(auth()->user()?->agent());
         } catch (HttpResponseException $e) {
             $error = $e->getResponse()->getData(true);
+            // A tool call in an archived workspace reads as the other workspace refusals do.
+            if ($request->method === 'tools/call' && ($error['error'] ?? null) === 'workspace_archived') {
+                return self::refused($request, $error);
+            }
 
             throw new JsonRpcException($error['message'], -32001, $request->id, $error);
         }
@@ -202,9 +206,15 @@ class PmServer extends Server
         $current = app(CurrentWorkspace::class)->id();
         if ($tool && ! ($tool->annotations()['readOnlyHint'] ?? false)
             && ($refusal = EnsureWorkspaceWritable::refusal($current ? Workspace::find($current) : null))) {
-            throw new JsonRpcException($refusal['message'], -32001, $request->id, $refusal);
+            return self::refused($request, $refusal);
         }
 
         return parent::runMethodHandle($request, $context);
+    }
+
+    /** 3-R16: the tool error a workspace refusal answers with, before the tool runs (WorkspaceNotWritable is the same under the lock). */
+    private static function refused(JsonRpcRequest $request, array $refusal): JsonRpcResponse
+    {
+        return JsonRpcResponse::result($request->id, ['content' => [['type' => 'text', 'text' => EnsureWorkspaceWritable::toolText($refusal)]], 'isError' => true]);
     }
 }

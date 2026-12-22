@@ -173,8 +173,9 @@ test('a suspension landing after the check refuses each new MCP path with its me
         ($this->unsuspend)();
         ($this->suspendNext)();
         $response = lcMcp($this->token, $tool, $args)->assertOk();
-        expect(str_contains($response->getContent(), LC_SUSPENDED))->toBeTrue("MCP {$tool}")
-            ->and($response->json('result.isError') === true || $response->json('error.data.error') === 'workspace_suspended')->toBeTrue("MCP {$tool}");
+        // The same shape as the up-front check: the sentence, then REST's {error, message}.
+        expect([$response->json('result.isError'), $response->json('result.content.0.text')])
+            ->toBe([true, LC_SUSPENDED."\n\n".json_encode(['error' => 'workspace_suspended', 'message' => LC_SUSPENDED])], "MCP {$tool}");
     }
     expect(($this->state)())->toEqual($before);
 });
