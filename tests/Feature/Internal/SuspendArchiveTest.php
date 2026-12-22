@@ -17,6 +17,9 @@ use App\Models\WorkspaceInvitation;
 use App\Services\InvitationService;
 use App\Services\IssueService;
 use App\Services\WorkspaceService;
+use Illuminate\Database\Events\TransactionBeginning;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
 use Inertia\Testing\AssertableInertia as Assert;
 
@@ -271,4 +274,16 @@ test('scheduled upkeep still runs in a suspended workspace: issues:purge removes
     $this->artisan('issues:purge')->assertSuccessful();
 
     expect(Issue::withTrashed()->pluck('title')->all())->toEqual(['First']);
+});
+
+test('C1: a REST save that passed the request check before a suspension committed is 403 workspace_suspended', function () {
+    // The suspension lands after the middleware let the request in, as the save's transaction begins (before its locks).
+    $suspended = false;
+    Event::listen(TransactionBeginning::class, function () use (&$suspended) {
+        $suspended || ($suspended = true) && DB::table('workspaces')->where('id', $this->ws->id)->update(['suspended_at' => now()]);
+    });
+
+    asToken($this->plain)->patchJson('/api/v1/issues/WEB-1', ['title' => 'Late', 'version' => 1])
+        ->assertForbidden()->assertExactJson(['error' => 'workspace_suspended', 'message' => SUSPENDED]);
+    expect($suspended)->toBeTrue()->and(Issue::first()->title)->toBe('First');
 });

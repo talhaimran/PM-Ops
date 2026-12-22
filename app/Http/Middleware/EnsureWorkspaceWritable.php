@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Exceptions\WorkspaceNotWritable;
 use App\Models\Workspace;
 use App\Services\CurrentWorkspace;
 use Closure;
@@ -55,5 +56,15 @@ class EnsureWorkspaceWritable
             $workspace && ! $workspace->isWritable() => ['error' => "workspace_{$workspace->state()}", 'message' => self::MESSAGES[$workspace->state()]],
             default => null,
         };
+    }
+
+    /**
+     * Inside a write's transaction: share-locks the workspace row and refuses (WorkspaceNotWritable) when it is suspended or
+     * archived, so a suspension can't commit between this check and the write (3-R16). Take it after the write's project
+     * rows and before its issue rows (CLAUDE.md lock order).
+     */
+    public static function lockShared(int $workspaceId): void
+    {
+        ($refusal = self::refusal(Workspace::whereKey($workspaceId)->sharedLock()->firstOrFail())) && throw new WorkspaceNotWritable($refusal);
     }
 }
