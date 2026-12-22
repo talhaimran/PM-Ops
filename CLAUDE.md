@@ -10,7 +10,7 @@ UI follows docs/design-system (start with README.md); spec 5.1 wins on conflicts
 - When they conflict, SPEC.md wins, then ponytail on code size, then superpowers on process.
 
 ## Stack
-- Laravel 12+, PHP 8.3+, MySQL 8
+- Laravel 12+, PHP 8.4.1+, MySQL 8
 - Inertia.js + React + TypeScript + Vite + Tailwind (Breeze, React/TS)
 - Sanctum personal access tokens (abilities) for API and agent auth
 - laravel/mcp: local stdio server (Artisan) + web HTTP server (Sanctum bearer)

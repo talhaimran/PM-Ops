@@ -6,7 +6,9 @@
     "keywords": ["laravel", "framework"],
     "license": "AGPL-3.0-only",
     "require": {
-        "php": "^8.3",
+        "php": "^8.4.1",
+        "ext-exif": "*",
+        "ext-gd": "*",
         "dedoc/scramble": "^0.13.51",
         "inertiajs/inertia-laravel": "^2.0",
         "laravel/fortify": "^1.42",
