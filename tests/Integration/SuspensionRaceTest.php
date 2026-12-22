@@ -272,7 +272,8 @@ test('PR 112 review: an issue deleted twice at once is deleted once, with one ac
         ->toBe(["refused: Issue {$this->bug->key} was not found. Search the project's issues to find the right key.", 'saved'])
         ->and(Activity::where('issue_id', $this->bug->id)->where('action', 'deleted')->count())->toBe(1)
         ->and(WebhookDelivery::where('event', 'issue.deleted')->count())->toBe(1)
-        ->and(Issue::onlyTrashed()->whereKey($this->bug->id)->value('deleted_at'))->toEqual(Activity::where('issue_id', $this->bug->id)->where('action', 'deleted')->sole()->created_at->startOfSecond());
+        // The one deletion's stamp: both come from now() in the same transaction, so at most a second-boundary apart.
+        ->and(abs(Issue::onlyTrashed()->whereKey($this->bug->id)->value('deleted_at')->diffInSeconds(Activity::where('issue_id', $this->bug->id)->where('action', 'deleted')->sole()->created_at)))->toBeLessThanOrEqual(1);
 });
 
 test('PR 112 review: an issue restored twice at once is restored once, with one activity', function () {
