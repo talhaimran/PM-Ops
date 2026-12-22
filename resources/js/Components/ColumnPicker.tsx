@@ -5,7 +5,7 @@ import type { PageProps } from '@/types';
 import { Popover, PopoverButton, PopoverPanel } from '@headlessui/react';
 import { usePage } from '@inertiajs/react';
 import { Columns3 } from 'lucide-react';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 
 const read = (page: string) => {
     try {
@@ -23,6 +23,9 @@ export default function ColumnPicker({ page, columns, onChange }: { page: string
     const { field_defs, errors } = usePage<PageProps>().props;
     const choices = fieldChoices(field_defs);
     const chosen = columns.map((c) => c.key);
+    // The refusal is flashed once and a background reload drops it; keep it until the person changes the columns.
+    const [error, setError] = useState<string | undefined>(errors?.columns);
+    useEffect(() => { if (errors?.columns) setError(errors.columns); }, [errors?.columns]);
 
     useEffect(() => {
         // A visit that came back with errors keeps them: a restoring visit would drop them (they are flashed once).
@@ -34,6 +37,7 @@ export default function ColumnPicker({ page, columns, onChange }: { page: string
 
     if (choices.length === 0) return null;
     const toggle = (key: string) => {
+        setError(undefined);
         const next = chosen.includes(key) ? chosen.filter((k) => k !== key) : [...chosen, key];
         try {
             localStorage.setItem(columnsKey(page), JSON.stringify(next));
@@ -57,7 +61,7 @@ export default function ColumnPicker({ page, columns, onChange }: { page: string
                         <span className="truncate">{c.name}</span>
                     </label>
                 ))}
-                <InputError className="px-3 py-1.5" message={errors?.columns} />
+                <InputError className="px-3 py-1.5" message={error} />
             </PopoverPanel>
         </Popover>
     );
