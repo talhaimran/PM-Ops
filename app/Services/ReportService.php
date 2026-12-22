@@ -328,8 +328,13 @@ class ReportService
         foreach ($statuses as $key => [$name, $category, $color]) {
             $series[] = [...$this->series((string) $key, $name, array_map(fn ($date) => ['x' => $date, 'y' => $this->num($counts[$key][$date] ?? 0)], array_keys($days)), $color), 'category' => $category->value];
         }
+        // Rows are keyed by name next to the day's `date`, so a status called that takes another key.
+        $dateKey = 'date';
+        while (in_array($dateKey, array_column($statuses, 0), true)) {
+            $dateKey .= ' *';
+        }
         foreach (array_keys($days) as $date) {
-            $rows[] = ['date' => $date, ...collect($statuses)->mapWithKeys(fn (array $s, $key) => [$s[0] => $this->num($counts[$key][$date] ?? 0)])->all()];
+            $rows[] = ['date' => $date, ...collect($statuses)->mapWithKeys(fn (array $s, $key) => [($s[0] === 'date' ? $dateKey : $s[0]) => $this->num($counts[$key][$date] ?? 0)])->all()];
         }
 
         return [$from, $to, $limited, $series, $rows, []];
