@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Enums\SprintState;
 use App\Events\ProjectChanged;
 use App\Exceptions\EditConflict;
+use App\Http\Middleware\EnsureWorkspaceWritable;
 use App\Models\CustomField;
 use App\Models\Issue;
 use App\Models\IssueTypeField;
@@ -293,6 +294,8 @@ class BulkEditService
     private function delete(User $user, Issue $issue, int $version, array &$undo): ?string
     {
         return DB::transaction(function () use ($user, $issue, $version, &$undo) {
+            // IssueService::delete's project and workspace rows before the issue row (CLAUDE.md lock order).
+            EnsureWorkspaceWritable::lockProjects($issue->project_id);
             $current = Issue::whereKey($issue->id)->lockForUpdate()->value('version');
             if ($current === null || (int) $current !== $version) {
                 return "{$issue->key} changed since you selected it.";

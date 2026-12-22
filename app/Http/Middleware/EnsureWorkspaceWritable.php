@@ -3,9 +3,11 @@
 namespace App\Http\Middleware;
 
 use App\Exceptions\WorkspaceNotWritable;
+use App\Models\Project;
 use App\Models\Workspace;
 use App\Services\CurrentWorkspace;
 use Closure;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -66,5 +68,19 @@ class EnsureWorkspaceWritable
     public static function lockShared(int $workspaceId): void
     {
         ($refusal = self::refusal(Workspace::whereKey($workspaceId)->sharedLock()->firstOrFail())) && throw new WorkspaceNotWritable($refusal);
+    }
+
+    /**
+     * lockShared() for a write that holds no project row yet: share-locks the projects' rows in id order, then their
+     * workspace's row. Returns the rows, keyed by id, for an archive check under the lock (ProjectPolicy::ensureWritable).
+     *
+     * @return Collection<int, Project>
+     */
+    public static function lockProjects(int ...$projectIds): Collection
+    {
+        $projects = Project::whereKey($projectIds)->orderBy('id')->sharedLock()->get()->keyBy('id');
+        self::lockShared($projects->firstOrFail()->workspace_id);
+
+        return $projects;
     }
 }

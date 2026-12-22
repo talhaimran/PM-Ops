@@ -14,7 +14,6 @@ use App\Models\Workspace;
 use App\Policies\ProjectPolicy;
 use App\Support\ImageCleaner;
 use finfo;
-use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Http\File;
 use Illuminate\Http\UploadedFile;
@@ -83,7 +82,8 @@ class AttachmentService
                 function (Project $project) use ($issue, $actor, $comment, $workspace, $name, $mime, $size, $path, $thumbPath) {
                     // Changed since the caller's checks: archived, the workspace suspended, the issue or comment deleted.
                     ProjectPolicy::ensureWritable($project);
-                    ($refusal = EnsureWorkspaceWritable::refusal($workspace->refresh())) && throw new AuthorizationException($refusal['message']);
+                    // Held FOR UPDATE by lockedAfter already; read under that lock (a plain read could be an older snapshot).
+                    EnsureWorkspaceWritable::lockShared($workspace->id);
                     Issue::whereKey($issue->id)->sharedLock()->exists()
                         || throw ValidationException::withMessages(['issue' => "{$issue->key} was deleted."])->status(404);
                     if ($comment && ! Comment::whereKey($comment->id)->sharedLock()->exists()) {
@@ -291,7 +291,10 @@ class AttachmentService
     {
         $issue = $attachment->issue;
         DB::transaction(function () use ($attachment, $actor, $delete, $issue) {
-            ProjectPolicy::ensureWritable(Project::whereKey($issue->project_id)->lockForUpdate()->firstOrFail());
+            $project = Project::whereKey($issue->project_id)->lockForUpdate()->firstOrFail();
+            ProjectPolicy::ensureWritable($project);
+            // Then the workspace row (shared), so a suspension can't commit between this check and the write (3-R16).
+            EnsureWorkspaceWritable::lockShared($project->workspace_id);
             Issue::whereKey($issue->id)->sharedLock()->exists()
                 || throw ValidationException::withMessages(['attachment' => "{$issue->key} was deleted. Restore it first."])->status(404);
             $row = Attachment::withTrashed()->whereKey($attachment->id)->lockForUpdate()->firstOrFail();

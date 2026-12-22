@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Events\ProjectChanged;
 use App\Exceptions\EditConflict;
+use App\Http\Middleware\EnsureWorkspaceWritable;
 use App\Models\Comment;
 use App\Models\Issue;
 use App\Models\User;
@@ -17,6 +18,8 @@ class CommentService
     public function add(Issue $issue, User $author, string $body): Comment
     {
         return DB::transaction(function () use ($issue, $author, $body) {
+            // The project row, then the workspace row (both shared): a suspension can't commit between the check and the write (3-R16).
+            EnsureWorkspaceWritable::lockProjects($issue->project_id);
             $comment = $issue->comments()->create(['user_id' => $author->id, 'body' => $body, 'agent_id' => ActivityLogger::attribution($author)['agent_id']]);
             $this->activity->log($issue, $author, 'commented', ['comment_id' => $comment->id]);
             $this->watchers->autoWatch($issue, $author);
@@ -30,6 +33,7 @@ class CommentService
     public function update(Comment $comment, string $body, int $version, ?User $actor = null): Comment
     {
         return DB::transaction(function () use ($comment, $body, $version, $actor) {
+            EnsureWorkspaceWritable::lockProjects(Issue::withTrashed()->whereKey($comment->issue_id)->value('project_id'));
             // The issue row, then the comment row, held: the check and the write can't interleave with another save or a delete.
             $issueGone = Issue::withTrashed()->whereKey($comment->issue_id)->lockForUpdate()->first()?->trashed() ?? true;
             Comment::withTrashed()->whereKey($comment->id)->lockForUpdate()->first();
@@ -62,6 +66,7 @@ class CommentService
     {
         // One transaction, so the webhook outbox row commits with the delete (7-R5).
         DB::transaction(function () use ($comment, $actor) {
+            EnsureWorkspaceWritable::lockProjects(Issue::withTrashed()->whereKey($comment->issue_id)->value('project_id'));
             $comment->delete();
             ProjectChanged::about($comment->issue_id, 'comment_deleted');
             $issue = Issue::withTrashed()->with('project')->find($comment->issue_id);
@@ -72,8 +77,11 @@ class CommentService
 
     public function restore(Comment $comment): Comment
     {
-        $comment->restore();
-        ProjectChanged::about($comment->issue_id, 'comment_restored');
+        DB::transaction(function () use ($comment) {
+            EnsureWorkspaceWritable::lockProjects(Issue::withTrashed()->whereKey($comment->issue_id)->value('project_id'));
+            $comment->restore();
+            ProjectChanged::about($comment->issue_id, 'comment_restored');
+        });
 
         return $comment;
     }

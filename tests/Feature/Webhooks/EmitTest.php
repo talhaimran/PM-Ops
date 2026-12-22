@@ -2,6 +2,7 @@
 
 use App\Enums\Entitlement;
 use App\Enums\ProjectRole;
+use App\Exceptions\WorkspaceNotWritable;
 use App\Jobs\DeliverWebhook;
 use App\Models\AuditLog;
 use App\Models\Comment;
@@ -125,7 +126,8 @@ test('nothing is sent for an inactive webhook, on Free, in a suspended workspace
 
     app(Entitlements::class)->unset($this->ws, Entitlement::Webhooks);
     $this->ws->forceFill(['suspended_at' => now()])->save();
-    app(CommentService::class)->add($this->issue, $this->ann, 'x');
+    // Step 11 cleanup C2: the write itself is now refused under the workspace lock, so nothing is emitted either.
+    expect(fn () => app(CommentService::class)->add($this->issue, $this->ann, 'x'))->toThrow(WorkspaceNotWritable::class);
     expect(WebhookDelivery::count())->toBe(0);
 
     $this->ws->forceFill(['suspended_at' => null])->save();
