@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Enums\SprintState;
 use App\Events\ProjectChanged;
 use App\Exceptions\EditConflict;
+use App\Exceptions\WorkspaceNotWritable;
 use App\Http\Middleware\EnsureWorkspaceWritable;
 use App\Models\CustomField;
 use App\Models\Issue;
@@ -13,6 +14,7 @@ use App\Models\Project;
 use App\Models\Status;
 use App\Models\User;
 use App\Policies\ProjectPolicy;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -35,6 +37,12 @@ class BulkEditService
 
     /** update()'s answer when the issue already had every value (IssueService::update left its version alone). */
     private const UNCHANGED = 'unchanged';
+
+    /** The first refusal a write met under its locks in this apply() (suspension, archive, plan limit). */
+    private ?string $refused = null;
+
+    /** Set once a refusal is the whole workspace's: apply() then tries no more. */
+    private ?string $closed = null;
 
     public function __construct(private IssueService $issues, private UndoService $undo, private LinkService $links, private StatusService $statuses, private CurrentWorkspace $current, private CustomFieldService $fields, private FieldValueService $fieldValues) {}
 
@@ -97,7 +105,8 @@ class BulkEditService
      * $user and the workspace (null when nothing changed), so the Undo route can't be used as a general bulk update.
      *
      * @param  list<array{key: string, version: int}>  $items
-     * @return array{applied: list<string>, skipped: list<array{key: string, reason: string}>, unchanged: list<string>, undo: ?string}
+     *                                                         A refusal landing partway (suspension, archive) skips what it refuses and is `refused`; `undo` covers what was applied.
+     * @return array{applied: list<string>, skipped: list<array{key: string, reason: string}>, unchanged: list<string>, undo: ?string, refused: ?string}
      */
     public function apply(User $user, array $items, array $changes, bool $confirm): array
     {
@@ -131,11 +140,13 @@ class BulkEditService
 
         $applied = $skipped = $unchanged = [];
         $undo = ['items' => [], 'restore' => []];
+        $this->refused = $this->closed = null;
         ProjectChanged::batched(function () use ($user, $items, $changes, $confirm, $found, $check, &$applied, &$skipped, &$unchanged, &$undo) {
             foreach ($items as $item) {
                 $key = strtoupper($item['key']);
                 $issue = $found[$key] ?? null;
                 $reason = match (true) {
+                    $this->closed !== null => $this->closed,
                     ! $issue => "{$key} was not found.",
                     $issue->version !== (int) $item['version'] => "{$key} changed since you selected it.",
                     default => $check($issue)[0],
@@ -153,7 +164,7 @@ class BulkEditService
 
         $token = $undo['items'] || $undo['restore'] ? Crypt::encrypt(['user_id' => $user->id, 'workspace_id' => $this->current->id(), ...$undo]) : null;
 
-        return ['applied' => $applied, 'skipped' => $skipped, 'unchanged' => $unchanged, 'undo' => $token];
+        return ['applied' => $applied, 'skipped' => $skipped, 'unchanged' => $unchanged, 'undo' => $token, 'refused' => $this->refused];
     }
 
     /**
@@ -300,18 +311,25 @@ class BulkEditService
     /** Soft delete, if the issue is still at the version read at preview. */
     private function delete(User $user, Issue $issue, int $version, array &$undo): ?string
     {
-        return DB::transaction(function () use ($user, $issue, $version, &$undo) {
-            // IssueService::delete's project and workspace rows before the issue row (CLAUDE.md lock order).
-            EnsureWorkspaceWritable::lockProject($issue->project_id);
-            $current = Issue::whereKey($issue->id)->lockForUpdate()->value('version');
-            if ($current === null || (int) $current !== $version) {
-                return "{$issue->key} changed since you selected it.";
-            }
-            // Bound to this deletion's activity row, so a replayed token can't restore a later one.
-            $undo['restore'][] = ['key' => $issue->key, 'activity_id' => $this->issues->delete($issue, $user)->id];
+        $ids = $this->issues->withSubtaskIds($issue);
 
-            return null;
-        });
+        $stale = "{$issue->key} changed since you selected it.";
+
+        // Not an arrow function: that would copy $undo.
+        return $this->attempt(function () use ($user, $issue, $version, $ids, $stale, &$undo) {
+            return DB::transaction(function () use ($user, $issue, $version, $ids, $stale, &$undo) {
+                // IssueService::delete's project and workspace rows, then its issue rows in id order (CLAUDE.md lock order).
+                EnsureWorkspaceWritable::lockProject($issue->project_id);
+                $current = $this->issues->lockRows($ids)->get($issue->id);
+                if (! $current || $current->trashed() || $current->version !== $version) {
+                    return $stale;
+                }
+                // Bound to this deletion's activity row, so a replayed token can't restore a later one.
+                $undo['restore'][] = ['key' => $issue->key, 'activity_id' => $this->issues->delete($issue, $user)->id];
+
+                return null;
+            });
+        }, $stale);
     }
 
     /**
@@ -352,6 +370,14 @@ class BulkEditService
             return $stale;
         } catch (ValidationException $e) {
             return collect($e->errors())->flatten()->first();
+        } catch (AuthorizationException $e) {
+            // Refused under the write's locks: nothing of this issue was written, and the batch keeps its Undo.
+            $this->refused ??= $e->getMessage();
+            if ($e instanceof WorkspaceNotWritable) {
+                $this->closed = $e->getMessage();
+            }
+
+            return $e->getMessage();
         }
     }
 

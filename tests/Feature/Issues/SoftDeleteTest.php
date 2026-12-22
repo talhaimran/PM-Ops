@@ -222,6 +222,22 @@ test('issues:purge removes what was deleted more than 30 days ago and logs it', 
     expect(AuditLog::where('action', 'issue.purged')->pluck('target_label')->all())->toBe(['WEB-1']);
 });
 
+test('issues:purge keeps an old deleted issue while a sub-task of it is still inside its own 30 days', function () {
+    $parent = makeIssue($this->project, $this->admin, ['title' => 'Parent']);
+    $child = makeIssue($this->project, $this->admin, ['title' => 'Child', 'type' => 'Sub-task', 'parent' => $parent->key]);
+    $this->issues->delete($parent, $this->admin);
+    Issue::onlyTrashed()->whereKey($parent->id)->update(['deleted_at' => now()->subDays(40)]);
+    Issue::onlyTrashed()->whereKey($child->id)->update(['deleted_at' => now()->subDay()]);
+
+    $this->artisan('issues:purge')->assertSuccessful();
+    expect(Issue::onlyTrashed()->pluck('title')->all())->toEqual(['Parent', 'Child']);
+
+    // Both past their 30 days: both go.
+    $this->travel(31)->days();
+    $this->artisan('issues:purge')->assertSuccessful();
+    expect(Issue::withTrashed()->count())->toBe(0);
+});
+
 test('deleting a project removes its live and deleted issues for good', function () {
     makeIssue($this->project, $this->admin);
     $this->issues->delete(makeIssue($this->project, $this->admin), $this->admin);

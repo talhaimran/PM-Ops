@@ -61,12 +61,12 @@ class IssueService
     ) {}
 
     /**
-     * Create an issue. $data uses the shared input shape: status = status name, assignee = email,
+     * Create an issue. $into is the status when $data names none, already read (clone). $data uses the shared input shape: status = status name, assignee = email,
      * labels = names, parent = an issue key (`epic` too, for a level 1 key: 9-D2).
      */
-    public function create(Project $project, User $actor, array $data, ?Issue $clonedFrom = null, int $attached = 0): Issue
+    public function create(Project $project, User $actor, array $data, ?Issue $clonedFrom = null, int $attached = 0, ?Status $into = null): Issue
     {
-        return DB::transaction(function () use ($project, $actor, $data, $clonedFrom, $attached) {
+        return DB::transaction(function () use ($project, $actor, $data, $clonedFrom, $attached, $into) {
             // The project row first (as moves and column changes do), so the status read below can't race a column delete,
             // and checked under it: an archive committed since the policy check is seen (5-R2).
             $row = Project::whereKey($project->id)->lockForUpdate()->firstOrFail();
@@ -78,7 +78,7 @@ class IssueService
             $this->checkDates($attributes, null);
 
             // A-L6: an agent can't skip the approval by creating the issue in Done, even when Done is the default (first) status.
-            $status ??= $project->statuses()->first();
+            $status ??= $into ?? $project->statuses()->first();
             if ($this->approvals->needsApproval(new Issue, $status, $actor->agent())) {
                 throw ValidationException::withMessages([
                     'status' => "Agents can't create issues in {$status->name}. Create it in another status, then move it; a person approves the move.",
@@ -164,12 +164,20 @@ class IssueService
             $files = $this->attachments->copyFiles(Attachment::whereIn('issue_id', $sources())->orderBy('id')->limit($limit + 1)->get());
         }
 
-        $run = fn () => DB::transaction(function () use ($issue, $actor, $subtasks, $links, $attachments, $limit, $tooMany, $files, $children) {
-            if ($files) {
-                // Step 11 lock order: the project row, then the workspace row the attachment limit takes below, before create()
-                // share-locks type and field rows, so a settings write (workspace row, then type and field rows) can't close a cycle.
-                Project::whereKey($issue->project_id)->lockForUpdate()->first();
-                Workspace::whereKey($issue->project->workspace_id)->lockForUpdate()->first();
+        // The issues at both ends of the links to copy, by id, with their projects: read before the transaction, locked first in it.
+        $ends = fn () => $links ? $this->copyableLinks($issue, $actor)->with(['source', 'target'])->orderBy('id')->limit($limit + 1)->get()
+            ->flatMap(fn (IssueLink $l) => [$l->source, $l->target])->pluck('project_id', 'id') : collect();
+        $run = fn (Collection $ends) => DB::transaction(function () use ($issue, $actor, $subtasks, $links, $attachments, $limit, $tooMany, $files, $children, $ends) {
+            if ($files || $links) {
+                // Everything LinkService::link and the attachment limit lock below, up front in lock order: the project rows by
+                // id (its own FOR UPDATE, as create() takes it), the workspace row, the linked issues by id. Taken later they
+                // would come after the workspace and issue rows, a deadlock with a status merge or a delete in a linked project.
+                // The workspace row also comes before create() share-locks type and field rows (step 11 lock order).
+                foreach ($ends->values()->push($issue->project_id)->unique()->sort() as $id) {
+                    Project::whereKey($id)->when($id === $issue->project_id, fn ($q) => $q->lockForUpdate(), fn ($q) => $q->sharedLock())->first();
+                }
+                $files ? Workspace::whereKey($issue->project->workspace_id)->lockForUpdate()->first() : EnsureWorkspaceWritable::lockShared($issue->project->workspace_id);
+                Issue::withTrashed()->whereKey($ends->keys())->orderBy('id')->sharedLock()->get(['id']);
             }
             // Own copy of each child's labels, loaded once.
             $subs = $subtasks ? $children()->with(['labels', 'fixVersions', 'affectsVersions'])->orderBy('number')->limit($limit + 1)->get() : collect();
@@ -179,6 +187,10 @@ class IssueService
                     throw $tooMany($option, "more than {$limit}");
                 }
             }
+
+            // Read again under the locks: a link to a project archived since is left out, one to an issue not locked above is a retry.
+            $copies->contains(fn (IssueLink $l) => ! $ends->has([$l->source_issue_id, $l->target_issue_id]))
+                && throw ValidationException::withMessages(['links' => "Links on {$issue->key} changed while cloning. Try again."])->status(409);
 
             // Read again under the transaction: files added since the copy are a retry, ones deleted since are left out.
             $rows = $attachments ? Attachment::whereIn('issue_id', [$issue->id, ...$subs->pluck('id')])->orderBy('id')->limit($limit + 1)->get() : collect();
@@ -192,7 +204,8 @@ class IssueService
             // 9-R14: a level −1 issue cloned alone stays under the same parent (it needs one).
             $parent = $issue->issueType->level < 0 && $issue->parent ? "{$issue->project->key}-{$issue->parent->number}" : null;
             // Read once for the original and its sub-tasks: the To Do status, their values and their types' fields.
-            $todo = $issue->project->statuses()->get()->first(fn (Status $s) => $s->category === StatusCategory::ToDo);
+            $statuses = $issue->project->statuses()->get();
+            $todo = $statuses->first(fn (Status $s) => $s->category === StatusCategory::ToDo) ?? $statuses->first();
             $all = EloquentCollection::make([$issue, ...$subs]);
             $this->fieldValues->loadFor($all);
             $all->loadMissing('issueType.fields.field');
@@ -225,7 +238,7 @@ class IssueService
         // The named lock first, before any transaction or row lock (a date shift takes it, then project rows; waiting for it
         // while holding a row would stall that shift). It is re-entrant, so each link() inside takes and releases it again.
         try {
-            [$clone, $used] = $links ? $this->links->withLinkLock($issue, $run) : $run();
+            [$clone, $used] = $links ? $this->links->withLinkLock($issue, fn () => $run($ends())) : $run($ends());
         } catch (Throwable $e) {
             $this->attachments->discard($files);
             // locked() logged the refusal inside the transaction that just rolled back.
@@ -248,8 +261,8 @@ class IssueService
             'fix_versions' => $from->fixVersions->pluck('name')->all(), 'affects_versions' => $from->affectsVersions->pluck('name')->all(),
             // 11-R17: the live fields of its type, empty ones too (so no default fills what the original left empty).
             'custom_fields' => $this->fieldValues->input($from, onType: true),
-            ...($todo ? ['status' => $todo->name] : []), ...($parent ? ['parent' => $parent] : []),
-        ], clonedFrom: $from, attached: $attached->count());
+            ...($parent ? ['parent' => $parent] : []),
+        ], clonedFrom: $from, attached: $attached->count(), into: $todo);
         $this->links->link($copy, LinkType::Clones->value, $from, $actor);
 
         return [$from, $copy];
@@ -639,15 +652,18 @@ class IssueService
      */
     public function delete(Issue $issue, User $actor): Activity
     {
-        return DB::transaction(function () use ($issue, $actor) {
+        $ids = $this->withSubtaskIds($issue);
+
+        return DB::transaction(function () use ($issue, $actor, $ids) {
             ProjectPolicy::lockWritable($issue->project_id);
-            // Then the issue row, held and read again: of two deletes, the second finds it deleted and gets the 404 a later
+            // Then the issue rows, held and read again: of two deletes, the second finds it deleted and gets the 404 a later
             // request would, with no second stamp, activity or event (PR 112 review).
-            Issue::withTrashed()->whereKey($issue->id)->lockForUpdate()->first()?->trashed() === false || throw self::issueNotFound($issue);
+            $this->lockRows($ids)->get($issue->id)?->trashed() === false || throw self::issueNotFound($issue);
             // One timestamp for the issue and its sub-tasks, so restore() can tell them from sub-tasks deleted earlier.
             // shortcut: second precision, so a sub-task deleted in the same second as its parent is restored with it.
             $at = now()->startOfSecond();
-            Issue::where(fn ($q) => $q->whereKey($issue->id)->orWhere(fn ($q) => $q->where('parent_id', $issue->id)->subtaskLevel()))->update(['deleted_at' => $at]);
+            // Listed again: the project row now keeps a sub-task from being added.
+            Issue::whereKey($this->withSubtaskIds($issue))->update(['deleted_at' => $at]);
             $issue->setAttribute('deleted_at', $at)->syncOriginal();
 
             return $this->activity->log($issue, $actor, 'deleted');
@@ -659,29 +675,46 @@ class IssueService
     {
         $issue->loadMissing('project');
         // Only a level −1 issue needs its parent back first; others come back on their own (9-R9).
-        $parent = $issue->parent_id && $issue->issueType->level < 0 ? Issue::onlyTrashed()->find($issue->parent_id) : null;
+        $parentId = $issue->issueType->level < 0 ? $issue->parent_id : null;
+        $ids = array_filter([...$this->withSubtaskIds($issue), $parentId]);
 
-        if ($parent) {
-            throw ValidationException::withMessages([
-                'issue' => "{$issue->key} is a sub-task of {$issue->project->key}-{$parent->number}, which is deleted. Restore {$issue->project->key}-{$parent->number} first.",
-            ]);
-        }
-
-        return DB::transaction(function () use ($issue, $actor) {
+        return DB::transaction(function () use ($issue, $actor, $ids, $parentId) {
             ProjectPolicy::lockWritable($issue->project_id);
             // As delete(): a restore that finds it restored already is the 404 a later request would get. Its sub-tasks go by
             // the deletion time read under the lock, not the caller's copy.
-            $row = Issue::withTrashed()->whereKey($issue->id)->lockForUpdate()->first();
+            $rows = $this->lockRows($ids);
+            $row = $rows->get($issue->id);
             $row?->trashed() || throw self::issueNotFound($issue);
-            Issue::onlyTrashed()
-                ->where(fn ($q) => $q->whereKey($issue->id)->orWhere(fn ($q) => $q->where('parent_id', $issue->id)->subtaskLevel()))
-                ->where('deleted_at', $row->deleted_at)
-                ->restore();
+            // The parent is locked too, so it can't be deleted between this check and the restore (PR 113 review).
+            $parent = $parentId ? $rows->get($parentId) : null;
+            if ($parent?->trashed()) {
+                throw ValidationException::withMessages([
+                    'issue' => "{$issue->key} is a sub-task of {$issue->project->key}-{$parent->number}, which is deleted. Restore {$issue->project->key}-{$parent->number} first.",
+                ]);
+            }
+            Issue::onlyTrashed()->whereKey($this->withSubtaskIds($issue))->where('deleted_at', $row->deleted_at)->restore();
             $issue->setAttribute('deleted_at', null)->syncOriginal();
             $this->activity->log($issue, $actor, 'restored');
 
             return $issue;
         });
+    }
+
+    /**
+     * $issue's id and its level −1 children's, deleted ones too: the rows a delete or restore writes. Read before the
+     * transaction, for lockRows(), so the snapshot it opens comes after the locks (as hierarchyLockIds()).
+     *
+     * @return list<int>
+     */
+    public function withSubtaskIds(Issue $issue): array
+    {
+        return Issue::withTrashed()->where(fn ($q) => $q->whereKey($issue->id)->orWhere(fn ($q) => $q->where('parent_id', $issue->id)->subtaskLevel()))->pluck('id')->all();
+    }
+
+    /** Locks the issue rows FOR UPDATE in id order, the one order for several issues (a retype holds a sub-task, then its parent). @return EloquentCollection<int, Issue> by id, deleted ones too */
+    public function lockRows(array $ids): EloquentCollection
+    {
+        return Issue::withTrashed()->whereKey($ids)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
     }
 
     private static function issueNotFound(Issue $issue): ValidationException

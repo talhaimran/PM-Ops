@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Services\IssueService;
 use App\Services\ReportService;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
 
 // 10-R5 cumulative flow: issues per status at the end of each UTC day, board order then other statuses by name.
 
@@ -70,4 +71,34 @@ test('a status no longer on the board comes after the board\'s, by name; an issu
         // WEB-1 has no history now: Done (its status today) from its creation.
         ->and(($this->counts)($r))->toEqual(['To Do' => [0, 0, 0, 1], 'In Progress' => [0, 0, 0, 0], 'In Review' => [0, 0, 0, 0], 'Done' => [1, 1, 1, 1], 'Blocked' => [0, 0, 1, 0]])
         ->and($r['meta']['approximate'])->toBe(1);
+});
+
+test('a deleted status is counted under the category its history rows kept', function () {
+    $status = fn (string $name, StatusCategory $category) => Status::create(['workspace_id' => $this->web->workspace_id, 'name' => $name, 'category' => $category, 'color' => 'coral']);
+    $gone = [$status('Doing', StatusCategory::InProgress), $status('Parked', StatusCategory::ToDo), $status('Shipped', StatusCategory::Done)];
+    $one = $this->issues->resolve($this->ann, 'WEB-1');
+    foreach ($gone as $i => $s) {
+        IssueStatusHistory::forceCreate(['issue_id' => $one->id, 'to_status_id' => $s->id, 'to_category' => $s->category->value, 'via' => 'web', 'created_at' => ['2026-12-01', '2026-12-03', '2026-12-04'][$i].' 12:00:00']);
+    }
+    IssueStatusHistory::where('issue_id', $one->id)->whereNotIn('to_status_id', collect($gone)->pluck('id'))->delete();
+    collect($gone)->each->delete();
+    // A live status already holding one of the made-up names keeps its own row key.
+    $taken = $status('Deleted status (Done)', StatusCategory::Done);
+    IssueStatusHistory::where('issue_id', $this->issues->resolve($this->ann, 'WEB-4')->id)->update(['to_status_id' => $taken->id, 'to_category' => 'done']);
+
+    $ids = [];
+    DB::listen(function ($q) use (&$ids) {
+        str_contains($q->sql, 'from `statuses` where `id` in') && array_push($ids, ...$q->bindings);
+    });
+    $r = ($this->report)();
+    // Only real status ids are looked up, never the made-up "deleted-…" keys (MySQL would read those as 0).
+    expect($ids)->toBe([$taken->id]);
+    $deleted = collect($r['series'])->filter(fn ($s) => str_starts_with($s['key'], 'deleted-'));
+    expect($deleted->map(fn ($s) => [$s['name'], $s['category']])->values()->all())->toBe([['Deleted status (To do)', 'to_do'], ['Deleted status (In progress)', 'in_progress'], ['Deleted status (Done) *', 'done']])
+        ->and(($this->counts)($r))->toMatchArray([
+            'Deleted status (To do)' => [0, 0, 1, 0],
+            'Deleted status (In progress)' => [1, 1, 0, 0],
+            'Deleted status (Done) *' => [0, 0, 0, 1],
+            'Deleted status (Done)' => [0, 0, 1, 1],
+        ])->and($r['rows'][0])->toMatchArray(['Deleted status (In progress)' => 1, 'Deleted status (Done) *' => 0]);
 });

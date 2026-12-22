@@ -276,6 +276,9 @@ class WorkspaceSettingsController extends Controller
         $result = $this->members->reassign($workspace, $request->user(), $this->member($workspace, $user, deactivated: true), $request->validated('to'), $request->validated('items'));
         $count = count($result['applied']);
         $back = back()->with('bulk', ['result' => ['applied' => $result['applied'], 'skipped' => $result['skipped'], 'unchanged' => $result['unchanged']]]);
+        if ($result['refused']) {
+            $back->with('warning', $result['refused']);
+        }
 
         // One Undo for the batch (BulkEditService::undo), as the bulk edit bar's.
         return $result['undo'] ? $back->with('undo', [

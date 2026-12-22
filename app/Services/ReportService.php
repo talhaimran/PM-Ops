@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\SprintState;
+use App\Enums\StatusCategory;
 use App\Models\EstimateHistory;
 use App\Models\Issue;
 use App\Models\IssueScopeEvent;
@@ -303,20 +304,33 @@ class ReportService
         foreach ($days as $date => $t) {
             foreach ($issues as $h) {
                 if ($status = $this->statusAt($h, $t)) {
-                    $counts[$status[0] ?? 0][$date] = ($counts[$status[0] ?? 0][$date] ?? 0) + $this->value($h, $t, $measure);
+                    // A deleted status left no id on its history rows, only their category (1-R9).
+                    $key = $status[0] ?? "deleted-{$status[1]}";
+                    $counts[$key][$date] = ($counts[$key][$date] ?? 0) + $this->value($h, $t, $measure);
                 }
             }
         }
         $board = $project->statuses()->get()->unique('id');
-        $others = Status::whereIn('id', array_diff(array_keys($counts), $board->pluck('id')->all()))->orderBy('name')->get();
-        $statuses = $board->concat($others)->values();
-        if (isset($counts[0])) {
-            // A status since deleted (its history rows lost their status).
-            $statuses->push(new Status(['name' => 'Deleted status', 'category' => 'done']));
+        $others = Status::whereIn('id', array_diff(array_filter(array_keys($counts), is_int(...)), $board->pluck('id')->all()))->orderBy('name')->get();
+        $statuses = $board->concat($others)->mapWithKeys(fn (Status $s) => [$s->id => [$s->name, $s->category, $s->color]])->all();
+        foreach (['to_do' => 'To do', 'in_progress' => 'In progress', 'done' => 'Done'] as $category => $label) {
+            if (isset($counts["deleted-{$category}"])) {
+                $name = "Deleted status ({$label})";
+                // Rows are keyed by name, so a live status called that keeps its own.
+                while (in_array($name, array_column($statuses, 0), true)) {
+                    $name .= ' *';
+                }
+                $statuses["deleted-{$category}"] = [$name, StatusCategory::from($category), null];
+            }
         }
 
-        $series = $statuses->map(fn (Status $s) => [...$this->series((string) ($s->id ?? 0), $s->name, array_map(fn ($date) => ['x' => $date, 'y' => $this->num($counts[$s->id ?? 0][$date] ?? 0)], array_keys($days)), $s->color), 'category' => $s->category->value])->all();
-        $rows = array_map(fn ($date) => ['date' => $date, ...$statuses->mapWithKeys(fn (Status $s) => [$s->name => $this->num($counts[$s->id ?? 0][$date] ?? 0)])->all()], array_keys($days));
+        $series = $rows = [];
+        foreach ($statuses as $key => [$name, $category, $color]) {
+            $series[] = [...$this->series((string) $key, $name, array_map(fn ($date) => ['x' => $date, 'y' => $this->num($counts[$key][$date] ?? 0)], array_keys($days)), $color), 'category' => $category->value];
+        }
+        foreach (array_keys($days) as $date) {
+            $rows[] = ['date' => $date, ...collect($statuses)->mapWithKeys(fn (array $s, $key) => [$s[0] => $this->num($counts[$key][$date] ?? 0)])->all()];
+        }
 
         return [$from, $to, $limited, $series, $rows, []];
     }

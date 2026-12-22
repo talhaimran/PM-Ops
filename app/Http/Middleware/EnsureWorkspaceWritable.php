@@ -59,6 +59,12 @@ class EnsureWorkspaceWritable
         };
     }
 
+    /** A refusal as an MCP tool error's text: the sentence, then the same JSON as REST (as a conflict reads). */
+    public static function toolText(array $refusal): string
+    {
+        return $refusal['message']."\n\n".json_encode($refusal, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+
     /**
      * Inside a write's transaction: share-locks the workspace row and refuses (WorkspaceNotWritable) when it is suspended or
      * archived, so a suspension can't commit between this check and the write (3-R16). Take it after the write's project

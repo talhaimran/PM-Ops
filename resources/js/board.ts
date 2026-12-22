@@ -27,5 +27,8 @@ export const wipNote = (count: number, limit: number | null) => (limit === null 
 /** What a refused web move asks about: 2-D4 under `confirm`, a WIP limit (10-R10) under `wip_limit`. Empty: not a question. */
 export const moveQuestions = (errors: Record<string, string | undefined>) => [errors.confirm, errors.wip_limit].filter((t): t is string => !!t);
 
+/** A skipped issue's line: its key first, unless the reason already names it ("WEB is archived…" doesn't). */
+export const skipReason = ({ key, reason }: { key: string; reason: string }) => (new RegExp(`\\b${key}\\b`).test(reason) ? reason : `${key}: ${reason}`);
+
 /** 10-R9: the list query behind "N cleared · Show": the board's filters, the column's statuses and only cleared issues. */
 export const clearedQuery = (filter: Record<string, unknown>, statuses: string[]) => ({ ...filter, status: statuses, cleared: true });

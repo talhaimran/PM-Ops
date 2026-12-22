@@ -2,6 +2,7 @@
 
 use App\Enums\ProjectRole;
 use App\Events\ProjectChanged;
+use App\Http\Middleware\EnsureWorkspaceWritable;
 use App\Models\Activity;
 use App\Models\InboxItem;
 use App\Models\Issue;
@@ -9,9 +10,11 @@ use App\Models\Label;
 use App\Models\User;
 use App\Services\BulkEditService;
 use App\Services\ColumnService;
+use App\Services\CurrentWorkspace;
 use App\Services\IssueService;
 use App\Services\LinkService;
 use App\Services\SprintService;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Validation\ValidationException;
 
@@ -463,3 +466,49 @@ test('final review: replaying an edit Undo applies nothing, names the keys, and 
         ])
         ->and(($this->issue)('WEB-1')->priority->value)->toBe('low');
 });
+
+// Step 11 cleanup D1: a refusal partway through keeps the refusal visible and an Undo for exactly what was applied.
+test('a suspension or archive landing partway keeps an Undo for the applied issues only', function (string $refusedBy, array $changes) {
+    foreach (['One', 'Two', 'Three'] as $title) {
+        makeIssue($this->web, $this->ann, ['title' => $title]);
+    }
+    [$table, $column, $message] = $refusedBy === 'suspension'
+        ? ['workspaces', 'suspended_at', EnsureWorkspaceWritable::MESSAGES['suspended']]
+        : ['projects', 'archived_at', 'WEB is archived. Restore it to make changes.'];
+    $id = $table === 'workspaces' ? $this->web->workspace_id : $this->web->id;
+    // Lands with the first issue's write, so every later one is refused under its locks.
+    $armed = true;
+    Event::listen('eloquent.created: '.Activity::class, function () use (&$armed, $table, $column, $id) {
+        if ($armed) {
+            $armed = false;
+            DB::table($table)->where('id', $id)->update([$column => now()]);
+        }
+    });
+    $state = fn () => Issue::withTrashed()->orderBy('number')->get()->map(fn (Issue $i) => [$i->priority->value, $i->trashed()])->all();
+    $before = $state();
+    $items = array_map(fn ($n) => ['key' => "WEB-{$n}", 'version' => 1], [1, 2, 3]);
+
+    [$response, $bulk] = bulk('apply', ['items' => $items, 'changes' => $changes], $this->ann);
+    $response->assertRedirect(w('/search'))->assertSessionHas('warning', $message);
+    expect($bulk['result']['applied'])->toBe(['WEB-1'])
+        ->and(collect($bulk['result']['skipped'])->all())->toBe([['key' => 'WEB-2', 'reason' => $message], ['key' => 'WEB-3', 'reason' => $message]]);
+    $after = $state();
+    expect($after[0])->not->toBe($before[0])->and(array_slice($after, 1))->toBe(array_slice($before, 1));
+    $token = session('undo')['data']['token'];
+
+    // Refused while it lasts, and nothing changes.
+    [$response] = bulk('undo', ['token' => $token], $this->ann);
+    $response->assertSessionHas('warning');
+    expect($state())->toBe($after);
+
+    DB::table($table)->where('id', $id)->update([$column => null]);
+    app()->forgetInstance(CurrentWorkspace::class);
+    [$response] = bulk('undo', ['token' => $token], $this->ann);
+    $response->assertSessionMissing('warning');
+    expect($state())->toBe($before);
+})->with([
+    'suspension, update' => ['suspension', ['priority' => 'high']],
+    'suspension, delete' => ['suspension', ['delete' => true]],
+    'archive, update' => ['archive', ['priority' => 'high']],
+    'archive, delete' => ['archive', ['delete' => true]],
+]);

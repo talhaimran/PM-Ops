@@ -238,7 +238,7 @@ test('a suspended workspace refuses attach_file but still serves get_attachment 
 
     asToken($this->bobToken, ['Accept' => 'application/json, text/event-stream'])
         ->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => 'attach_file', 'arguments' => ['issue' => 'WEB-1', 'name' => 'a.txt', 'content_base64' => base64_encode('x')]]])
-        ->assertJsonPath('error.data.error', 'workspace_suspended');
+        ->assertJsonPath('result.isError', true)->assertSee('workspace_suspended');
     ($this->restUpload)($this->bobToken, UploadedFile::fake()->createWithContent('a.txt', 'x'))->assertForbidden()->assertJsonPath('error', 'workspace_suspended');
 
     expect(attachMcp($this->bobToken, 'get_attachment', ['id' => $png->id])['isError'])->toBeFalse();

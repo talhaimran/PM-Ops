@@ -189,13 +189,14 @@ class FieldValueService
 
     /**
      * 11-R10: the live fields on $issue's type that have a value, in type order, by key: option names, numbers, dates, true,
-     * text; a person as {name, email} (or {name} for webhooks, 7-D1).
+     * text; a person as {name, email} (or {name} for webhooks, 7-D1). Every value, reloading a filtered loadFor(); $asLoaded
+     * is for lists and boards, which show only what they loaded.
      *
      * @return array<string, mixed>
      */
-    public function present(Issue $issue, string $users = 'email'): array
+    public function present(Issue $issue, string $users = 'email', bool $asLoaded = false): array
     {
-        $this->loadFor([$issue]);
+        $asLoaded ? $this->loadFor([$issue]) : $this->loadAll($issue);
         $issue->loadMissing('issueType.fields');
         $values = $issue->fieldValues->groupBy('custom_field_id');
         $out = [];
@@ -245,7 +246,7 @@ class FieldValueService
     /** 11-R15: the CSV cells of $fields (columns()) for $issue: option names, a person's name, Yes, as text; null when empty. */
     public function cells(Issue $issue, Collection $fields): array
     {
-        $values = $this->present($issue);
+        $values = $this->present($issue, asLoaded: true);
 
         return $fields->map(fn (CustomField $f) => match (true) {
             ! array_key_exists($f->key, $values) => null,
@@ -266,7 +267,7 @@ class FieldValueService
      */
     public function cardFields(Issue $issue): array
     {
-        $values = $this->present($issue);
+        $values = $this->present($issue, asLoaded: true);
         $byId = $issue->fieldValues->keyBy('custom_field_id');
 
         return $issue->issueType->fields->where('on_card', true)->map(fn ($b) => $byId->get($b->custom_field_id)?->field)

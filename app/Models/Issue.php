@@ -45,7 +45,7 @@ class Issue extends Model
     /** Set by IssueResource::collection: whether the reader can see this issue's parent in another project (one query per page); never stored. */
     public ?bool $parentVisible = null;
 
-    /** Set by FieldValueService::loadFor when only some fields' values were loaded (lists, the board); the full readers reload. Never stored. */
+    /** Set by FieldValueService::loadFor when only some fields' values were loaded (lists, the board); every reader reloads unless it asks for them as loaded. Never stored. */
     public bool $partialValues = false;
 
     /** Set by IssueTreeService::children: more visible children exist than it returned; never stored. */

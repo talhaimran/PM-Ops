@@ -99,7 +99,7 @@ test('a path that may not release changes nothing: no webhook row, no audit row'
         $plain = makeAgent($t->ann, AgentLevel::Write)[1];
         $t->ws->forceFill(['suspended_at' => now()])->save();
 
-        return ($t->mcp)($plain, ['confirm' => true])->assertJsonPath('error.data.error', 'workspace_suspended');
+        return ($t->mcp)($plain, ['confirm' => true])->assertJsonPath('result.isError', true)->assertSee('workspace_suspended');
     }],
 ]);
 

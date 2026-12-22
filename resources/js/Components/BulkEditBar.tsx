@@ -4,7 +4,7 @@ import { selectClass } from '@/Components/IssueFormModal';
 import { isEmpty } from '@/customFields';
 import { fieldChoices } from '@/fieldColumns';
 import type { PageProps } from '@/types';
-import { moveQuestions } from '@/board';
+import { moveQuestions, skipReason } from '@/board';
 import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
@@ -321,7 +321,7 @@ export function Skipped({ items, heading }: { items: Skip[]; heading: string }) 
             <ul className="max-h-60 space-y-1 overflow-y-auto">
                 {items.map((s) => (
                     <li key={s.key} className="rounded-ctl bg-card-2 px-3 py-1.5 text-sm text-muted">
-                        {s.reason}
+                        {skipReason(s)}
                     </li>
                 ))}
             </ul>

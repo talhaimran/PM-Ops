@@ -26,8 +26,8 @@ export function undoTarget(toasts: Toast[]): Toast | undefined {
     return toasts.findLast((t) => t.undo);
 }
 
-/** True while focus is in a field, where ⌘Z and single-key shortcuts must stay with the browser. */
+/** True while focus is in a field you type or pick in (a checkbox is neither), where ⌘Z and single-key shortcuts must stay with the browser. */
 export function isTyping(target: unknown): boolean {
-    const el = target as { tagName?: string; isContentEditable?: boolean } | null;
-    return !!el && (el.isContentEditable === true || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName ?? ''));
+    const el = target as { tagName?: string; type?: string; isContentEditable?: boolean } | null;
+    return !!el && el.type !== 'checkbox' && (el.isContentEditable === true || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName ?? ''));
 }

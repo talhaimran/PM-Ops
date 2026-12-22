@@ -32,11 +32,11 @@ jobs:
       # v7.0.1 (MIT)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      # 2.40.0 (MIT). 8.4: composer.json allows ^8.3, but the locked Symfony 8 and Pest 5 packages need 8.4.
+      # 2.40.0 (MIT). 8.4: the lowest PHP composer.json allows (the locked Symfony 8 packages need 8.4.1).
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
         with:
           php-version: '8.4'
-          extensions: pdo_mysql
+          extensions: pdo_mysql, gd, exif
           coverage: none
 
       # v7.1.0 (MIT). No engines field in package.json, so the current LTS.
