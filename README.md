@@ -13,7 +13,7 @@ See [AGENTS.md](AGENTS.md) for how agents should use it. [SPEC.md](SPEC.md) is t
 
 ## Requirements
 
-- PHP 8.3+ (tested on 8.5) with `pdo_mysql`, `mbstring`, `intl`, `bcmath`
+- PHP 8.3+ (tested on 8.5) with `pdo_mysql`, `mbstring`, `intl`, `bcmath`, `gd` (with JPEG and WebP) and `exif` (attachments: images are re-encoded to drop location data)
 - Composer 2
 - MySQL 8+
 - Node 20+ and npm
