@@ -333,6 +333,21 @@ test('D2: a parent\'s delete, bulk delete or restore racing a retype of its lowe
         ->and(Issue::whereKey([$this->bug->id, $this->other->id])->count())->toBe($op === 'restore' ? 2 : 0);
 })->with(['delete', 'bulk delete', 'restore']);
 
+test('PR 113 review: a sub-task restored while its parent is being deleted never ends up live under a deleted parent', function (string $first) {
+    lowerIdSubtask($this);
+    app(IssueService::class)->delete($this->bug->refresh(), $this->ann);
+    $delete = "app(App\\Services\\IssueService::class)->delete(App\\Models\\Issue::with('project')->findOrFail({$this->other->id}), \$user)";
+    $restore = "app(App\\Services\\IssueService::class)->restore(App\\Models\\Issue::onlyTrashed()->with(['project', 'issueType'])->findOrFail({$this->bug->id}), \$user)";
+
+    // Both have seen the parent live before either gets the sub-task's row. A restore that wins is deleted again with the parent.
+    $out = $first === 'delete' ? racePair($this, $this->bug->id, $delete, $restore) : racePair($this, $this->bug->id, $restore, $delete);
+
+    expect($out)->toBe($first === 'delete'
+        ? ['saved', "refused: {$this->bug->key} is a sub-task of {$this->other->key}, which is deleted. Restore {$this->other->key} first."]
+        : ['saved', 'saved'])
+        ->and(Issue::whereKey([$this->bug->id, $this->other->id])->count())->toBe(0);
+})->with(['delete', 'restore']);
+
 test('D2: adding or removing a link between a parent and its lower-id sub-task, racing the parent\'s delete, never deadlocks', function (string $op) {
     lowerIdSubtask($this);
     if ($op === 'unlink') {

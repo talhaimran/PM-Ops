@@ -675,22 +675,23 @@ class IssueService
     {
         $issue->loadMissing('project');
         // Only a level −1 issue needs its parent back first; others come back on their own (9-R9).
-        $parent = $issue->parent_id && $issue->issueType->level < 0 ? Issue::onlyTrashed()->find($issue->parent_id) : null;
+        $parentId = $issue->issueType->level < 0 ? $issue->parent_id : null;
+        $ids = array_filter([...$this->withSubtaskIds($issue), $parentId]);
 
-        if ($parent) {
-            throw ValidationException::withMessages([
-                'issue' => "{$issue->key} is a sub-task of {$issue->project->key}-{$parent->number}, which is deleted. Restore {$issue->project->key}-{$parent->number} first.",
-            ]);
-        }
-
-        $ids = $this->withSubtaskIds($issue);
-
-        return DB::transaction(function () use ($issue, $actor, $ids) {
+        return DB::transaction(function () use ($issue, $actor, $ids, $parentId) {
             ProjectPolicy::lockWritable($issue->project_id);
             // As delete(): a restore that finds it restored already is the 404 a later request would get. Its sub-tasks go by
             // the deletion time read under the lock, not the caller's copy.
-            $row = $this->lockRows($ids)->get($issue->id);
+            $rows = $this->lockRows($ids);
+            $row = $rows->get($issue->id);
             $row?->trashed() || throw self::issueNotFound($issue);
+            // The parent is locked too, so it can't be deleted between this check and the restore (PR 113 review).
+            $parent = $parentId ? $rows->get($parentId) : null;
+            if ($parent?->trashed()) {
+                throw ValidationException::withMessages([
+                    'issue' => "{$issue->key} is a sub-task of {$issue->project->key}-{$parent->number}, which is deleted. Restore {$issue->project->key}-{$parent->number} first.",
+                ]);
+            }
             Issue::onlyTrashed()->whereKey($this->withSubtaskIds($issue))->where('deleted_at', $row->deleted_at)->restore();
             $issue->setAttribute('deleted_at', null)->syncOriginal();
             $this->activity->log($issue, $actor, 'restored');
