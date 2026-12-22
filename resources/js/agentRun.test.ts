@@ -26,3 +26,8 @@ test('long arguments are cut', () => {
     assert.equal(shortArgs({ a: 'x'.repeat(100) }).length, 81);
     assert.equal(shortArgs(undefined), '');
 });
+
+test('the run diff shows booleans as Yes/No', () => {
+    const d = describeChange({ kind: 'field', target: 'field:ok', before: { value: false }, after: { field: 'OK', value: true } } as never);
+    assert.deepEqual([d.before, d.after], ['No', 'Yes']);
+});

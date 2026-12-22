@@ -1,4 +1,5 @@
 import Checkbox from '@/Components/Checkbox';
+import InputError from '@/Components/InputError';
 import { type FieldChoice, columnsKey, fieldChoices, MAX_COLUMNS, parseSaved } from '@/fieldColumns';
 import type { PageProps } from '@/types';
 import { Popover, PopoverButton, PopoverPanel } from '@headlessui/react';
@@ -25,7 +26,7 @@ export default function ColumnPicker({ page, columns, onChange }: { page: string
 
     useEffect(() => {
         // A visit that came back with errors keeps them: a restoring visit would drop them (they are flashed once).
-        if (chosen.length > 0 || window.location.search.includes('columns=') || Object.keys(errors ?? {}).length > 0) return;
+        if (chosen.length > 0 || new URLSearchParams(window.location.search).has('columns') || Object.keys(errors ?? {}).length > 0) return;
         const saved = parseSaved(read(page), choices.map((c) => c.key));
         if (saved.length > 0) onChange(saved);
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -56,6 +57,7 @@ export default function ColumnPicker({ page, columns, onChange }: { page: string
                         <span className="truncate">{c.name}</span>
                     </label>
                 ))}
+                <InputError className="px-3 py-1.5" message={errors?.columns} />
             </PopoverPanel>
         </Popover>
     );

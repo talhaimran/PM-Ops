@@ -7,9 +7,9 @@ export const MAX_COLUMNS = 8;
 /** What the list needs of a field: the shared `field_defs` (per type) as one list, unique by key. */
 export type FieldChoice = Pick<FieldDef, 'key' | 'name' | 'type'>;
 
-export function fieldChoices(defs: Record<string, { fields: FieldChoice[] }>): FieldChoice[] {
-    const seen = new Map<string, FieldChoice>();
-    for (const { fields } of Object.values(defs ?? {})) for (const f of fields) if (!seen.has(f.key)) seen.set(f.key, { key: f.key, name: f.name, type: f.type });
+export function fieldChoices<F extends FieldChoice>(defs: Record<string, { fields: F[] }>): F[] {
+    const seen = new Map<string, F>();
+    for (const { fields } of Object.values(defs ?? {})) for (const f of fields) if (!seen.has(f.key)) seen.set(f.key, f);
     return [...seen.values()];
 }
 
@@ -20,7 +20,7 @@ export const columnsKey = (page: string) => `pm.columns.${page}`;
 export function parseSaved(raw: string | null, valid: string[]): string[] {
     try {
         const list = JSON.parse(raw ?? '');
-        return Array.isArray(list) ? list.filter((k): k is string => typeof k === 'string' && valid.includes(k)).slice(0, MAX_COLUMNS) : [];
+        return Array.isArray(list) ? [...new Set(list.filter((k): k is string => typeof k === 'string' && valid.includes(k)))].slice(0, MAX_COLUMNS) : [];
     } catch {
         return [];
     }

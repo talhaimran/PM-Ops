@@ -2,6 +2,7 @@ import DangerButton from '@/Components/DangerButton';
 import CustomFieldInput from '@/Components/CustomFieldInput';
 import { selectClass } from '@/Components/IssueFormModal';
 import { isEmpty } from '@/customFields';
+import { fieldChoices } from '@/fieldColumns';
 import type { PageProps } from '@/types';
 import { moveQuestions } from '@/board';
 import Modal from '@/Components/Modal';
@@ -78,8 +79,7 @@ export default function BulkEditBar({
     // 11-R16: a custom field is Set to a value (shaped as the field's input gives it) or Cleared.
     const [mode, setMode] = useState<'set' | 'clear'>('set');
     const [fieldValue, setFieldValue] = useState<unknown>(null);
-    const defs = Object.values(usePage<PageProps>().props.field_defs ?? {}).flatMap((d) => d.fields);
-    const live = defs.filter((f, i) => defs.findIndex((g) => g.key === f.key) === i);
+    const live = fieldChoices(usePage<PageProps>().props.field_defs);
     const custom = field.startsWith('cf:') ? live.find((f) => f.key === field.slice(3)) : undefined;
     const [preview, setPreview] = useState<Preview | null>(null);
     const [result, setResult] = useState<{ applied: number; skipped: Skip[]; unchanged: string[] } | null>(null);

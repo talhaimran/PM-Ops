@@ -31,7 +31,7 @@ class IssueListRequest extends BoardFilterRequest
             'go' => ['nullable', 'boolean'],
             'fields' => ['nullable', 'string', 'max:500'],
             // 11-R15: field columns on the list, Search and the CSV export (FieldValueService::columns).
-            'columns' => ['bail', 'nullable', 'string', 'max:500', fn (string $attribute, mixed $value, \Closure $fail) => count(array_filter(array_map('trim', explode(',', $value)))) > 8 && $fail('Pick up to 8 field columns.')],
+            'columns' => ['bail', 'nullable', 'string', 'max:500', fn (string $attribute, mixed $value, \Closure $fail) => count(array_unique(array_filter(array_map(fn ($k) => strtolower(trim($k)), explode(',', $value))))) > 8 && $fail('Pick up to 8 field columns.')],
         ];
     }
 

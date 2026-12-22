@@ -7,6 +7,7 @@ use App\Services\CustomFieldService;
 use App\Services\FieldValueService;
 use App\Services\IssueService;
 use App\Services\IssueTypeService;
+use App\Support\FieldCatalog;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 
@@ -147,4 +148,20 @@ test('B5 a field sort looks the field up once per list request', function () {
     $log = queriesOf(fn () => $this->actingAs($this->ann)->get(w('/projects/WEB/issues?sort=field.metric_1'))->assertOk());
 
     expect(collect($log)->filter(fn ($q) => preg_match('/from `custom_fields` where `workspace_id` = \? and `custom_fields`\.`archived_at` is null and `key` = \?/', $q))->count())->toBe(1);
+});
+
+// B6: tidies.
+test('columns= with nine copies of one key counts as one column', function () {
+    $key = $this->ws->customFields()->where('name', 'Metric 1')->value('key');
+    $this->actingAs($this->ann)->get(w('/search?columns='.implode(',', array_fill(0, 9, $key))))->assertOk()->assertSessionDoesntHaveErrors();
+    $this->actingAs($this->ann)->get(w('/search?columns='.implode(',', array_map(fn ($n) => "k{$n}", range(1, 9)))))->assertSessionHasErrors('columns');
+});
+
+test('the Add a field library lists catalog fields in catalog order and own fields last', function () {
+    $keys = collect($this->actingAs($this->ann)->get(w('/settings/issue-types'))->assertOk()->viewData('page')['props']['library'])->pluck('key');
+    $catalog = array_column(FieldCatalog::FIELDS, 'key');
+    $own = $keys->reject(fn ($k) => in_array($k, $catalog))->values();
+    expect($own)->not->toBeEmpty();
+    expect($keys->take($keys->count() - $own->count())->values()->all())->toBe(array_values(array_intersect($catalog, $keys->all())));
+    expect($keys->take(-$own->count())->values()->all())->toBe($own->all());
 });

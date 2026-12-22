@@ -2,7 +2,7 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import SavedFilters from '@/Components/SavedFilters';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
-import { activeFields, addable, chipValue, customDefs, goneDefs, type Estimate, FIELD_DEFS, type FieldDef, type Filter, type FilterOptions, type FilterValue, flattenFilter, nestFilter, presetRanges, type Range, type SavedFilterItem, withField } from '@/filters';
+import { activeFields, isNumber, addable, chipValue, customDefs, goneDefs, type Estimate, FIELD_DEFS, type FieldDef, type Filter, type FilterOptions, type FilterValue, flattenFilter, nestFilter, presetRanges, type Range, type SavedFilterItem, withField } from '@/filters';
 import { Listbox, ListboxButton, ListboxOption, ListboxOptions, Menu, MenuButton, MenuItem, MenuItems, Popover, PopoverButton, PopoverPanel } from '@headlessui/react';
 import { usePage } from '@inertiajs/react';
 import { Check, Plus, Search, Sparkles, X } from 'lucide-react';
@@ -23,13 +23,13 @@ const forms = {
         inputs: [{ name: 'min', label: 'At least' }, { name: 'max', label: 'At most' }],
         hint: "In each issue's project unit (points or hours)",
         read: (v: Estimate) => ({ min: v.min?.toString() ?? '', max: v.max?.toString() ?? '' }),
-        parse: (t: Record<string, string>): Estimate => Object.fromEntries(Object.entries(t).filter(([, v]) => v.trim() !== '' && !isNaN(Number(v)) && Number(v) >= 0).map(([k, v]) => [k, Number(v)])),
+        parse: (t: Record<string, string>): Estimate => Object.fromEntries(Object.entries(t).filter(([, v]) => v.trim() !== '' && isNumber(v) && Number(v) >= 0).map(([k, v]) => [k, Number(v)])),
     },
     number: {
         inputs: [{ name: 'min', label: 'At least' }, { name: 'max', label: 'At most' }],
         hint: 'A number; negatives are fine',
         read: (v: Estimate) => ({ min: v.min?.toString() ?? '', max: v.max?.toString() ?? '' }),
-        parse: (t: Record<string, string>): Estimate => Object.fromEntries(Object.entries(t).filter(([, v]) => v.trim() !== '' && !isNaN(Number(v))).map(([k, v]) => [k, Number(v)])),
+        parse: (t: Record<string, string>): Estimate => Object.fromEntries(Object.entries(t).filter(([, v]) => isNumber(v)).map(([k, v]) => [k, Number(v)])),
     },
     keys: {
         inputs: [{ name: 'keys', label: 'Issue keys' }],
