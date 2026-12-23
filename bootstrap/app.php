@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\GithubWebhookController;
+use App\Http\Middleware\EndStaleSessions;
 use App\Http\Middleware\EndSupportSession;
 use App\Http\Middleware\EnsureWorkspaceWritable;
 use App\Http\Middleware\HandleInertiaRequests;
@@ -43,8 +44,9 @@ return Application::configure(basePath: dirname(__DIR__))
             EndSupportSession::class,
             EnsureWorkspaceWritable::class,
         ]);
+        $middleware->authenticateSessions();
 
-        $middleware->alias(['workspace' => ResolveWorkspace::class, 'require-2fa' => RequireTwoFactor::class]);
+        $middleware->alias(['auth.session' => EndStaleSessions::class, 'workspace' => ResolveWorkspace::class, 'require-2fa' => RequireTwoFactor::class]);
 
         // The workspace must be known before {project:key} is bound, and after auth.
         $middleware->prependToPriorityList(before: SubstituteBindings::class, prepend: UseCurrentWorkspace::class);

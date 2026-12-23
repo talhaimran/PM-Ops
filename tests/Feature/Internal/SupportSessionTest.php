@@ -244,3 +244,13 @@ test('the idempotency cache holds no plaintext support URL, and a replay still r
     expect($stored)->not->toBeNull()->and(serialize($stored))->not->toContain(basename($url));
     expect(startSupport($this, [], 'support-key')->assertCreated()->assertHeader('Idempotent-Replayed', 'true')->json('data.url'))->toBe($url);
 });
+
+test('the target changing their password does not end a support session', function () {
+    openSupportUrl($this, startSupport($this)->json('data.url'));
+    $this->get('/acme/dashboard')->assertOk();
+
+    $this->target->update(['password' => 'another-long-password']);
+    app('auth')->forgetGuards();
+
+    $this->get('/acme/dashboard')->assertOk();
+});
