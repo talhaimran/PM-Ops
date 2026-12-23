@@ -14,13 +14,13 @@ beforeEach(function () {
     $this->jars = [];
 
     /** One request from the browser called $device, which has its own cookies and session, as in production. */
-    $this->from = function (string $device, string $method, string $url, array $data = []): TestResponse {
+    $this->from = function (string $device, string $method, string $url, array $data = [], array $server = []): TestResponse {
         app('session')->forgetDrivers();
         app()->forgetInstance('session.store');
         app('auth')->forgetGuards();
         app('cookie')->flushQueuedCookies();
         $this->defaultCookies = $this->jars[$device] ?? [];
-        $response = $this->call($method, $url, $data, $this->prepareCookiesForRequest());
+        $response = $this->call($method, $url, $data, $this->prepareCookiesForRequest(), [], $server);
         foreach ($response->headers->getCookies() as $cookie) {
             if ($cookie->isCleared()) {
                 unset($this->jars[$device][$cookie->getName()]);
@@ -64,6 +64,14 @@ test('a signed-out tab that saves goes to the login page', function () {
     expect($this->user->fresh()->name)->not->toBe('Thief');
 });
 
+test('a signed-out tab that asks for JSON gets a 401', function () {
+    ($this->signIn)('mine');
+    ($this->signIn)('thief');
+    ($this->change)('mine');
+
+    ($this->from)('thief', 'GET', '/profile', [], ['HTTP_ACCEPT' => 'application/json'])->assertUnauthorized();
+});
+
 test('resetting the password signs out every session', function () {
     ($this->signIn)('mine');
     ($this->signIn)('thief');
@@ -81,6 +89,7 @@ test('a stolen "remember me" cookie stops working too, and this browser keeps it
         unset($this->jars[$device][config('session.cookie')]);
     };
     $expireSession('thief');
+    ($this->from)('thief', 'GET', '/profile')->assertOk();
     ($this->from)('thief', 'GET', '/profile')->assertOk();
 
     ($this->change)('mine');
@@ -109,17 +118,33 @@ test('someone who had no password signs out every session by setting their first
     ($this->from)('thief', 'GET', '/profile')->assertRedirect('/login');
 });
 
-test('a session from before the deploy stays signed in, and a later change ends it', function () {
+test('a session with no record of its password is signed out, so one from before the deploy cannot adopt a new password', function (bool $changed) {
     ($this->signIn)('old');
-    $id = $this->jars['old'][config('session.cookie')];
     $store = app('session.store');
-    $store->setId($id);
+    $store->setId($this->jars['old'][config('session.cookie')]);
     $store->start();
     $store->forget('password_hash_web');
     $store->save();
+    if ($changed) {
+        ($this->signIn)('mine');
+        ($this->change)('mine');
+    }
 
-    ($this->from)('old', 'GET', '/profile')->assertOk();
-    ($this->signIn)('mine');
-    ($this->change)('mine');
     ($this->from)('old', 'GET', '/profile')->assertRedirect('/login');
+    ($this->from)('old', 'GET', '/profile')->assertRedirect('/login');
+})->with(['password changed before its next visit' => true, 'password not changed' => false]);
+
+test('a sign-in with no password that loads no page before the first password is set does not survive it', function () {
+    $this->user->forceFill(['password' => null])->save();
+    app('session')->forgetDrivers();
+    app()->forgetInstance('session.store');
+    app('auth')->forgetGuards();
+    Auth::guard('web')->login($this->user->fresh());
+    $session = app('session.store');
+    $session->save();
+    $this->jars['thief'] = [config('session.cookie') => $session->getId()];
+
+    ($this->reset)();
+
+    ($this->from)('thief', 'GET', '/profile')->assertRedirect('/login');
 });
