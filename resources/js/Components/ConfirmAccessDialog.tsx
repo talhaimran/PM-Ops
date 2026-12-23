@@ -20,6 +20,7 @@ export default function ConfirmAccessDialog() {
     const [ways, setWays] = useState<Ways | null>(null);
     const [open, setOpen] = useState(false);
     const input = useRef<HTMLInputElement>(null);
+    const box = useRef<HTMLFormElement>(null);
     const form = useForm({ password: '', stay: true });
 
     useEffect(() => {
@@ -29,6 +30,16 @@ export default function ConfirmAccessDialog() {
         // Take it out of this history entry, or Back would open the dialog again.
         router.replace({ props: (props) => ({ ...props, flash: { ...(props.flash as object), confirmAccess: null } }), preserveScroll: true, preserveState: true });
     }, [flash?.confirmAccess]);
+
+    // A confirm underneath (new token) closes a moment later and hands the focus to the button behind; keep it here.
+    useEffect(() => {
+        if (!open) return;
+        const keep = (e: FocusEvent) => {
+            if (!box.current?.contains(e.target as Node)) input.current?.focus();
+        };
+        document.addEventListener('focusin', keep);
+        return () => document.removeEventListener('focusin', keep);
+    }, [open]);
 
     const close = () => {
         setOpen(false);
@@ -48,8 +59,8 @@ export default function ConfirmAccessDialog() {
     };
 
     return (
-        <Modal show={open} onClose={close} maxWidth="md">
-            <form onSubmit={submit} className="space-y-4 p-6">
+        <Modal show={open} onClose={close} maxWidth="md" initialFocus={input}>
+            <form ref={box} onSubmit={submit} className="space-y-4 p-6">
                 <DialogTitle className="text-heading-2xl text-text">Confirm it’s you</DialogTitle>
                 {ways?.hasPassword ? (
                     <>

@@ -13,7 +13,7 @@
 1. A route marked `confirm-access` (`App\Http\Middleware\ConfirmAccess`) needs `auth.password_confirmed_at` in the session to be at most `auth.password_timeout` seconds old (`AUTH_PASSWORD_TIMEOUT`, default 7200).
 2. That time is set by a sign-in (the `Login` listener in `AppServiceProvider`: password, two-factor, Google, GitHub, registration), by `POST /confirm-password`, and by linking or re-using one's own Google or GitHub account while signed in. A "remember me" visit doesn't set it.
 3. Too old: nothing is saved. The web goes back with the form error `confirm_access` and the flash `confirmAccess: {hasPassword, providers}`; JSON gets 423.
-4. `ConfirmAccessDialog` opens on that flash, on top of the form, which keeps its content. The person enters the password and presses the original button again. It is mounted in `AuthenticatedLayout` and on the OAuth consent page.
+4. `ConfirmAccessDialog` opens on that flash, on top of the form, which keeps its content. The person enters the password and presses the original button again. It is mounted in `AuthenticatedLayout` and on the OAuth consent page. While it is open it keeps the focus: a confirm that was open underneath closes a moment later and would hand the focus to the page.
 5. Wrong passwords use `App\Rules\CurrentPassword`: five a minute per person, across every form.
 6. Someone with no password confirms through a linked provider. That leaves the page and lands on the profile.
 
