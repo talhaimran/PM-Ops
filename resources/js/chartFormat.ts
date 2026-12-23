@@ -11,3 +11,6 @@ export function formatCells(values: unknown[]): (string | number | boolean | nul
         return (days.get(v.slice(0, 10)) ?? 0) > 1 ? `${date}, ${new Date(v).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })}` : date;
     });
 }
+
+/** A report row's columns. JavaScript lists whole-number keys (a status called "7") first, so put `date` back in front. */
+export const rowKeys = (row: object) => Object.keys(row).sort((a, b) => Number(b === 'date') - Number(a === 'date'));

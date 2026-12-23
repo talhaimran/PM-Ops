@@ -6,6 +6,7 @@ import { selectClass } from '@/Components/IssueFormModal';
 import { ProjectHeader } from '@/Components/ProjectNav';
 import SecondaryButton from '@/Components/SecondaryButton';
 import { downloadPng, exportName } from '@/chartExport';
+import { rowKeys } from '@/chartFormat';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Project } from '@/types';
 import InputError from '@/Components/InputError';
@@ -199,7 +200,7 @@ export default function Reports({
                             data.rows.length === 0 ? (
                                 <p className="text-muted">No issues in this range.</p>
                             ) : (
-                                <ChartTable rows={data.rows} columns={Object.keys(data.rows[0]).map((k) => [k, humanize(k)])} />
+                                <ChartTable rows={data.rows} columns={rowKeys(data.rows[0]).map((k) => [k, humanize(k)])} />
                             )
                         ) : (
                             <div ref={chart}>{chartFor(data, (series) => summaryOf(titles[report], unitName, series))}</div>
