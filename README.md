@@ -132,6 +132,7 @@ How it behaves:
 - A provider links to an existing account only when that account's email is verified; otherwise sign in with the password, verify the email, then link it from the profile.
 - If one of your workspaces doesn't allow the method you signed in with, you can't link a provider or change your email in that session.
 - Changing your password signs you out everywhere except the browser you changed it in; resetting it by email signs you out everywhere. Agents' tokens and OAuth connections keep working: revoke the agent to stop those.
+- Creating lasting access asks for your password if you last signed in or confirmed more than two hours ago (`AUTH_PASSWORD_TIMEOUT`, in seconds, default `7200`): creating, editing or resuming an agent, a new agent token, connecting an MCP client, the agent policy, inviting people, changing a workspace role, reactivating someone, webhooks and the AI provider. Pausing, revoking and removing never ask. With no password, confirm through your linked Google or GitHub account.
 - Changing your email needs your current password. If you only sign in with Google or GitHub, set one first: sign out and use *Forgot password*. Five wrong passwords in a minute, counted across every form that asks a signed-in person for one, pause those forms until the minute is over.
 
 ## Running

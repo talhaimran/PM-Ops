@@ -1,5 +1,6 @@
 import ApplicationLogo from '@/Components/ApplicationLogo';
 import Avatar from '@/Components/Avatar';
+import ConfirmAccessDialog from '@/Components/ConfirmAccessDialog';
 import ConflictDialog from '@/Components/ConflictDialog';
 import PlanLimitDialog from '@/Components/PlanLimitDialog';
 import NotificationBell from '@/Components/NotificationBell';
@@ -260,6 +261,7 @@ export default function Authenticated({
             <Toaster />
             <PlanLimitDialog />
             <ConflictDialog />
+            <ConfirmAccessDialog />
         </div>
     );
 }
