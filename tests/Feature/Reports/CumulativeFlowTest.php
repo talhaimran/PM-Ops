@@ -102,3 +102,21 @@ test('a deleted status is counted under the category its history rows kept', fun
             'Deleted status (Done)' => [0, 0, 1, 1],
         ])->and($r['rows'][0])->toMatchArray(['Deleted status (In progress)' => 1, 'Deleted status (Done) *' => 0]);
 });
+
+test('a status named "date" keeps its own row key, so it never overwrites the day', function () {
+    ($this->at)('2026-12-01 09:00:00');
+    $named = fn (string $name) => Status::create(['workspace_id' => $this->web->workspace_id, 'name' => $name, 'category' => StatusCategory::InProgress, 'color' => null]);
+    [$date, $star] = [$named('date'), $named('date *')];
+    foreach ([[1, $date], [4, $star]] as [$n, $status]) {
+        IssueStatusHistory::where('issue_id', $this->issues->resolve($this->ann, "WEB-{$n}")->id)->update(['to_status_id' => $status->id, 'to_category' => 'in_progress']);
+    }
+    ($this->at)('2026-12-05 10:00:00');
+
+    $r = ($this->report)();
+    expect(collect($r['rows'])->pluck('date')->all())->toBe(['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04'])
+        ->and($r['rows'][2])->toMatchArray(['date *' => 1, 'date * *' => 1])
+        ->and(collect($r['series'])->pluck('name')->all())->toContain('date', 'date *');
+
+    $csv = $this->actingAs($this->ann)->get(w('/projects/WEB/reports/cumulative_flow.csv?from=2026-12-01&to=2026-12-04'))->assertOk()->streamedContent();
+    expect($csv)->toContain('2026-12-03');
+});

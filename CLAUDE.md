@@ -54,7 +54,7 @@ Spec section 5 lists the conventions for all new code; these are how step 0 buil
 - Done is one rule: `ApprovalService::needsApproval` (an agent moving into a Done-category status). Every agent move path calls it and opens a request via `requestDone`; don't compare column positions elsewhere.
 - Deletes go through `ProjectPolicy::remove` / `removeColumn` and `canDelete()`. Project settings, columns, members and invitations are people-only for agents (A-D2).
 - `AiSettingsService::key()` is the only reader of the AI key; `AiEndpoint` holds the endpoint rules and ranges. `PM_AI_*` env is used only when complete (`envWarning()` says why not).
-- MCP OAuth: `config/mcp.php` allowlists redirects (`PM_MCP_REDIRECT_DOMAINS` / `_SCHEMES`); consent applies the workspace's rules. Keep the allowlist narrow.
+- MCP OAuth: `config/mcp.php` allowlists redirects (`PM_MCP_REDIRECT_DOMAINS` / `_SCHEMES`); consent applies the workspace's rules. Keep the allowlist narrow. `PM_MCP_ALLOWED_ORIGINS` (exact, empty by default, no `*`) adds to the origins `/mcp` accepts.
 - Demo seed: the "Demo token" agent and one pending approval (WEB-5 to Done) are made through the services, so keep it that way.
 
 ## Agent runs (step B)
