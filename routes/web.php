@@ -107,10 +107,10 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
     Route::post('/settings/agents/{agent}/regenerate', [AgentController::class, 'regenerate'])->name('agents.regenerate')->middleware('confirm-access')->whereNumber('agent');
     Route::delete('/settings/agents/{agent}', [AgentController::class, 'revoke'])->name('agents.revoke')->whereNumber('agent');
     Route::get('/settings/agents/roles', [AgentRoleController::class, 'index'])->name('agents.roles');
-    Route::post('/settings/agents/roles', [AgentRoleController::class, 'store'])->name('agents.roles.store');
-    Route::patch('/settings/agents/roles/{role}', [AgentRoleController::class, 'update'])->name('agents.roles.update')->whereNumber('role');
+    Route::post('/settings/agents/roles', [AgentRoleController::class, 'store'])->name('agents.roles.store')->middleware('confirm-access');
+    Route::patch('/settings/agents/roles/{role}', [AgentRoleController::class, 'update'])->name('agents.roles.update')->middleware('confirm-access')->whereNumber('role');
     Route::delete('/settings/agents/roles/{role}', [AgentRoleController::class, 'destroy'])->name('agents.roles.destroy')->whereNumber('role');
-    Route::patch('/settings/agents/roles/{role}/apply', [AgentRoleController::class, 'apply'])->name('agents.roles.apply')->whereNumber('role');
+    Route::patch('/settings/agents/roles/{role}/apply', [AgentRoleController::class, 'apply'])->name('agents.roles.apply')->middleware('confirm-access')->whereNumber('role');
 
     Route::get('/settings/general', [WorkspaceSettingsController::class, 'general'])->name('settings.general');
     Route::patch('/settings/general', [WorkspaceSettingsController::class, 'update'])->name('settings.general.update');
@@ -146,7 +146,7 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
     Route::post('/settings/groups', [GroupController::class, 'store'])->name('groups.store');
     Route::patch('/settings/groups/{group}', [GroupController::class, 'update'])->name('groups.update')->whereNumber('group');
     Route::delete('/settings/groups/{group}', [GroupController::class, 'destroy'])->name('groups.destroy')->whereNumber('group');
-    Route::post('/settings/groups/{group}/members', [GroupController::class, 'addMembers'])->name('groups.members.store')->whereNumber('group');
+    Route::post('/settings/groups/{group}/members', [GroupController::class, 'addMembers'])->name('groups.members.store')->middleware('confirm-access')->whereNumber('group');
     Route::delete('/settings/groups/{group}/members/{user}', [GroupController::class, 'removeMember'])->name('groups.members.destroy')->whereNumber(['group', 'user']);
     Route::get('/settings/audit-log', [AuditLogController::class, 'index'])->name('settings.audit-log');
     Route::get('/settings/usage', UsageController::class)->name('settings.usage');
@@ -299,10 +299,10 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
         Route::delete('/', [ProjectController::class, 'destroy'])->name('destroy');
         Route::post('/invitations', [ProjectMemberController::class, 'invite'])->name('invitations.store')->middleware('confirm-access')->middleware('throttle:invites');
         Route::delete('/invitations/{invitation}', [ProjectMemberController::class, 'revoke'])->name('invitations.destroy')->scopeBindings();
-        Route::patch('/members/{user}', [ProjectMemberController::class, 'update'])->name('members.update');
+        Route::patch('/members/{user}', [ProjectMemberController::class, 'update'])->name('members.update')->middleware('confirm-access');
         Route::delete('/members/{user}', [ProjectMemberController::class, 'destroy'])->name('members.destroy');
-        Route::post('/groups', [GroupController::class, 'attach'])->name('groups.store');
-        Route::patch('/groups/{group}', [GroupController::class, 'changeRole'])->name('groups.update')->whereNumber('group');
+        Route::post('/groups', [GroupController::class, 'attach'])->name('groups.store')->middleware('confirm-access');
+        Route::patch('/groups/{group}', [GroupController::class, 'changeRole'])->name('groups.update')->middleware('confirm-access')->whereNumber('group');
         Route::delete('/groups/{group}', [GroupController::class, 'detach'])->name('groups.destroy')->whereNumber('group');
     });
 });

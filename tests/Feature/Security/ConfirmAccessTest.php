@@ -2,8 +2,12 @@
 
 use App\Enums\ProjectRole;
 use App\Models\Agent;
+use App\Models\AgentRole;
 use App\Models\User;
+use App\Services\AgentRoleService;
 use App\Services\AgentService;
+use App\Services\GroupService;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Route;
 use Laravel\Socialite\Facades\Socialite;
@@ -14,10 +18,39 @@ use Laravel\Socialite\Two\User as SocialiteUser;
 
 const CONFIRM_ROUTES = [
     'agents.store', 'agents.update', 'agents.resume', 'agents.regenerate', 'passport.authorizations.approve', 'settings.agent-policy.update',
+    'agents.roles.store', 'agents.roles.update', 'agents.roles.apply',
     'settings.invitations.store', 'settings.invitations.resend', 'projects.invitations.store',
-    'settings.members.update', 'settings.members.reactivate',
+    'settings.members.update', 'settings.members.reactivate', 'projects.members.update',
+    'groups.members.store', 'projects.groups.store', 'projects.groups.update',
     'projects.webhooks.store', 'projects.webhooks.update', 'projects.webhooks.rotate',
     'settings.ai.update',
+];
+
+// Every other write to settings, people, agents, webhooks, GitHub or the account, each looked at and left out on purpose.
+const NO_CONFIRM_ROUTES = [
+    // Takes access away: must stay quick in an emergency.
+    'agents.pause', 'agents.revoke', 'agents.roles.destroy', 'passport.authorizations.deny', 'settings.ai.destroy',
+    'settings.members.deactivate', 'settings.members.destroy', 'projects.members.destroy',
+    'groups.destroy', 'groups.members.destroy', 'projects.groups.destroy',
+    'settings.invitations.destroy', 'projects.invitations.destroy',
+    'projects.webhooks.destroy', 'projects.github.destroy', 'social.unlink', 'settings.destroy', 'profile.destroy',
+    // An empty group or its name gives nobody anything; joining only gives an Owner or Admin what they can take anyway.
+    'groups.store', 'groups.update', 'projects.join',
+    // Only sends to a webhook that already exists. GitHub connections only bring data in.
+    'projects.webhooks.test', 'projects.webhooks.resend', 'projects.github.store', 'projects.github.update',
+    // Limits, switches and sign-in rules: they give no person, token or address access.
+    'settings.ai.cap', 'settings.ai.mode-c', 'settings.ai.run-limits', 'settings.general.update', 'settings.security.update', 'settings.sign-in-methods.update',
+    // Asks for the password itself or is part of signing in. Known gap: two-factor.confirm finishes a started setup without it (PROGRESS.md).
+    'password.update', 'password.email', 'password.store', 'profile.update', 'two-factor.enable', 'two-factor.disable', 'two-factor.confirm', 'two-factor.recovery-codes',
+    'two-factor.login.store',
+    // Accepting an invitation someone else sent.
+    'invitations.accept', 'invitations.join',
+    // How work is organised, not who can see it.
+    'settings.members.reassign', 'settings.members.reassign.preview', 'projects.category', 'settings.logo.store', 'settings.logo.destroy',
+    'categories.store', 'categories.update', 'categories.destroy', 'categories.move',
+    'fields.store', 'fields.update', 'fields.destroy', 'fields.archive', 'fields.restore',
+    'issue-types.store', 'issue-types.presets', 'issue-types.update', 'issue-types.destroy', 'issue-types.fields', 'issue-types.template',
+    'statuses.update', 'statuses.destroy', 'statuses.merge',
 ];
 
 beforeEach(function () {
@@ -35,10 +68,23 @@ test('exactly the routes that create lasting access ask for a recent password', 
     expect($asking)->toBe(collect(CONFIRM_ROUTES)->sort()->values()->all());
 });
 
+test('every write to settings, people, agents, webhooks or the account is on one of the two lists', function () {
+    $sensitive = '#(^|/)(settings|members|groups|invitations|webhooks|github|join|agents|oauth|profile|password|reset-password|forgot-password|two-factor[a-z-]*)(/|$)#';
+    $names = collect(Route::getRoutes())
+        ->filter(fn ($r) => array_diff($r->methods(), ['GET', 'HEAD', 'OPTIONS']) && in_array('web', $r->gatherMiddleware(), true) && preg_match($sensitive, $r->uri()))
+        ->map(fn ($r) => $r->getName() ?? $r->uri())->unique()->sort()->values()->all();
+
+    // A new route here: does it leave access behind that outlives the session? Then CONFIRM_ROUTES and the middleware.
+    expect($names)->toBe(collect([...CONFIRM_ROUTES, ...NO_CONFIRM_ROUTES])->sort()->values()->all());
+});
+
 test('without a recent password each one is refused and changes nothing', function (string $method, Closure $path, array $data) {
     [$agent] = app(AgentService::class)->create($this->owner, ['name' => 'Old', 'level' => 'read']);
     $this->member = User::factory()->create();
     addMember($this->project, $this->member, ProjectRole::Member);
+    $this->role = app(AgentRoleService::class)->create($this->ws, $this->owner, ['name' => 'Tidy', 'instructions' => 'Tidy up.', 'allowed_tools' => ['read_issue']]);
+    [$this->attached, $this->loose] = array_map(fn ($h) => app(GroupService::class)->create($this->ws, $this->owner, ['name' => $h, 'handle' => $h]), ['attached', 'loose']);
+    app(GroupService::class)->attach($this->project, $this->attached, ProjectRole::Viewer, $this->owner);
     $hash = $agent->token()->value('token');
 
     $this->actingAs($this->owner)->withSession(['auth.password_confirmed_at' => 0])
@@ -49,6 +95,10 @@ test('without a recent password each one is refused and changes nothing', functi
     expect(Agent::count())->toBe(1)->and($agent->fresh()->permission_level->value)->toBe('read')
         ->and($agent->token()->value('token'))->toBe($hash)
         ->and($this->member->workspaceRole($this->ws)->value)->toBe('member');
+    expect(AgentRole::where('workspace_id', $this->ws->id)->get(['name', 'instructions', 'apply_mode'])->toArray())->toEqual([['name' => 'Tidy', 'instructions' => 'Tidy up.', 'apply_mode' => 'propose']])
+        ->and(DB::table('project_user')->where('user_id', $this->member->id)->value('role'))->toBe('member')
+        ->and(DB::table('group_project')->get(['group_id', 'role'])->map(fn ($r) => (array) $r)->all())->toEqual([['group_id' => $this->attached->id, 'role' => 'viewer']])
+        ->and($this->attached->members()->count())->toBe(0);
     $this->assertDatabaseCount('workspace_invitations', 0);
     $this->assertDatabaseCount('webhooks', 0);
     $this->assertDatabaseCount('ai_providers', 0);
@@ -60,6 +110,13 @@ test('without a recent password each one is refused and changes nothing', functi
     'invite to the workspace' => ['post', fn () => '/acme/settings/members/invitations', ['email' => 'thief@example.com', 'role' => 'admin']],
     'invite to a project' => ['post', fn () => '/acme/projects/WEB/invitations', ['email' => 'thief@example.com', 'role' => 'admin']],
     'promote a member' => ['patch', fn ($t) => "/acme/settings/members/{$t->member->id}", ['role' => 'owner']],
+    'promote on a project' => ['patch', fn ($t) => "/acme/projects/WEB/members/{$t->member->id}", ['role' => 'admin']],
+    'add to a group' => ['post', fn ($t) => "/acme/settings/groups/{$t->attached->id}/members", ['emails' => ['owner@example.com']]],
+    'put a group on a project' => ['post', fn () => '/acme/projects/WEB/groups', ['group' => 'loose', 'role' => 'admin']],
+    'promote a group' => ['patch', fn ($t) => "/acme/projects/WEB/groups/{$t->attached->id}", ['role' => 'admin']],
+    'agent role' => ['post', fn () => '/acme/settings/agents/roles', ['name' => 'Evil', 'instructions' => 'x', 'allowed_tools' => ['read_issue'], 'apply_mode' => 'apply']],
+    'agent role instructions' => ['patch', fn ($t) => "/acme/settings/agents/roles/{$t->role->id}", ['name' => 'Tidy', 'instructions' => 'x', 'allowed_tools' => ['read_issue']]],
+    'agent role applies directly' => ['patch', fn ($t) => "/acme/settings/agents/roles/{$t->role->id}/apply", ['apply_mode' => 'apply']],
     'webhook' => ['post', fn () => '/acme/projects/WEB/webhooks', ['name' => 'Out', 'url' => 'https://thief.example.com/x', 'events' => ['issue.created']]],
     'AI provider' => ['patch', fn () => '/acme/settings/ai', ['provider' => 'anthropic', 'model' => 'claude-x', 'api_key' => 'sk-test']],
 ]);
@@ -156,6 +213,8 @@ test('taking access away never asks', function () {
 
     $this->post("/acme/settings/agents/{$agent->id}/pause")->assertSessionHasNoErrors();
     $this->delete("/acme/settings/agents/{$agent->id}")->assertSessionHasNoErrors();
+    $this->delete("/acme/projects/WEB/members/{$member->id}")->assertSessionHasNoErrors();
+    $this->assertDatabaseMissing('project_user', ['user_id' => $member->id]);
     $this->post("/acme/settings/members/{$member->id}/deactivate")->assertSessionHasNoErrors();
     expect($agent->fresh()->status->value)->toBe('revoked');
 });

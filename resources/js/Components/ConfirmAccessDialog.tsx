@@ -65,7 +65,7 @@ export default function ConfirmAccessDialog() {
                 {ways?.hasPassword ? (
                     <>
                         <p className="text-md text-muted">
-                            This gives lasting access, so enter your password first. Then press the button again: nothing was saved yet, and what you typed is still there.
+                            This gives lasting access, so enter your password first. Then do it again: nothing was saved yet, and anything you typed is still there.
                         </p>
                         <div>
                             <InputLabel htmlFor="confirm-access-password" value="Password" />
