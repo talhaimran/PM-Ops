@@ -91,9 +91,11 @@ export default function UpdateProfileInformation({
                             value={data.current_password}
                             onChange={(e) => setData('current_password', e.target.value)}
                             autoComplete="current-password"
+                            aria-invalid={errors.current_password ? true : undefined}
+                            aria-describedby={errors.current_password ? 'email_current_password_error' : undefined}
                         />
 
-                        <InputError className="mt-2" message={errors.current_password} />
+                        <InputError id="email_current_password_error" className="mt-2" message={errors.current_password} />
                     </div>
                 )}
 
