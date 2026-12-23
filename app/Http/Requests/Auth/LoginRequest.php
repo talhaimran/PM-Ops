@@ -90,10 +90,13 @@ class LoginRequest extends FormRequest
     }
 
     /**
-     * Get the rate limiting throttle key for the request.
+     * The limiter's key: the account when there is one, since MySQL finds it under more spellings than the text shows
+     * (it ignores some characters), else the email as typed.
      */
     public function throttleKey(): string
     {
-        return Str::transliterate(Str::lower($this->string('email')).'|'.$this->ip());
+        $id = once(fn () => User::where('email', $this->input('email'))->value('id'));
+
+        return $id ? "user:{$id}|{$this->ip()}" : Str::transliterate(Str::lower($this->string('email')).'|'.$this->ip());
     }
 }

@@ -334,7 +334,8 @@ class ReportService
             $dateKey .= ' *';
         }
         foreach (array_keys($days) as $date) {
-            $rows[] = ['date' => $date, ...collect($statuses)->mapWithKeys(fn (array $s, $key) => [($s[0] === 'date' ? $dateKey : $s[0]) => $this->num($counts[$key][$date] ?? 0)])->all()];
+            // `+`, not a spread: a spread renumbers a status called "7".
+            $rows[] = ['date' => $date] + collect($statuses)->mapWithKeys(fn (array $s, $key) => [($s[0] === 'date' ? $dateKey : $s[0]) => $this->num($counts[$key][$date] ?? 0)])->all();
         }
 
         return [$from, $to, $limited, $series, $rows, []];

@@ -8,6 +8,7 @@ import KpiTile from '@/Components/Dashboard/KpiTile';
 import EmptyState from '@/Components/EmptyState';
 import StatusLozenge from '@/Components/StatusLozenge';
 import { issueUrl } from '@/issueUrl';
+import { rowKeys } from '@/chartFormat';
 import { groupings, sections } from '@/myIssuesGroups';
 import { unitLabel } from '@/rollup';
 import { ApprovalRequest, EstimateUnit, StatusCategory } from '@/types';
@@ -176,7 +177,7 @@ export default function WidgetBody({ widget: w }: { widget: WidgetData }) {
                     <ChartOrTable
                         chart={chartFor(data, (series) => summaryOf(titles[w.type], unit, series))}
                         rows={data.rows}
-                        columns={data.rows[0] ? Object.keys(data.rows[0]).map((k) => [k, humanize(k)]) : []}
+                        columns={data.rows[0] ? rowKeys(data.rows[0]).map((k) => [k, humanize(k)]) : []}
                     />
                     {note}
                 </div>

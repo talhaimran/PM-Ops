@@ -120,3 +120,22 @@ test('a status named "date" keeps its own row key, so it never overwrites the da
     $csv = $this->actingAs($this->ann)->get(w('/projects/WEB/reports/cumulative_flow.csv?from=2026-12-01&to=2026-12-04'))->assertOk()->streamedContent();
     expect($csv)->toContain('2026-12-03');
 });
+
+test('statuses named with whole numbers keep their names in the rows and the CSV', function () {
+    ($this->at)('2026-12-01 09:00:00');
+    foreach ([[1, '7'], [4, '0']] as [$n, $name]) {
+        $status = Status::create(['workspace_id' => $this->web->workspace_id, 'name' => $name, 'category' => StatusCategory::InProgress, 'color' => null]);
+        IssueStatusHistory::where('issue_id', $this->issues->resolve($this->ann, "WEB-{$n}")->id)->update(['to_status_id' => $status->id, 'to_category' => 'in_progress']);
+    }
+    ($this->at)('2026-12-05 10:00:00');
+
+    $r = ($this->report)();
+    $columns = array_map(strval(...), array_keys($r['rows'][2]));
+    expect($columns[0])->toBe('date')
+        ->and(array_slice($columns, 1))->toBe(collect($r['series'])->pluck('name')->all())
+        ->and($r['rows'][2]['7'])->toEqual(1)->and($r['rows'][2]['0'])->toEqual(1);
+
+    $csv = $this->actingAs($this->ann)->get(w('/projects/WEB/reports/cumulative_flow.csv?from=2026-12-01&to=2026-12-04'))->assertOk()->streamedContent();
+    $header = str_getcsv(strtok(ltrim($csv, "\u{FEFF}"), "\n"), escape: '');
+    expect($header)->toContain('7', '0')->and($header)->toHaveCount(count($columns));
+});
