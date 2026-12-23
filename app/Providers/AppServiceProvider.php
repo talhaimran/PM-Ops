@@ -121,6 +121,8 @@ class AppServiceProvider extends ServiceProvider
         // Spec 7.0d: sign-in events go to every workspace the user belongs to. Never the credentials themselves.
         $audit = fn (string $action, $user, array $metadata = []) => app(AuditLogger::class)->forEveryWorkspaceOf($user instanceof User ? $user : null, $action, $metadata);
         Event::listen(Login::class, fn (Login $e) => $audit('auth.login', $e->user));
+        // ConfirmAccess: signing in counts as confirming the password; a "remember me" visit also fires Login but proves nothing new.
+        Event::listen(Login::class, fn (Login $e) => Auth::guard('web')->viaRemember() ?: session()->passwordConfirmed());
         Event::listen(Logout::class, fn (Logout $e) => $e->user ? $audit('auth.logout', $e->user) : null);
         Event::listen(PasswordReset::class, fn (PasswordReset $e) => $audit('auth.password_reset', $e->user));
         // An unknown address has no workspace: one unscoped row naming the address tried.

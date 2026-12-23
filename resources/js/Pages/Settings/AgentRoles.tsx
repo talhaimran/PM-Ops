@@ -66,7 +66,8 @@ export default function AgentRoles({ roles, tools }: { roles: Role[]; tools: str
                         </div>
                     )}
 
-                    <div className="mt-4 overflow-x-auto">
+                    {/* relative: see AgentTable in Pages/Agents/Index.tsx. */}
+                    <div className="relative mt-4 overflow-x-auto">
                         <table className="min-w-full text-left text-md">
                             <thead className="border-b border-line text-xs text-muted">
                                 <tr>

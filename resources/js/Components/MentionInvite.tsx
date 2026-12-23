@@ -2,12 +2,21 @@ import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import { router, usePage } from '@inertiajs/react';
+import { useEffect, useState } from 'react';
 
 /** 3-R9: a project admin mentioned someone who isn't in the project. The save went through; this offers the existing invitation. */
 export default function MentionInvite({ project }: { project: string }) {
-    const invite = (usePage().props.flash as { mentionInvite?: { project: string; emails: string[] } | null } | undefined)?.mentionInvite;
+    const flashed = (usePage().props.flash as { mentionInvite?: { project: string; emails: string[] } | null } | undefined)?.mentionInvite;
+    // Kept past the flash: a refused invitation (ConfirmAccess) comes back without it, and this button is pressed again.
+    const [invite, setInvite] = useState(flashed);
+    useEffect(() => {
+        if (!flashed) return;
+        setInvite(flashed);
+        // Take it out of this history entry, or Back would ask again.
+        router.replace({ props: (props) => ({ ...props, flash: { ...(props.flash as object), mentionInvite: null } }), preserveScroll: true, preserveState: true });
+    }, [flashed]);
     const emails = invite?.project === project ? invite.emails : [];
-    const clear = () => router.replace({ props: (props) => ({ ...props, flash: { ...(props.flash as object), mentionInvite: null } }), preserveScroll: true, preserveState: true });
+    const clear = () => setInvite(null);
 
     return (
         <Modal show={emails.length > 0} onClose={clear} maxWidth="md">

@@ -25,6 +25,6 @@ Route::middleware('throttle:60,1')->group(function () {
 });
 Route::prefix('oauth')->name('passport.authorizations.')->middleware(['web', 'throttle:30,1'])->group(function () {
     Route::get('/authorize', [OAuthController::class, 'authorize'])->name('authorize');
-    Route::post('/authorize', [OAuthController::class, 'approve'])->middleware('auth')->name('approve');
+    Route::post('/authorize', [OAuthController::class, 'approve'])->middleware(['auth', 'confirm-access'])->name('approve');
     Route::delete('/authorize', [OAuthController::class, 'deny'])->middleware('auth')->name('deny');
 });
