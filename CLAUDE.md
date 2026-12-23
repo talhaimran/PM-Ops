@@ -46,6 +46,7 @@ Spec section 5 lists the conventions for all new code; these are how step 0 buil
 - Workspace roles: `WorkspacePolicy` abilities. Role changes and removals go through `WorkspaceMemberService`, which locks the workspace row so the last Owner can't be lost.
 - Plan limits: `Entitlements::ensure($workspace, Entitlement::X, $adding)` before anything that adds to a counted thing; it throws `PlanLimitReached` (API `plan_limit` 403, web dialog). People are counted by `WorkspaceUsage`, pending invitations included. Gate Cloud Free by entitlements, never by edition.
 - Admin and security events go to `AuditLogger` (append-only `audit_logs`, workspace audit log); issue changes go to `ActivityLogger`. Neither stores secrets, tokens or codes.
+- Asking a signed-in person for their password: `new App\Rules\CurrentPassword` (one limit per person across every form), never Laravel's `current_password`.
 - Test helpers in `tests/Pest.php`: `makeWorkspace`, `useWorkspace`, `asWorkspaceMember`, `joinWorkspace`, `makeProject`, `apiAs`, `w()`, `otp()`, `enableTwoFactor()`. Every new route, endpoint or MCP tool gets a case in `tests/Feature/Security/WorkspaceIsolationTest.php`.
 
 ## Agents (step A)
