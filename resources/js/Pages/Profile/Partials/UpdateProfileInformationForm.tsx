@@ -25,12 +25,14 @@ export default function UpdateProfileInformation({
             email: user.email,
             date_shift: user.date_shift ?? 'ask',
             auto_watch: user.auto_watch ?? true,
+            current_password: '',
         });
 
     const submit: FormEventHandler = (e) => {
         e.preventDefault();
 
-        patch(route('profile.update'));
+        // Not reset(): after a save Inertia keeps what was sent as the new defaults, the password included.
+        patch(route('profile.update'), { onFinish: () => setData('current_password', '') });
     };
 
     return (
@@ -77,6 +79,25 @@ export default function UpdateProfileInformation({
 
                     <InputError className="mt-2" message={errors.email} />
                 </div>
+
+                {data.email !== user.email && (
+                    <div>
+                        <InputLabel htmlFor="email_current_password" value="Current password (needed to change your email)" />
+
+                        <TextInput
+                            id="email_current_password"
+                            type="password"
+                            className="mt-1 block w-full"
+                            value={data.current_password}
+                            onChange={(e) => setData('current_password', e.target.value)}
+                            autoComplete="current-password"
+                            aria-invalid={errors.current_password ? true : undefined}
+                            aria-describedby={errors.current_password ? 'email_current_password_error' : undefined}
+                        />
+
+                        <InputError id="email_current_password_error" className="mt-2" message={errors.current_password} />
+                    </div>
+                )}
 
                 <div>
                     <InputLabel htmlFor="date_shift" value="When a due date moves later" />

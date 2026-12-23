@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
+use App\Rules\CurrentPassword;
 use App\Services\TwoFactorService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -14,7 +15,7 @@ class TwoFactorController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
-        $request->validate(['password' => ['required', 'current_password']]);
+        $request->validate(['password' => ['required', new CurrentPassword]]);
         $this->twoFactor->enable($request->user());
 
         return back();
@@ -29,14 +30,14 @@ class TwoFactorController extends Controller
 
     public function recoveryCodes(Request $request): RedirectResponse
     {
-        $request->validate(['password' => ['required', 'current_password']]);
+        $request->validate(['password' => ['required', new CurrentPassword]]);
 
         return back()->with('recoveryCodes', $this->twoFactor->regenerateRecoveryCodes($request->user()));
     }
 
     public function destroy(Request $request): RedirectResponse
     {
-        $request->validate(['password' => ['required', 'current_password']]);
+        $request->validate(['password' => ['required', new CurrentPassword]]);
         $this->twoFactor->disable($request->user());
 
         return back();

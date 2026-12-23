@@ -53,7 +53,7 @@ test('a password session cannot add a provider or change the email while a works
     $this->actingAs($this->owner)->withSession(['auth.method' => 'password']);
 
     $this->get('/auth/google/callback')->assertSessionHasErrors(['social' => 'Acme allows sign-in with Google only. Sign in that way to link Google.']);
-    $this->patch('/profile', ['name' => 'X', 'email' => 'attacker@example.com'])->assertSessionHasErrors(['email' => 'Acme allows sign-in with Google only. Sign in that way to change your email.']);
+    $this->patch('/profile', ['name' => 'X', 'email' => 'attacker@example.com', 'current_password' => 'password'])->assertSessionHasErrors(['email' => 'Acme allows sign-in with Google only. Sign in that way to change your email.']);
     expect($this->owner->fresh()->email)->toBe('owner@example.com')
         ->and(SocialAccount::count())->toBe(0);
 

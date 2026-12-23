@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\ProfileUpdateRequest;
+use App\Rules\CurrentPassword;
 use App\Services\MembershipService;
 use App\Services\SocialSignInService;
 use App\Services\TwoFactorService;
@@ -53,7 +54,7 @@ class ProfileController extends Controller
      */
     public function update(ProfileUpdateRequest $request, SocialSignInService $social): RedirectResponse
     {
-        $request->user()->fill($request->validated());
+        $request->user()->fill($request->safe()->except('current_password'));
         if ($request->user()->my_issues_group === 'focus') {
             $request->user()->my_issues_group = null;
         }
@@ -78,7 +79,7 @@ class ProfileController extends Controller
     public function destroy(Request $request, MembershipService $memberships, WorkspaceMemberService $workspaceMembers): RedirectResponse
     {
         $request->validate([
-            'password' => ['required', 'current_password'],
+            'password' => ['required', new CurrentPassword],
         ]);
 
         $user = $request->user();
