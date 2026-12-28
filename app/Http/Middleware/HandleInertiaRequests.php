@@ -100,6 +100,8 @@ class HandleInertiaRequests extends Middleware
                 'webhookTest' => fn () => $request->session()->get('webhookTest'),
                 // Spec 7.0c: what the plan-limit dialog shows after a refused action.
                 'planLimit' => fn () => $request->session()->get('planLimit'),
+                // ConfirmAccess: {hasPassword, providers} after a refused action, for ConfirmAccessDialog.
+                'confirmAccess' => fn () => $request->session()->get('confirmAccess'),
                 // Spec 7.0e: shown once, right after they are made.
                 'recoveryCodes' => fn () => $request->session()->get('recoveryCodes'),
                 // {message, method, url, data}: what the toast sends back when the person picks Undo (UndoService).

@@ -39,9 +39,12 @@ class SocialSignInController extends Controller
 
         try {
             if ($user = $request->user()) {
+                $known = $user->socialAccounts()->where('provider', $provider)->exists();
                 $this->social->link($user, $provider, $profile, $request->session()->get('auth.method', 'password'));
+                // It's their own account at the provider: for ConfirmAccess, as good as their password.
+                $request->session()->passwordConfirmed();
 
-                return $back->with('status', "{$name} is linked. You can now sign in with it.");
+                return $back->with('status', $known ? "{$name} confirmed it’s you. You can go back to what you were doing." : "{$name} is linked. You can now sign in with it.");
             }
             [$user, $landing] = $this->social->signIn($provider, $profile, $request->session()->pull('invitation.token'));
         } catch (ValidationException $e) {

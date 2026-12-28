@@ -1,3 +1,4 @@
+import ConfirmAccessDialog from '@/Components/ConfirmAccessDialog';
 import InputError from '@/Components/InputError';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
@@ -86,6 +87,7 @@ export default function Authorize({
                     </PrimaryButton>
                 </div>
             </form>
+            <ConfirmAccessDialog />
         </GuestLayout>
     );
 }

@@ -58,11 +58,11 @@ class SocialSignInService
     public function link(User $user, string $provider, SocialiteUser $profile, string $sessionMethod): void
     {
         $name = self::PROVIDERS[$provider];
-        $this->ensureSessionAllowed($user, $sessionMethod, "link {$name}");
         $taken = SocialAccount::where(['provider' => $provider, 'provider_user_id' => (string) $profile->getId()])->value('user_id');
         if ($taken === $user->id) {
             return;
         }
+        $this->ensureSessionAllowed($user, $sessionMethod, "link {$name}");
         if ($taken) {
             throw ValidationException::withMessages(['social' => "That {$name} account is linked to another person. Unlink it there first."]);
         }

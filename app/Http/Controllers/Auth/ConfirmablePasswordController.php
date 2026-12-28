@@ -25,8 +25,9 @@ class ConfirmablePasswordController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $request->validate(['password' => ['required', new CurrentPassword]]);
-        $request->session()->put('auth.password_confirmed_at', time());
+        $request->session()->passwordConfirmed();
 
-        return redirect()->intended('/dashboard');
+        // ConfirmAccessDialog confirms on top of the page the person is working in.
+        return $request->boolean('stay') ? back() : redirect()->intended('/dashboard');
     }
 }

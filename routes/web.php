@@ -100,17 +100,17 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
 
     Route::get('/settings/tokens', fn () => redirect(route('agents.index', [], false), 301));
     Route::get('/settings/agents', [AgentController::class, 'index'])->name('agents.index');
-    Route::post('/settings/agents', [AgentController::class, 'store'])->name('agents.store');
-    Route::patch('/settings/agents/{agent}', [AgentController::class, 'update'])->name('agents.update')->whereNumber('agent');
+    Route::post('/settings/agents', [AgentController::class, 'store'])->name('agents.store')->middleware('confirm-access');
+    Route::patch('/settings/agents/{agent}', [AgentController::class, 'update'])->name('agents.update')->middleware('confirm-access')->whereNumber('agent');
     Route::post('/settings/agents/{agent}/pause', [AgentController::class, 'pause'])->name('agents.pause')->whereNumber('agent');
-    Route::post('/settings/agents/{agent}/resume', [AgentController::class, 'resume'])->name('agents.resume')->whereNumber('agent');
-    Route::post('/settings/agents/{agent}/regenerate', [AgentController::class, 'regenerate'])->name('agents.regenerate')->whereNumber('agent');
+    Route::post('/settings/agents/{agent}/resume', [AgentController::class, 'resume'])->name('agents.resume')->middleware('confirm-access')->whereNumber('agent');
+    Route::post('/settings/agents/{agent}/regenerate', [AgentController::class, 'regenerate'])->name('agents.regenerate')->middleware('confirm-access')->whereNumber('agent');
     Route::delete('/settings/agents/{agent}', [AgentController::class, 'revoke'])->name('agents.revoke')->whereNumber('agent');
     Route::get('/settings/agents/roles', [AgentRoleController::class, 'index'])->name('agents.roles');
-    Route::post('/settings/agents/roles', [AgentRoleController::class, 'store'])->name('agents.roles.store');
-    Route::patch('/settings/agents/roles/{role}', [AgentRoleController::class, 'update'])->name('agents.roles.update')->whereNumber('role');
+    Route::post('/settings/agents/roles', [AgentRoleController::class, 'store'])->name('agents.roles.store')->middleware('confirm-access');
+    Route::patch('/settings/agents/roles/{role}', [AgentRoleController::class, 'update'])->name('agents.roles.update')->middleware('confirm-access')->whereNumber('role');
     Route::delete('/settings/agents/roles/{role}', [AgentRoleController::class, 'destroy'])->name('agents.roles.destroy')->whereNumber('role');
-    Route::patch('/settings/agents/roles/{role}/apply', [AgentRoleController::class, 'apply'])->name('agents.roles.apply')->whereNumber('role');
+    Route::patch('/settings/agents/roles/{role}/apply', [AgentRoleController::class, 'apply'])->name('agents.roles.apply')->middleware('confirm-access')->whereNumber('role');
 
     Route::get('/settings/general', [WorkspaceSettingsController::class, 'general'])->name('settings.general');
     Route::patch('/settings/general', [WorkspaceSettingsController::class, 'update'])->name('settings.general.update');
@@ -146,30 +146,30 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
     Route::post('/settings/groups', [GroupController::class, 'store'])->name('groups.store');
     Route::patch('/settings/groups/{group}', [GroupController::class, 'update'])->name('groups.update')->whereNumber('group');
     Route::delete('/settings/groups/{group}', [GroupController::class, 'destroy'])->name('groups.destroy')->whereNumber('group');
-    Route::post('/settings/groups/{group}/members', [GroupController::class, 'addMembers'])->name('groups.members.store')->whereNumber('group');
+    Route::post('/settings/groups/{group}/members', [GroupController::class, 'addMembers'])->name('groups.members.store')->middleware('confirm-access')->whereNumber('group');
     Route::delete('/settings/groups/{group}/members/{user}', [GroupController::class, 'removeMember'])->name('groups.members.destroy')->whereNumber(['group', 'user']);
     Route::get('/settings/audit-log', [AuditLogController::class, 'index'])->name('settings.audit-log');
     Route::get('/settings/usage', UsageController::class)->name('settings.usage');
     Route::get('/settings/billing', BillingController::class)->name('settings.billing');
     Route::get('/settings/security', [WorkspaceSettingsController::class, 'security'])->name('settings.security');
     Route::patch('/settings/security', [WorkspaceSettingsController::class, 'updateSecurity'])->name('settings.security.update');
-    Route::patch('/settings/agent-policy', [WorkspaceSettingsController::class, 'updateAgentPolicy'])->name('settings.agent-policy.update');
+    Route::patch('/settings/agent-policy', [WorkspaceSettingsController::class, 'updateAgentPolicy'])->name('settings.agent-policy.update')->middleware('confirm-access');
     Route::get('/settings/ai', [AiSettingsController::class, 'show'])->name('settings.ai');
-    Route::patch('/settings/ai', [AiSettingsController::class, 'update'])->name('settings.ai.update');
+    Route::patch('/settings/ai', [AiSettingsController::class, 'update'])->name('settings.ai.update')->middleware('confirm-access');
     Route::delete('/settings/ai', [AiSettingsController::class, 'destroy'])->name('settings.ai.destroy');
     Route::patch('/settings/ai/cap', [AiSettingsController::class, 'cap'])->name('settings.ai.cap');
     Route::patch('/settings/ai/run-limits', [AiSettingsController::class, 'runLimits'])->name('settings.ai.run-limits');
     Route::patch('/settings/ai/mode-c', [AiSettingsController::class, 'modeC'])->name('settings.ai.mode-c');
     Route::patch('/settings/sign-in-methods', [WorkspaceSettingsController::class, 'updateSignInMethods'])->name('settings.sign-in-methods.update');
     Route::get('/settings/audit-log/export', [AuditLogController::class, 'export'])->name('settings.audit-log.export');
-    Route::post('/settings/members/invitations', [WorkspaceSettingsController::class, 'invite'])->name('settings.invitations.store')->middleware('throttle:invites');
-    Route::post('/settings/members/invitations/{invitation}/resend', [WorkspaceSettingsController::class, 'resend'])->name('settings.invitations.resend')->whereNumber('invitation')->middleware('throttle:invites');
+    Route::post('/settings/members/invitations', [WorkspaceSettingsController::class, 'invite'])->name('settings.invitations.store')->middleware('confirm-access')->middleware('throttle:invites');
+    Route::post('/settings/members/invitations/{invitation}/resend', [WorkspaceSettingsController::class, 'resend'])->name('settings.invitations.resend')->middleware('confirm-access')->whereNumber('invitation')->middleware('throttle:invites');
     Route::delete('/settings/members/invitations/{invitation}', [WorkspaceSettingsController::class, 'revoke'])->name('settings.invitations.destroy')->whereNumber('invitation');
-    Route::patch('/settings/members/{user}', [WorkspaceSettingsController::class, 'updateMember'])->name('settings.members.update')->whereNumber('user');
+    Route::patch('/settings/members/{user}', [WorkspaceSettingsController::class, 'updateMember'])->name('settings.members.update')->middleware('confirm-access')->whereNumber('user');
     Route::delete('/settings/members/{user}', [WorkspaceSettingsController::class, 'removeMember'])->name('settings.members.destroy')->whereNumber('user');
     // Spec 7.15 offboarding (5-R14..5-R16): web only, Owners and Admins.
     Route::post('/settings/members/{user}/deactivate', [WorkspaceSettingsController::class, 'deactivateMember'])->name('settings.members.deactivate')->whereNumber('user');
-    Route::post('/settings/members/{user}/reactivate', [WorkspaceSettingsController::class, 'reactivateMember'])->name('settings.members.reactivate')->whereNumber('user');
+    Route::post('/settings/members/{user}/reactivate', [WorkspaceSettingsController::class, 'reactivateMember'])->name('settings.members.reactivate')->middleware('confirm-access')->whereNumber('user');
     Route::post('/settings/members/{user}/reassign/preview', [WorkspaceSettingsController::class, 'previewReassign'])->name('settings.members.reassign.preview')->whereNumber('user');
     Route::post('/settings/members/{user}/reassign', [WorkspaceSettingsController::class, 'reassign'])->name('settings.members.reassign')->whereNumber('user')->middleware('throttle:10,1,bulk');
 
@@ -285,10 +285,10 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
         Route::delete('/github/{connection}', [GithubConnectionController::class, 'destroy'])->name('github.destroy')->whereNumber('connection');
         // Spec 7.14 (7-R20): webhooks (web and people only, project Admins). Test and Resend share one bucket per person.
         Route::get('/webhooks', [WebhookController::class, 'index'])->name('webhooks.index');
-        Route::post('/webhooks', [WebhookController::class, 'store'])->name('webhooks.store');
-        Route::patch('/webhooks/{webhook}', [WebhookController::class, 'update'])->name('webhooks.update')->whereNumber('webhook');
+        Route::post('/webhooks', [WebhookController::class, 'store'])->name('webhooks.store')->middleware('confirm-access');
+        Route::patch('/webhooks/{webhook}', [WebhookController::class, 'update'])->name('webhooks.update')->middleware('confirm-access')->whereNumber('webhook');
         Route::delete('/webhooks/{webhook}', [WebhookController::class, 'destroy'])->name('webhooks.destroy')->whereNumber('webhook');
-        Route::post('/webhooks/{webhook}/rotate', [WebhookController::class, 'rotate'])->name('webhooks.rotate')->whereNumber('webhook');
+        Route::post('/webhooks/{webhook}/rotate', [WebhookController::class, 'rotate'])->name('webhooks.rotate')->middleware('confirm-access')->whereNumber('webhook');
         Route::post('/webhooks/{webhook}/test', [WebhookController::class, 'test'])->name('webhooks.test')->whereNumber('webhook')->middleware('throttle:10,1,webhooks');
         Route::get('/webhooks/{webhook}/deliveries', [WebhookController::class, 'deliveries'])->name('webhooks.deliveries')->whereNumber('webhook');
         Route::post('/webhooks/{webhook}/deliveries/{delivery}/resend', [WebhookController::class, 'resend'])->name('webhooks.resend')->whereNumber('webhook')->middleware('throttle:10,1,webhooks');
@@ -297,12 +297,12 @@ Route::prefix('{workspace}')->where(['workspace' => '[a-z0-9-]{3,40}'])->middlew
         Route::delete('/labels/{label}', [LabelController::class, 'destroy'])->name('labels.destroy')->scopeBindings();
         Route::patch('/', [ProjectController::class, 'update'])->name('update');
         Route::delete('/', [ProjectController::class, 'destroy'])->name('destroy');
-        Route::post('/invitations', [ProjectMemberController::class, 'invite'])->name('invitations.store')->middleware('throttle:invites');
+        Route::post('/invitations', [ProjectMemberController::class, 'invite'])->name('invitations.store')->middleware('confirm-access')->middleware('throttle:invites');
         Route::delete('/invitations/{invitation}', [ProjectMemberController::class, 'revoke'])->name('invitations.destroy')->scopeBindings();
-        Route::patch('/members/{user}', [ProjectMemberController::class, 'update'])->name('members.update');
+        Route::patch('/members/{user}', [ProjectMemberController::class, 'update'])->name('members.update')->middleware('confirm-access');
         Route::delete('/members/{user}', [ProjectMemberController::class, 'destroy'])->name('members.destroy');
-        Route::post('/groups', [GroupController::class, 'attach'])->name('groups.store');
-        Route::patch('/groups/{group}', [GroupController::class, 'changeRole'])->name('groups.update')->whereNumber('group');
+        Route::post('/groups', [GroupController::class, 'attach'])->name('groups.store')->middleware('confirm-access');
+        Route::patch('/groups/{group}', [GroupController::class, 'changeRole'])->name('groups.update')->middleware('confirm-access')->whereNumber('group');
         Route::delete('/groups/{group}', [GroupController::class, 'detach'])->name('groups.destroy')->whereNumber('group');
     });
 });

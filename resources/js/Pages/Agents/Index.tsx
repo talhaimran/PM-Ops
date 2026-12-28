@@ -204,7 +204,8 @@ function AgentTable({
     onRegenerate: (a: AgentRow) => void;
 }) {
     return (
-        <div className="mt-3 overflow-x-auto">
+        // relative: keeps the hidden labels inside the scroller; outside it they widen the page and push dialogs off a phone.
+        <div className="relative mt-3 overflow-x-auto">
             <table className="min-w-full text-left text-md">
                 <thead className="border-b border-line text-xs text-muted">
                     <tr>
