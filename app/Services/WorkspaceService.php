@@ -93,7 +93,9 @@ class WorkspaceService
             imagesavealpha($img, true);
             imagewebp($img, $tmp, 85) || throw new \RuntimeException('Could not write the logo.');
             $path = "{$workspace->id}/logo/".Str::uuid().'.webp';
-            Storage::disk(config('pm.attachment_disk'))->put($path, (string) file_get_contents($tmp));
+            $bytes = file_get_contents($tmp) ?: throw new \RuntimeException('Could not read the resized logo.');
+            // Before swapLogo(), which deletes the old file: a disk with 'throw' => false (s3) returns false instead of throwing.
+            Storage::disk(config('pm.attachment_disk'))->put($path, $bytes) || throw new \RuntimeException('Could not store the logo.');
             $this->swapLogo($workspace, $path, 'changed');
             $committed = true;
         } catch (\Throwable $e) {

@@ -111,9 +111,9 @@ test('a refused two-factor code is not kept in the session', function () {
 });
 
 test('every file write is checked', function () {
-    // A full disk makes these return false or a short count without an exception (PR 76). Not here: fputcsv, which streams a download.
-    $write = '/(?<![\\w$>:]|function )(fwrite|file_put_contents|copy|rename|imagewebp|imagepng|imagejpeg)\\(/';
-    $checked = '/\\|\\||if \\(! |^\\s*(\\*|\\/\\/)|=> image/'; // `|| throw`, `if (! …)`, a comment, or an arm of ImageCleaner's checked match
+    // A full disk makes these return false or a short count without an exception (PR 76), and so does a storage disk with 'throw' => false (PR 119). Not here: fputcsv, which streams a download.
+    $write = '/(?<![\\w$>:]|function )(fwrite|file_put_contents|copy|rename|imagewebp|imagepng|imagejpeg)\\(|disk\\(.*->(put|putFile|putFileAs|writeStream|append|prepend|copy|move)\\(/';
+    $checked = '/\\|\\||\\?: throw|if \\(! |^\\s*(\\*|\\/\\/)|=> image/'; // `|| throw`, `?: throw`, `if (! …)`, a comment, or an arm of ImageCleaner's checked match
     $loose = collect(appSources(''))->map(fn ($source) => array_values(array_map(trim(...), preg_grep($checked, preg_grep($write, explode("\n", $source)), PREG_GREP_INVERT))))->filter()->all();
 
     expect($loose)->toBe([]);

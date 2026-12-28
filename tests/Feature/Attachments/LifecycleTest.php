@@ -242,3 +242,18 @@ test('a project delete and a workspace purge remove their folders after commit; 
     app(WorkspaceService::class)->purge($this->ws->fresh());
     expect(($this->files)())->toBe(['99999/other-workspace'])->and(Attachment::count())->toBe(0);
 });
+
+test('PR 119 review: a storage write that fails without an exception saves no attachment and leaves no file', function (int $fails) {
+    $real = Storage::disk('attachments');
+    $calls = 0;
+    $failing = Mockery::mock($real)->makePartial();
+    $failing->shouldReceive('putFileAs')->andReturnUsing(function (...$args) use ($real, $fails, &$calls) {
+        return ++$calls === $fails ? false : $real->putFileAs(...$args); // a disk with 'throw' => false, like s3
+    });
+    Storage::set('attachments', $failing);
+    $png = UploadedFile::fake()->createWithContent('a.png', imageBytes('png', 50, 50));
+
+    expect(fn () => app(AttachmentService::class)->store($this->issue, $this->bob, $png, 'a.png'))->toThrow(RuntimeException::class, 'Could not store the upload.');
+
+    expect($calls)->toBe($fails)->and(Attachment::withTrashed()->count())->toBe(0)->and($real->allFiles())->toBe([]);
+})->with(['the file' => 1, 'its thumbnail' => 2]);

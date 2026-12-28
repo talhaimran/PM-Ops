@@ -259,7 +259,7 @@ class CsvImportService
     {
         $max = (int) config('pm.import_rows');
         $handle = fopen('php://temp', 'r+');
-        fwrite($handle, $csv) === strlen($csv) || throw new RuntimeException('Could not read the whole CSV file.');
+        fwrite($handle, $csv) === strlen($csv) || throw new RuntimeException('Could not write the CSV to temporary storage.');
         rewind($handle);
         $headers = null;
         $rows = $numbers = [];

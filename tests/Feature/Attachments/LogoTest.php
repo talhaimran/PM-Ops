@@ -148,3 +148,17 @@ test('fetching another workspace\'s logo (the switcher does it on every page) ch
     expect($this->member->refresh()->current_workspace_id)->toBe($this->ws->id)
         ->and($beta->members()->whereKey($this->member->id)->first()->pivot->last_active_at)->toBeNull();
 });
+
+test('PR 119 review: a storage write that fails without an exception keeps the old logo and its file', function () {
+    ($this->upload)($this->owner, ($this->png)());
+    $old = $this->ws->refresh()->logo_path;
+    $failing = Mockery::mock(Storage::disk('attachments'))->makePartial();
+    $failing->shouldReceive('put')->once()->andReturn(false); // a disk with 'throw' => false, like s3
+    Storage::set('attachments', $failing);
+
+    ($this->upload)($this->owner, ($this->png)(100, 100))->assertServerError();
+
+    expect($this->ws->refresh()->logo_path)->toBe($old)
+        ->and(Storage::disk('attachments')->allFiles())->toBe([$old])
+        ->and(AuditLog::where('action', 'workspace.updated')->count())->toBe(1);
+});

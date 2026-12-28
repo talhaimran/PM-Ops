@@ -73,8 +73,10 @@ class AttachmentService
             clearstatcache(true, $tmp);
             $size = filesize($tmp);
             $dir = "{$issue->project->workspace_id}/{$issue->project_id}";
-            $path = $stored[] = $this->disk()->putFileAs($dir, new File($tmp), (string) Str::uuid());
-            $thumbPath = $thumb ? ($stored[] = $this->disk()->putFileAs($dir, new File($thumb), Str::uuid().'-thumb')) : null;
+            // A disk with 'throw' => false (s3) returns false instead of throwing: without this, a row with no file.
+            $put = fn (string $from, string $as) => $this->disk()->putFileAs($dir, new File($from), $as) ?: throw new RuntimeException('Could not store the upload.');
+            $path = $stored[] = $put($tmp, (string) Str::uuid());
+            $thumbPath = $thumb ? ($stored[] = $put($thumb, Str::uuid().'-thumb')) : null;
 
             return $this->entitlements->lockedAfter(
                 $workspace,
