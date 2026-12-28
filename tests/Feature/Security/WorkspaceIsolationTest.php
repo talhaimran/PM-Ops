@@ -607,7 +607,8 @@ function workspaceSnapshot(Workspace $w): string
 beforeEach(function () {
     // On, so the billing route's 404 for B means "not yours", not "billing is off".
     config(['pm.billing_url' => 'https://billing.example.test', 'pm.billing_link_secret' => 'billing-secret']);
-    $this->ann = User::factory()->create(['email' => 'ann@example.com']);
+    // A fixed name: a random one like "Konopelski" holds the made-up key NOPE, which normalizeAnswer replaces.
+    $this->ann = User::factory()->create(['name' => 'Ann', 'email' => 'ann@example.com']);
     $this->bob = User::factory()->create(['email' => 'bob@example.com']);
 
     // Workspace B, built first so A is current afterwards.
