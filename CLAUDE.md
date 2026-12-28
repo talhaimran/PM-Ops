@@ -187,7 +187,22 @@ Spec section 5 lists the conventions for all new code; these are how step 0 buil
 - Real-process tests live in `tests/Integration` (DatabaseTruncation, not RefreshDatabase, so spawned processes see committed rows).
 
 ## Per-slice checklist
-migrate → Pest suite green → `npm run build` → security review of the diff → update PROGRESS.md → git commit.
+migrate → Pest suite green → `npm run build` → "Before every PR" list → security review of the diff → update PROGRESS.md → git commit.
+
+## Before every PR: past review findings
+The causes behind the findings in PRs 28-118. Go through them on the diff, write in the PR what was checked, and give this list to anyone who builds or reviews. `ReviewLessonsTest` and `ConfirmAccessTest` catch the usual forms of 1, 4 (file writes), 5 and 6 by reading the source and routes, not every form; the rest needs a person. A new finding: fix its siblings too, then sharpen a line here, and prefer a test to a reminder.
+1. **Siblings:** a rule or fix in one place is needed in every other route, entry point (web, REST, MCP, job), state (archived, deleted, deactivated, suspended) and role with the same need. Judge an exclusion as an attacker would.
+2. **Check, then act:** anything decided before a lock (parent alive, project id, writable, cap) is read again under it, in the documented lock order; cover it with a two-process test.
+3. **Undo and replay:** a token names one unique event and is signed; never a timestamp or a flag the client sends.
+4. **Failure between steps:** outbox row in the same transaction, dedupe markers that recover, job locks longer than the retry window, file writes checked, after-commit cleanup that never throws.
+5. **Permission before lookup:** a Form Request that looks something up authorizes in `authorize()`. Links, inbox items and pages check today's access.
+6. **Secrets:** a new secret input goes in `dontFlash`, never in logs, audit rows or later props.
+7. **Limits:** refuse before doing the work, stop a batch at the first refusal, say when a list was cut.
+8. **Empty isn't missing:** null, `"0"`, false, `none`, a deleted default, an unsaved row's id.
+9. **Lossy conversion:** no floats for stored decimals; separators inside names and files.
+10. **Tests that prove something:** fails without the fix, does the real action, has no branch that always passes, uses the hard timing (same second).
+11. **Promises:** test each guarantee in the PR, plan or UI against its worst case, data and sessions from before the deploy included, or narrow the words. Read the changelog of an upgraded package.
+12. **Settings, forms, migrations:** a readable audit row for every settings change, `aria-describedby` on form errors, `down()` removes only what `up()` made.
 
 ## Security review (every slice/step)
 Run the claude-security plugin's "scan changes" on the diff. If it's unavailable, review the diff yourself for: authz/Policy gaps, API token scope and read-only bypasses, cross-project data leaks, mass assignment, XSS (rendered Markdown, dangerouslySetInnerHTML, user-supplied names/labels/comments), CSRF, injection, and secrets in code or logs. Prove each real finding with a failing test first, fix it, keep the test in tests/Feature/Security/, and log it in PROGRESS.md. Never commit with an open high or critical finding.

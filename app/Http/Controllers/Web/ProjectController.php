@@ -71,7 +71,7 @@ class ProjectController extends Controller
 
     public function store(StoreWebProjectRequest $request): RedirectResponse
     {
-        Gate::authorize('create', Project::class);
+        // StoreProjectRequest authorized create before validating.
         $project = $this->projects->create($request->user(), $request->validated());
 
         return redirect()->route('projects.settings', $project->key);

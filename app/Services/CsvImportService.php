@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 
 /**
  * Spec 7.15 CSV import (5-D7, 5-R17), web and people only: read() keeps the upload in the cache for 30 minutes, per person
@@ -258,7 +259,7 @@ class CsvImportService
     {
         $max = (int) config('pm.import_rows');
         $handle = fopen('php://temp', 'r+');
-        fwrite($handle, $csv);
+        fwrite($handle, $csv) === strlen($csv) || throw new RuntimeException('Could not read the whole CSV file.');
         rewind($handle);
         $headers = null;
         $rows = $numbers = [];

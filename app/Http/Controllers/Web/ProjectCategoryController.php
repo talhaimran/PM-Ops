@@ -37,7 +37,7 @@ class ProjectCategoryController extends Controller
 
     public function store(CategoryRequest $request): RedirectResponse
     {
-        Gate::authorize('manageCategories', $this->current->get());
+        // CategoryRequest authorized manageCategories before validating.
         $this->categories->create($request->validated('name'), $request->user());
 
         return back();
@@ -45,7 +45,7 @@ class ProjectCategoryController extends Controller
 
     public function update(CategoryRequest $request, ProjectCategory $category): RedirectResponse
     {
-        Gate::authorize('manageCategories', $this->current->get());
+        // CategoryRequest authorized manageCategories before validating.
         $this->categories->rename($category, $request->validated('name'), $request->user());
 
         return back();
@@ -69,7 +69,7 @@ class ProjectCategoryController extends Controller
 
     public function assign(AssignCategoryRequest $request, Project $project): RedirectResponse
     {
-        Gate::authorize('manageCategories', $this->current->get());
+        // AssignCategoryRequest authorized manageCategories before validating.
         $id = $request->validated('category_id');
         $this->categories->assign($project, $id ? ProjectCategory::findOrFail($id) : null, $request->user());
 

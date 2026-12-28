@@ -91,7 +91,7 @@ class WorkspaceService
             $img = $scale < 1 ? imagescale($img, max(1, (int) round(imagesx($img) * $scale)), max(1, (int) round(imagesy($img) * $scale))) : $img;
             imagealphablending($img, false);
             imagesavealpha($img, true);
-            imagewebp($img, $tmp, 85);
+            imagewebp($img, $tmp, 85) || throw new \RuntimeException('Could not write the logo.');
             $path = "{$workspace->id}/logo/".Str::uuid().'.webp';
             Storage::disk(config('pm.attachment_disk'))->put($path, (string) file_get_contents($tmp));
             $this->swapLogo($workspace, $path, 'changed');
