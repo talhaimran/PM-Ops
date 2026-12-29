@@ -194,7 +194,7 @@ The causes behind the findings in PRs 28-118. Go through them on the diff, write
 1. **Siblings:** a rule or fix in one place is needed in every other route, entry point (web, REST, MCP, job), state (archived, deleted, deactivated, suspended) and role with the same need. Judge an exclusion as an attacker would.
 2. **Check, then act:** anything decided before a lock (parent alive, project id, writable, cap) is read again under it, in the documented lock order; cover it with a two-process test.
 3. **Undo and replay:** a token names one unique event and is signed; never a timestamp or a flag the client sends.
-4. **Failure between steps:** outbox row in the same transaction, dedupe markers that recover, job locks longer than the retry window, file and storage writes checked (a disk may return false instead of throwing), after-commit cleanup that never throws.
+4. **Failure between steps:** outbox row in the same transaction, dedupe markers that recover, job locks longer than the retry window, file and storage writes checked (a disk may return false instead of throwing), cleanup (after commit, or in a `catch`) that never throws or hides the first error.
 5. **Permission before lookup:** a Form Request that looks something up authorizes in `authorize()`. Links, inbox items and pages check today's access.
 6. **Secrets:** a new secret input goes in `dontFlash`, never in logs, audit rows or later props.
 7. **Limits:** refuse before doing the work, stop a batch at the first refusal, say when a list was cut.

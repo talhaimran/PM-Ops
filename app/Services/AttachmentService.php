@@ -110,7 +110,7 @@ class AttachmentService
             );
         } catch (Throwable $e) {
             // shortcut: a crash between the move and the insert leaves an orphan file; add a sweep if it shows up.
-            $stored && $this->disk()->delete($stored);
+            $stored && $this->deleteOrWarn(fn () => $this->disk()->delete($stored), 'Files of a failed upload were not deleted.', ['paths' => $stored]);
 
             throw $e;
         } finally {
@@ -336,8 +336,9 @@ class AttachmentService
     }
 
     /**
-     * Runs after commit, when the rows are already gone: a false return and a throw (the disk has 'throw' => true) log the
-     * same warning and never reach the caller (a web delete that happened, or the rest of issues:purge).
+     * Runs after commit, when the rows are already gone, or while another error is on its way out: a false return and a throw
+     * (the disk has 'throw' => true) log the same warning and never reach the caller (a web delete that happened, the rest of
+     * issues:purge) or replace that error.
      */
     private function deleteOrWarn(callable $delete, string $message, array $context): void
     {

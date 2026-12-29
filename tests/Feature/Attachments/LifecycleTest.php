@@ -17,6 +17,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 
 // Spec 7.8 (6-R3, 6-R11, 6-R12): delete and its Undo on the web, and the purges that take rows and files for good.
 
@@ -257,3 +258,15 @@ test('PR 119 review: a storage write that fails without an exception saves no at
 
     expect($calls)->toBe($fails)->and(Attachment::withTrashed()->count())->toBe(0)->and($real->allFiles())->toBe([]);
 })->with(['the file' => 1, 'its thumbnail' => 2]);
+
+test('PR 119 review: when an upload is refused and its cleanup fails, the refusal comes through and the cleanup is logged', function (Closure $delete) {
+    $failing = Mockery::mock(Storage::disk('attachments'))->makePartial();
+    $failing->shouldReceive('delete')->once()->andReturnUsing($delete);
+    Storage::set('attachments', $failing);
+    Log::spy();
+    Issue::whereKey($this->issue->id)->delete(); // after the caller's own check: refused under the lock, with the file stored
+
+    expect(fn () => ($this->store)($this->issue))->toThrow(ValidationException::class, "{$this->issue->key} was deleted.");
+
+    Log::shouldHaveReceived('warning')->withArgs(fn ($m, $c) => $m === 'Files of a failed upload were not deleted.' && count($c['paths']) === 1)->once();
+})->with(['the disk throws' => [fn () => throw new RuntimeException('disk down')], 'the disk returns false' => [fn () => false]]);

@@ -3,6 +3,7 @@
 use App\Enums\WorkspaceRole;
 use App\Models\AuditLog;
 use App\Models\User;
+use App\Services\WorkspaceService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -161,4 +162,16 @@ test('PR 119 review: a storage write that fails without an exception keeps the o
     expect($this->ws->refresh()->logo_path)->toBe($old)
         ->and(Storage::disk('attachments')->allFiles())->toBe([$old])
         ->and(AuditLog::where('action', 'workspace.updated')->count())->toBe(1);
+});
+
+test('PR 119 review: when the upload and its cleanup both fail, the first error comes through and the cleanup is logged', function () {
+    $failing = Mockery::mock(Storage::disk('attachments'))->makePartial();
+    $failing->shouldReceive('put')->andThrow(new RuntimeException('disk full'));
+    $failing->shouldReceive('delete')->once()->andThrow(new RuntimeException('disk down'));
+    Storage::set('attachments', $failing);
+    Log::spy();
+
+    expect(fn () => app(WorkspaceService::class)->setLogo($this->ws, ($this->png)()))->toThrow(RuntimeException::class, 'disk full');
+
+    Log::shouldHaveReceived('warning')->withArgs(fn ($m, $c) => $m === 'Workspace logo file was not deleted.' && $c['exception'] === 'RuntimeException: disk down')->once();
 });
