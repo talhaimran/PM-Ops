@@ -47,8 +47,8 @@ class AiSettingsController extends Controller
 
     public function update(UpdateAiSettingsRequest $request): RedirectResponse
     {
+        // UpdateAiSettingsRequest authorized manageAi before validating.
         $workspace = $this->current->get();
-        Gate::authorize('manageAi', $workspace);
         $this->ai->update($workspace, $request->user(), $request->validated());
 
         return back();

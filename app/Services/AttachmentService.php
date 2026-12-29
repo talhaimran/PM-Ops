@@ -73,8 +73,10 @@ class AttachmentService
             clearstatcache(true, $tmp);
             $size = filesize($tmp);
             $dir = "{$issue->project->workspace_id}/{$issue->project_id}";
-            $path = $stored[] = $this->disk()->putFileAs($dir, new File($tmp), (string) Str::uuid());
-            $thumbPath = $thumb ? ($stored[] = $this->disk()->putFileAs($dir, new File($thumb), Str::uuid().'-thumb')) : null;
+            // A disk with 'throw' => false (s3) returns false instead of throwing: without this, a row with no file.
+            $put = fn (string $from, string $as) => $this->disk()->putFileAs($dir, new File($from), $as) ?: throw new RuntimeException('Could not store the upload.');
+            $path = $stored[] = $put($tmp, (string) Str::uuid());
+            $thumbPath = $thumb ? ($stored[] = $put($thumb, Str::uuid().'-thumb')) : null;
 
             return $this->entitlements->lockedAfter(
                 $workspace,
@@ -108,7 +110,7 @@ class AttachmentService
             );
         } catch (Throwable $e) {
             // shortcut: a crash between the move and the insert leaves an orphan file; add a sweep if it shows up.
-            $stored && $this->disk()->delete($stored);
+            $stored && $this->deleteOrWarn(fn () => $this->disk()->delete($stored), 'Files of a failed upload were not deleted.', ['paths' => $stored]);
 
             throw $e;
         } finally {
@@ -334,8 +336,9 @@ class AttachmentService
     }
 
     /**
-     * Runs after commit, when the rows are already gone: a false return and a throw (the disk has 'throw' => true) log the
-     * same warning and never reach the caller (a web delete that happened, or the rest of issues:purge).
+     * Runs after commit, when the rows are already gone, or while another error is on its way out: a false return and a throw
+     * (the disk has 'throw' => true) log the same warning and never reach the caller (a web delete that happened, the rest of
+     * issues:purge) or replace that error.
      */
     private function deleteOrWarn(callable $delete, string $message, array $context): void
     {

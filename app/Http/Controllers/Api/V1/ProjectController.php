@@ -31,8 +31,7 @@ class ProjectController extends Controller
     /** Create a project; you become its admin. */
     public function store(StoreProjectRequest $request): ProjectResource
     {
-        Gate::authorize('create', Project::class);
-
+        // StoreProjectRequest authorized create before validating.
         return new ProjectResource($this->projects->create($request->user(), $request->validated()));
     }
 

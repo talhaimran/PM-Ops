@@ -54,7 +54,7 @@ class RegisteredUserController extends Controller
         $cloud = config('pm.edition') === 'cloud';
         $data = $request->validate([
             'name' => 'required|string|max:255',
-            'email' => 'required|string|lowercase|email|max:255|unique:'.User::class,
+            'email' => 'required|string|lowercase|email|max:255',
             'password' => ['required', 'confirmed', Rules\Password::defaults()],
             'invitation' => 'nullable|string|max:64',
             'workspace_name' => [$cloud && ! $request->filled('invitation') ? 'required' : 'nullable', 'string', 'max:100'],
@@ -70,10 +70,12 @@ class RegisteredUserController extends Controller
             if ($invitation->email !== $data['email']) {
                 throw ValidationException::withMessages(['email' => InvitationService::OTHER_EMAIL]);
             }
-            $this->invitations->ensureRoom($invitation);
         } elseif ($closed = $this->closedMessage()) {
             throw ValidationException::withMessages(['email' => $closed]);
         }
+        // Only now: someone who may not sign up must not learn which emails have an account.
+        $request->validate(['email' => 'unique:'.User::class]);
+        $invitation && $this->invitations->ensureRoom($invitation);
 
         [$user, $landing] = DB::transaction(function () use ($data, $invitation, $cloud) {
             $user = User::create([

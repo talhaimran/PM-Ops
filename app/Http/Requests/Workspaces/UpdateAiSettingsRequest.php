@@ -8,11 +8,18 @@ use App\Services\AiSettingsService;
 use App\Services\CurrentWorkspace;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 
 /** Spec 8 (A5): the provider form. A blank key keeps the stored one; the key field is never flashed back (bootstrap/app.php). */
 class UpdateAiSettingsRequest extends FormRequest
 {
+    /** Before rules(): whether a key is asked for would tell anyone if one is saved, and for which provider. */
+    public function authorize(): bool
+    {
+        return Gate::authorize('manageAi', app(CurrentWorkspace::class)->get())->allowed();
+    }
+
     /** The scheme is case-insensitive; store it in lowercase. */
     protected function prepareForValidation(): void
     {

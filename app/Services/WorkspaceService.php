@@ -91,14 +91,16 @@ class WorkspaceService
             $img = $scale < 1 ? imagescale($img, max(1, (int) round(imagesx($img) * $scale)), max(1, (int) round(imagesy($img) * $scale))) : $img;
             imagealphablending($img, false);
             imagesavealpha($img, true);
-            imagewebp($img, $tmp, 85);
+            imagewebp($img, $tmp, 85) || throw new \RuntimeException('Could not write the logo.');
             $path = "{$workspace->id}/logo/".Str::uuid().'.webp';
-            Storage::disk(config('pm.attachment_disk'))->put($path, (string) file_get_contents($tmp));
+            $bytes = file_get_contents($tmp) ?: throw new \RuntimeException('Could not read the resized logo.');
+            // Before swapLogo(), which deletes the old file: a disk with 'throw' => false (s3) returns false instead of throwing.
+            Storage::disk(config('pm.attachment_disk'))->put($path, $bytes) || throw new \RuntimeException('Could not store the logo.');
             $this->swapLogo($workspace, $path, 'changed');
             $committed = true;
         } catch (\Throwable $e) {
             // Once the row points at the new file it stays, whatever happened after.
-            $path && ! $committed && Storage::disk(config('pm.attachment_disk'))->delete($path);
+            $path && ! $committed && $this->deleteLogo($workspace, $path);
 
             throw $e;
         } finally {
@@ -118,17 +120,22 @@ class WorkspaceService
             $old = $workspace->logo_path;
             $workspace->forceFill(['logo_path' => $path])->save();
             $this->audit->log('workspace.updated', $workspace, ['before' => ['logo' => $old ? 'changed' : null], 'after' => ['logo' => $what]], $workspace);
-            // Best effort and never thrown (the disk throws on failure): the change is saved either way.
-            // shortcut: a failed delete leaves the old logo file orphaned (logged); add a sweep if the warning shows up.
-            $old && DB::afterCommit(function () use ($workspace, $old) {
-                $context = ['workspace' => $workspace->id, 'path' => $old];
-                try {
-                    Storage::disk(config('pm.attachment_disk'))->delete($old) || Log::warning('Workspace logo file was not deleted.', $context);
-                } catch (\Throwable $e) {
-                    Log::warning('Workspace logo file was not deleted.', [...$context, 'exception' => $e::class.': '.$e->getMessage()]);
-                }
-            });
+            $old && DB::afterCommit(fn () => $this->deleteLogo($workspace, $old));
         });
+    }
+
+    /**
+     * Best effort and never thrown (the disk throws on failure): the change is saved, or another error is on its way out.
+     * shortcut: a failed delete leaves the logo file orphaned (logged); add a sweep if the warning shows up.
+     */
+    private function deleteLogo(Workspace $workspace, string $path): void
+    {
+        $context = ['workspace' => $workspace->id, 'path' => $path];
+        try {
+            Storage::disk(config('pm.attachment_disk'))->delete($path) || Log::warning('Workspace logo file was not deleted.', $context);
+        } catch (\Throwable $e) {
+            Log::warning('Workspace logo file was not deleted.', [...$context, 'exception' => $e::class.': '.$e->getMessage()]);
+        }
     }
 
     /** @param array<string, mixed> $changes settings keys to change; workspace.settings_changed keeps before and after of the changed ones. */

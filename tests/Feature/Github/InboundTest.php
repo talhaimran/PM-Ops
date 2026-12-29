@@ -9,6 +9,7 @@ use App\Services\Entitlements;
 use App\Services\ProjectService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
@@ -127,4 +128,17 @@ test('the route is throttled per hook_id at 600 a minute', function () {
     }
     githubPost($this->c, 'ping')->assertStatus(429);
     githubPost($other, 'ping')->assertOk();
+});
+
+test('PR 119 review: when processing and clearing the marker both fail, both errors are reported', function () {
+    app()->instance(DevLinkService::class, Mockery::mock(DevLinkService::class)->shouldReceive('handle')->andThrow(new RuntimeException('db down'))->getMock());
+    $cache = Mockery::mock(Cache::getFacadeRoot())->makePartial();
+    Cache::swap($cache);
+    $cache->shouldReceive('forget')->with("pm:gh:{$this->c->hook_id}:d-both")->once()->andThrow(new RuntimeException('cache down'));
+    Exceptions::fake();
+
+    githubPost($this->c, 'push', $this->push, ['HTTP_X_GITHUB_DELIVERY' => 'd-both'])->assertServerError();
+
+    Exceptions::assertReported(fn (RuntimeException $e) => $e->getMessage() === 'db down');
+    Exceptions::assertReported(fn (RuntimeException $e) => $e->getMessage() === 'cache down');
 });

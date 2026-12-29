@@ -3,6 +3,7 @@
 use App\Enums\WorkspaceRole;
 use App\Models\AuditLog;
 use App\Models\User;
+use App\Services\WorkspaceService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -147,4 +148,30 @@ test('fetching another workspace\'s logo (the switcher does it on every page) ch
 
     expect($this->member->refresh()->current_workspace_id)->toBe($this->ws->id)
         ->and($beta->members()->whereKey($this->member->id)->first()->pivot->last_active_at)->toBeNull();
+});
+
+test('PR 119 review: a storage write that fails without an exception keeps the old logo and its file', function () {
+    ($this->upload)($this->owner, ($this->png)());
+    $old = $this->ws->refresh()->logo_path;
+    $failing = Mockery::mock(Storage::disk('attachments'))->makePartial();
+    $failing->shouldReceive('put')->once()->andReturn(false); // a disk with 'throw' => false, like s3
+    Storage::set('attachments', $failing);
+
+    ($this->upload)($this->owner, ($this->png)(100, 100))->assertServerError();
+
+    expect($this->ws->refresh()->logo_path)->toBe($old)
+        ->and(Storage::disk('attachments')->allFiles())->toBe([$old])
+        ->and(AuditLog::where('action', 'workspace.updated')->count())->toBe(1);
+});
+
+test('PR 119 review: when the upload and its cleanup both fail, the first error comes through and the cleanup is logged', function () {
+    $failing = Mockery::mock(Storage::disk('attachments'))->makePartial();
+    $failing->shouldReceive('put')->andThrow(new RuntimeException('disk full'));
+    $failing->shouldReceive('delete')->once()->andThrow(new RuntimeException('disk down'));
+    Storage::set('attachments', $failing);
+    Log::spy();
+
+    expect(fn () => app(WorkspaceService::class)->setLogo($this->ws, ($this->png)()))->toThrow(RuntimeException::class, 'disk full');
+
+    Log::shouldHaveReceived('warning')->withArgs(fn ($m, $c) => $m === 'Workspace logo file was not deleted.' && $c['exception'] === 'RuntimeException: disk down')->once();
 });

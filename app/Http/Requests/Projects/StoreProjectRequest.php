@@ -2,12 +2,20 @@
 
 namespace App\Http\Requests\Projects;
 
+use App\Models\Project;
 use App\Services\CurrentWorkspace;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 
 class StoreProjectRequest extends FormRequest
 {
+    /** Before rules(): its uniqueness check would tell anyone which keys are taken. MCP uses only the rules, after its own check. */
+    public function authorize(): bool
+    {
+        return Gate::authorize('create', Project::class)->allowed();
+    }
+
     public function rules(): array
     {
         // MySQL's case-insensitive collation makes "unique" catch "web" vs "WEB"; the service uppercases.

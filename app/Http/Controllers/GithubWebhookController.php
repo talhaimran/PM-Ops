@@ -83,7 +83,8 @@ class GithubWebhookController extends Controller
             return self::answer('ok', 200);
         } catch (Throwable $e) {
             $failed = true;
-            $dedupe && Cache::forget($dedupe);
+            // rescue: a cache error is reported and never replaces this one; the 5-minute lease then lapses on its own.
+            $dedupe && rescue(fn () => Cache::forget($dedupe));
 
             throw $e;
         } finally {
